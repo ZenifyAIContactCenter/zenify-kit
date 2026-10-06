@@ -87,6 +87,7 @@ func Resolve(c Catalog, m *manifest.Manifest, want Selection) (Selection, []Reas
 	have := map[string]bool{}
 	var reasons []Reason
 	var queue []string
+	var keptRepos []string
 
 	add := func(name, because string) {
 		if have[name] {
@@ -101,7 +102,7 @@ func Resolve(c Catalog, m *manifest.Manifest, want Selection) (Selection, []Reas
 
 	for _, n := range want.Services {
 		if _, ok := c.service(n); !ok {
-			return Selection{}, nil, fmt.Errorf("unknown service %q", n)
+			return Selection{}, nil, badArgs(fmt.Errorf("unknown service %q", n))
 		}
 		add(n, "")
 	}
@@ -113,11 +114,13 @@ func Resolve(c Catalog, m *manifest.Manifest, want Selection) (Selection, []Reas
 	for _, rn := range want.Repos {
 		r, ok := findRepo(m, rn)
 		if !ok {
-			return Selection{}, nil, fmt.Errorf("unknown repo %q", rn)
+			return Selection{}, nil, badArgs(fmt.Errorf("unknown repo %q", rn))
 		}
 		if r.Local == nil {
+			reasons = append(reasons, Reason{Item: rn, Because: "no local: block"})
 			continue
 		}
+		keptRepos = append(keptRepos, rn)
 		for _, n := range r.Local.Needs {
 			if _, ok := c.service(n); !ok {
 				return Selection{}, nil, fmt.Errorf("repo %q needs unknown service %q", rn, n)
@@ -134,7 +137,7 @@ func Resolve(c Catalog, m *manifest.Manifest, want Selection) (Selection, []Reas
 		}
 	}
 
-	out := Selection{Repos: want.Repos}
+	out := Selection{Repos: keptRepos}
 	for n := range have {
 		out.Services = append(out.Services, n)
 	}
@@ -186,8 +189,12 @@ func ParseAddArgs(args []string, c Catalog, m *manifest.Manifest) (Selection, er
 			sel.Services = append(sel.Services, n)
 		case strings.HasPrefix(a, "repo:"):
 			n := strings.TrimPrefix(a, "repo:")
-			if _, ok := findRepo(m, n); !ok {
+			r, ok := findRepo(m, n)
+			if !ok {
 				return Selection{}, badArgs(unknownErr("repo", n, repoNames(m)))
+			}
+			if err := requireLocal(r); err != nil {
+				return Selection{}, err
 			}
 			sel.Repos = append(sel.Repos, n)
 		default:
@@ -199,6 +206,10 @@ func ParseAddArgs(args []string, c Catalog, m *manifest.Manifest) (Selection, er
 			case isSvc:
 				sel.Services = append(sel.Services, a)
 			case isRepo:
+				r, _ := findRepo(m, a)
+				if err := requireLocal(r); err != nil {
+					return Selection{}, err
+				}
 				sel.Repos = append(sel.Repos, a)
 			default:
 				return Selection{}, badArgs(unknownErr("name", a, append(c.Names(), repoNames(m)...)))
@@ -206,6 +217,13 @@ func ParseAddArgs(args []string, c Catalog, m *manifest.Manifest) (Selection, er
 		}
 	}
 	return normalize(sel), nil
+}
+
+func requireLocal(r manifest.Repo) error {
+	if r.Local == nil {
+		return badArgs(fmt.Errorf("repo %s has no local: block (nothing to set up locally)", r.Name))
+	}
+	return nil
 }
 
 func badArgs(err error) error { return exitcode.New(exitcode.BadArgs, err) }

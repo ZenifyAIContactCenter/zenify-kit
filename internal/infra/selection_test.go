@@ -24,7 +24,7 @@ func testManifest() *manifest.Manifest {
 	return &manifest.Manifest{Org: "acme", Repos: []manifest.Repo{
 		{Name: "contact-center-be", Local: &manifest.Local{Needs: []string{"mongodb", "mysql", "redis", "elasticsearch", "monstache"}}},
 		{Name: "contact-center-web"},
-		{Name: "sftp"},
+		{Name: "sftp", Local: &manifest.Local{}},
 	}}
 }
 
@@ -82,11 +82,33 @@ func TestResolve(t *testing.T) {
 	if got, _, _ := Resolve(c, m, DefaultSelection(c)); len(got.Services) != 7 {
 		t.Errorf("default has %d services, want 7", len(got.Services))
 	}
-	if _, _, err := Resolve(c, m, Selection{Services: []string{"nosuch"}}); err == nil {
-		t.Error("unknown service must error")
+	if _, _, err := Resolve(c, m, Selection{Services: []string{"nosuch"}}); exitcode.Code(err) != exitcode.BadArgs {
+		t.Errorf("unknown service: code=%d err=%v", exitcode.Code(err), err)
 	}
-	if _, _, err := Resolve(c, m, Selection{Repos: []string{"nosuch"}}); err == nil {
-		t.Error("unknown repo must error")
+	if _, _, err := Resolve(c, m, Selection{Repos: []string{"nosuch"}}); exitcode.Code(err) != exitcode.BadArgs {
+		t.Errorf("unknown repo: code=%d err=%v", exitcode.Code(err), err)
+	}
+	bad := &manifest.Manifest{Org: "a", Repos: []manifest.Repo{{Name: "x", Local: &manifest.Local{Needs: []string{"nosuch"}}}}}
+	if _, _, err := Resolve(c, bad, Selection{Repos: []string{"x"}}); err == nil || !strings.Contains(err.Error(), "nosuch") {
+		t.Errorf("repo needing unknown service: %v", err)
+	}
+}
+
+func TestResolve_DropsRepoWithoutLocal(t *testing.T) {
+	c := testCatalog(t)
+	got, reasons, err := Resolve(c, testManifest(), Selection{Repos: []string{"contact-center-web", "contact-center-be"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Repos, []string{"contact-center-be"}) {
+		t.Errorf("repos = %v", got.Repos)
+	}
+	found := false
+	for _, r := range reasons {
+		found = found || r == Reason{Item: "contact-center-web", Because: "no local: block"}
+	}
+	if !found {
+		t.Errorf("missing drop reason in %+v", reasons)
 	}
 }
 
@@ -120,9 +142,20 @@ func TestApplyFlags(t *testing.T) {
 func TestParseAddArgs(t *testing.T) {
 	c := testCatalog(t)
 	m := testManifest()
-	got, err := ParseAddArgs([]string{"kafka", "contact-center-web"}, c, m)
-	if err != nil || !reflect.DeepEqual(got, Selection{Services: []string{"kafka"}, Repos: []string{"contact-center-web"}}) {
+	got, err := ParseAddArgs([]string{"kafka", "contact-center-be"}, c, m)
+	if err != nil || !reflect.DeepEqual(got, Selection{Services: []string{"kafka"}, Repos: []string{"contact-center-be"}}) {
 		t.Errorf("got %+v err %v", got, err)
+	}
+	for _, a := range []string{"contact-center-web", "repo:contact-center-web"} {
+		_, err = ParseAddArgs([]string{a}, c, m)
+		if err == nil || exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "repo contact-center-web has no local: block (nothing to set up locally)") {
+			t.Errorf("%s without local: %v", a, err)
+		}
+	}
+	for _, a := range []string{"svc:nosuch", "repo:nosuch"} {
+		if _, err = ParseAddArgs([]string{a}, c, m); exitcode.Code(err) != exitcode.BadArgs {
+			t.Errorf("%s: code=%d err=%v", a, exitcode.Code(err), err)
+		}
 	}
 	if _, err := ParseAddArgs([]string{"sftp"}, c, m); err == nil || exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "svc:sftp") {
 		t.Errorf("ambiguous: %v", err)
