@@ -1,0 +1,279 @@
+{{define "header" -}}
+# Local dev infrastructure, rendered by `zenify local`. Data is bind-mounted into
+# ./data/<service> so it survives `docker compose down`. Only `rm -rf ./data` wipes it.
+# Secrets and ports come from ./.env; nothing secret is written here.
+
+services:{{end}}
+{{- define "mongodb"}}
+  mongodb:
+    image: mongo:7.0
+    container_name: mongodb
+    restart: unless-stopped
+    ports:
+      - "${MONGO_PORT}:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+    # Single-node replica set: change streams and transactions need one. The keyfile
+    # is mandatory once auth + replSet are combined; the entrypoint copies it so
+    # mongod (uid 999) owns it with mode 400. `zenify local` runs rs.initiate once.
+    entrypoint:
+      - bash
+      - -c
+      - cp /keyfile-src /etc/mongo-keyfile && chown 999:999 /etc/mongo-keyfile && chmod 400 /etc/mongo-keyfile && exec docker-entrypoint.sh mongod --replSet rs0 --keyFile /etc/mongo-keyfile --bind_ip_all
+    volumes:
+      - ./data/mongodb:/data/db
+      - ./secrets/mongo-keyfile:/keyfile-src:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+{{end}}
+{{- define "mysql"}}
+  mysql:
+    image: mysql:8.4
+    container_name: mysql
+    restart: unless-stopped
+    ports:
+      - "${MYSQL_PORT}:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--mysql-native-password=ON"]
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+{{end}}
+{{- define "redis"}}
+  redis:
+    image: redis:7.4
+    container_name: redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT}:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ./data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+{{end}}
+{{- define "dns"}}
+  # Local domains: answers every *.test name with 127.0.0.1 (config: ./proxy/Corefile).
+  dns:
+    image: coredns/coredns:1.12.1
+    container_name: dns
+    restart: unless-stopped
+{{- if .HostNetwork}}
+    network_mode: host
+{{- else}}
+    ports:
+      - "127.0.0.1:53:53/udp"
+      - "127.0.0.1:53:53/tcp"
+{{- end}}
+    command: ["-conf", "/etc/coredns/Corefile"]
+    volumes:
+      - ./proxy/Corefile:/etc/coredns/Corefile:ro
+{{end}}
+{{- define "caddy"}}
+  # Reverse proxy: <name>.zenify.test -> the app port (map in ./proxy/Caddyfile).
+  # Its local CA persists in ./data/caddy; the sudo script trusts the root cert.
+  caddy:
+    image: caddy:2.11
+    container_name: caddy
+    restart: unless-stopped
+{{- if .HostNetwork}}
+    network_mode: host
+{{- else}}
+    ports:
+      - "80:80"
+      - "443:443"
+{{- end}}
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy:/data
+      - ./data/caddy-config:/config
+{{end}}
+{{- define "elasticsearch"}}
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: elasticsearch
+    restart: unless-stopped
+    ports:
+      - "${ES_PORT}:9200"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - ./data/elasticsearch:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+{{end}}
+{{- define "minio"}}
+  # S3-compatible object storage standing in for Cloudflare R2. MinIO no longer publishes
+  # its own images publicly, so this is the frozen Bitnami build; it creates the bucket
+  # itself. It runs as uid 1001, so ./data/minio must be writable by 1001.
+  # MINIO_DOMAIN enables virtual-host-style requests (<bucket>.localhost:9000).
+  minio:
+    image: bitnamilegacy/minio:2025.7.23
+    container_name: minio
+    restart: unless-stopped
+    ports:
+      - "${MINIO_PORT}:9000"
+      - "${MINIO_CONSOLE_PORT}:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_DEFAULT_BUCKETS: ${MINIO_BUCKET}:download
+      MINIO_CONSOLE_PORT_NUMBER: "9001"
+      MINIO_DOMAIN: localhost
+    volumes:
+      - ./data/minio:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9000/minio/health/live >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+{{end}}
+{{- define "postgres"}}
+  postgres:
+    image: postgres:17
+    container_name: postgres
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+{{end}}
+{{- define "kafka"}}
+  # Kafka in KRaft mode (no Zookeeper). Host apps use localhost:9092,
+  # containers in this compose use kafka:29092.
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: kafka
+    restart: unless-stopped
+    ports:
+      - "${KAFKA_PORT}:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:${KAFKA_PORT}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      CLUSTER_ID: "5L6g3nShT-eMCtK--X86sw"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    volumes:
+      - ./data/kafka:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+{{end}}
+{{- define "kafka-ui"}}
+  kafka-ui:
+    image: kafbat/kafka-ui:latest
+    container_name: kafka-ui
+    restart: unless-stopped
+    ports:
+      - "${KAFKA_UI_PORT}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      DYNAMIC_CONFIG_ENABLED: "true"
+    depends_on:
+      kafka:
+        condition: service_healthy
+{{end}}
+{{- define "kibana"}}
+  # Same version as elasticsearch — Kibana refuses to connect to a different one.
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    container_name: kibana
+    restart: unless-stopped
+    ports:
+      - "${KIBANA_PORT}:5601"
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    volumes:
+      - ./data/kibana:/usr/share/kibana/data
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+{{end}}
+{{- define "monstache"}}
+  # Mongo -> Elasticsearch sync. Config (./proxy/monstache.toml) is generated by the kit.
+  monstache:
+    image: rwynn/monstache:6.7.21
+    container_name: monstache
+    restart: unless-stopped
+    command: ["-f", "/monstache/monstache.toml"]
+    volumes:
+      - ./proxy/monstache.toml:/monstache/monstache.toml:ro
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+{{end}}
+{{- define "sftp"}}
+  # SFTP target standing in for the CDN host recordings are uploaded to. Key auth only:
+  # private key ./secrets/sftp/id_ed25519, files land in ./data/sftp/upload.
+  sftp:
+    image: atmoz/sftp:alpine
+    container_name: sftp
+    restart: unless-stopped
+    ports:
+      - "${SFTP_PORT}:22"
+    command: ["${SFTP_USER}::1001:1001:upload"]
+    volumes:
+      - ./secrets/sftp/id_ed25519.pub:/home/${SFTP_USER}/.ssh/keys/id_ed25519.pub:ro
+      - ./data/sftp/upload:/home/${SFTP_USER}/upload
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 22"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+{{end}}

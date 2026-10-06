@@ -1,0 +1,136 @@
+# Local dev infrastructure, rendered by `zenify local`. Data is bind-mounted into
+# ./data/<service> so it survives `docker compose down`. Only `rm -rf ./data` wipes it.
+# Secrets and ports come from ./.env; nothing secret is written here.
+
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: mongodb
+    restart: unless-stopped
+    ports:
+      - "${MONGO_PORT}:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+    # Single-node replica set: change streams and transactions need one. The keyfile
+    # is mandatory once auth + replSet are combined; the entrypoint copies it so
+    # mongod (uid 999) owns it with mode 400. `zenify local` runs rs.initiate once.
+    entrypoint:
+      - bash
+      - -c
+      - cp /keyfile-src /etc/mongo-keyfile && chown 999:999 /etc/mongo-keyfile && chmod 400 /etc/mongo-keyfile && exec docker-entrypoint.sh mongod --replSet rs0 --keyFile /etc/mongo-keyfile --bind_ip_all
+    volumes:
+      - ./data/mongodb:/data/db
+      - ./secrets/mongo-keyfile:/keyfile-src:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mysql:
+    image: mysql:8.4
+    container_name: mysql
+    restart: unless-stopped
+    ports:
+      - "${MYSQL_PORT}:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--mysql-native-password=ON"]
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4
+    container_name: redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT}:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ./data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Local domains: answers every *.test name with 127.0.0.1 (config: ./proxy/Corefile).
+  dns:
+    image: coredns/coredns:1.12.1
+    container_name: dns
+    restart: unless-stopped
+    network_mode: host
+    command: ["-conf", "/etc/coredns/Corefile"]
+    volumes:
+      - ./proxy/Corefile:/etc/coredns/Corefile:ro
+
+  # Reverse proxy: <name>.zenify.test -> the app port (map in ./proxy/Caddyfile).
+  # Its local CA persists in ./data/caddy; the sudo script trusts the root cert.
+  caddy:
+    image: caddy:2.11
+    container_name: caddy
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy:/data
+      - ./data/caddy-config:/config
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: elasticsearch
+    restart: unless-stopped
+    ports:
+      - "${ES_PORT}:9200"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - ./data/elasticsearch:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+
+  # S3-compatible object storage standing in for Cloudflare R2. MinIO no longer publishes
+  # its own images publicly, so this is the frozen Bitnami build; it creates the bucket
+  # itself. It runs as uid 1001, so ./data/minio must be writable by 1001.
+  # MINIO_DOMAIN enables virtual-host-style requests (<bucket>.localhost:9000).
+  minio:
+    image: bitnamilegacy/minio:2025.7.23
+    container_name: minio
+    restart: unless-stopped
+    ports:
+      - "${MINIO_PORT}:9000"
+      - "${MINIO_CONSOLE_PORT}:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_DEFAULT_BUCKETS: ${MINIO_BUCKET}:download
+      MINIO_CONSOLE_PORT_NUMBER: "9001"
+      MINIO_DOMAIN: localhost
+    volumes:
+      - ./data/minio:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9000/minio/health/live >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10

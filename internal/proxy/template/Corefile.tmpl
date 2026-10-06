@@ -1,0 +1,13 @@
+# Answers every *.test name with loopback. The OS resolver forwards only the
+# "test" domain here (see the localenv sudo script), so nothing else on the
+# machine goes through this server.
+test:53 {
+    bind {{.BindHost}}
+    template IN A {
+        answer "{{`{{ .Name }}`}} 60 IN A 127.0.0.1"
+    }
+    template IN AAAA {
+        rcode NOERROR
+    }
+    log . "{remote} {name} {rcode}"
+}
