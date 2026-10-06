@@ -11,16 +11,28 @@ import (
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
 )
 
+type probe struct {
+	host string
+	port int
+}
+
 type fakePlatform struct {
 	name    string
 	holders map[int]string
+	errs    map[int]error
+	probes  *[]probe
 }
 
-func (f fakePlatform) Name() string                            { return f.name }
-func (fakePlatform) ComposeNetworking() platform.Networking    { return platform.HostNetwork }
-func (fakePlatform) UpstreamHost() string                      { return "localhost" }
-func (f fakePlatform) PortHolder(_ execx.Runner, p int) string { return f.holders[p] }
-func (fakePlatform) InstallHint(tool string) string            { return "install " + tool }
+func (f fakePlatform) Name() string                         { return f.name }
+func (fakePlatform) ComposeNetworking() platform.Networking { return platform.HostNetwork }
+func (fakePlatform) UpstreamHost() string                   { return "localhost" }
+func (f fakePlatform) PortHolder(_ execx.Runner, host string, p int) (string, error) {
+	if f.probes != nil {
+		*f.probes = append(*f.probes, probe{host, p})
+	}
+	return f.holders[p], f.errs[p]
+}
+func (fakePlatform) InstallHint(tool string) string { return "install " + tool }
 
 type env struct {
 	noDocker, daemonDown, noCompose, ghFail bool
@@ -105,11 +117,54 @@ func TestPreflight_OwnedPortsOK(t *testing.T) {
 
 func TestPreflight_ServicePortAndDNS(t *testing.T) {
 	f := env{}.runner()
-	p := fakePlatform{name: "linux", holders: map[int]string{6379: "77 redis-server", 53: "1 systemd-resolve", 9999: "1 x"}}
+	var probes []probe
+	p := fakePlatform{name: "linux", probes: &probes, holders: map[int]string{6379: "77 redis-server", 53: "1 dnsmasq", 9999: "1 x"}}
 	got := Preflight(p, f, testSel, testCat, false, nil)
 	items := fmt.Sprint(got)
 	if len(got) != 2 || !strings.Contains(items, "6379") || !strings.Contains(items, "53") || strings.Contains(items, "9999") {
 		t.Fatalf("got %+v", got)
+	}
+	want := map[probe]bool{{"", 80}: true, {"", 443}: true, {"127.0.0.2", 53}: true, {"", 27017}: true, {"", 6379}: true}
+	for _, pr := range probes {
+		delete(want, pr)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing probes %v (got %v)", want, probes)
+	}
+}
+
+func TestPreflight_DarwinDNSHost(t *testing.T) {
+	var probes []probe
+	p := fakePlatform{name: "darwin", probes: &probes}
+	Preflight(p, env{}.runner(), testSel, testCat, false, nil)
+	found := false
+	for _, pr := range probes {
+		if pr.port == 53 {
+			found = pr.host == "127.0.0.1"
+		}
+	}
+	if !found {
+		t.Errorf("darwin DNS must probe 127.0.0.1:53: %v", probes)
+	}
+}
+
+func TestPreflight_ProbeErrorIsAProblemNotFree(t *testing.T) {
+	f := env{}.runner()
+	p := fakePlatform{name: "linux", errs: map[int]error{80: errors.New("ss not available")}}
+	got := Preflight(p, f, testSel, testCat, false, nil)
+	if len(got) == 0 || !strings.Contains(got[0].Detail, "cannot probe port 80") || !strings.Contains(got[0].Detail, "ss not available") || got[0].Fix == "" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestPreflight_FixKeepsFullProcessName(t *testing.T) {
+	p := fakePlatform{name: "darwin", holders: map[int]string{80: "55 Google Chrome"}}
+	got := Preflight(p, env{}.runner(), testSel, testCat, false, nil)
+	if len(got) != 1 || !strings.Contains(got[0].Fix, "Google Chrome") || !strings.Contains(got[0].Fix, "pid 55") {
+		t.Fatalf("got %+v", got)
+	}
+	if strings.Contains(got[0].Fix, "systemctl") {
+		t.Errorf("must not assume a systemd unit: %q", got[0].Fix)
 	}
 }
 

@@ -4,6 +4,7 @@ package devenv
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/devenv/platform"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/execx"
@@ -39,25 +40,45 @@ func Preflight(p platform.Platform, x execx.Runner, sel infra.Selection, c infra
 		}
 	}
 
-	for _, port := range portsToCheck(sel, c) {
-		if owned[port] != "" {
+	for _, t := range portsToCheck(p, sel, c) {
+		if owned[t.port] != "" {
 			continue
 		}
-		if holder := p.PortHolder(x, port); holder != "" {
+		holder, err := p.PortHolder(x, t.host, t.port)
+		if err != nil {
+			// The probe tool itself is unusable; every other port would fail alike.
 			out = append(out, Problem{
-				Item:   fmt.Sprintf("port %d", port),
+				Item:   fmt.Sprintf("port %d", t.port),
+				Detail: fmt.Sprintf("cannot probe port %d: %v", t.port, err),
+				Fix:    "install the port probe tool (ss from iproute2 on Linux, lsof on macOS) and re-run",
+			})
+			break
+		}
+		if holder != "" {
+			out = append(out, Problem{
+				Item:   fmt.Sprintf("port %d", t.port),
 				Detail: "already in use by " + holder,
-				Fix:    portFix(p, port, holder),
+				Fix:    portFix(t.port, holder),
 			})
 		}
 	}
 	return out
 }
 
-// portsToCheck is 80, 443, the DNS port and every port of every selected
-// service, deduplicated and sorted.
-func portsToCheck(sel infra.Selection, c infra.Catalog) []int {
-	set := map[int]bool{80: true, 443: true, 53: true}
+type target struct {
+	host string
+	port int
+}
+
+// portsToCheck is 80, 443, the DNS address and every port of every selected
+// service, deduplicated and sorted by port. Only the DNS check is bound to a
+// specific address: 127.0.0.2 on Linux, 127.0.0.1 on macOS (Docker Desktop).
+func portsToCheck(p platform.Platform, sel infra.Selection, c infra.Catalog) []target {
+	dnsHost := "127.0.0.2"
+	if p.Name() == "darwin" {
+		dnsHost = "127.0.0.1"
+	}
+	set := map[target]bool{{"", 80}: true, {"", 443}: true, {dnsHost, 53}: true}
 	chosen := map[string]bool{}
 	for _, n := range sel.Services {
 		chosen[n] = true
@@ -65,26 +86,25 @@ func portsToCheck(sel infra.Selection, c infra.Catalog) []int {
 	for _, s := range c.Services {
 		if chosen[s.Name] {
 			for _, port := range s.Ports {
-				set[port] = true
+				if port == 53 {
+					continue // covered by the address-specific DNS check
+				}
+				set[target{"", port}] = true
 			}
 		}
 	}
-	ports := make([]int, 0, len(set))
-	for port := range set {
-		ports = append(ports, port)
+	out := make([]target, 0, len(set))
+	for t := range set {
+		out = append(out, t)
 	}
-	sort.Ints(ports)
-	return ports
+	sort.Slice(out, func(i, j int) bool { return out[i].port < out[j].port })
+	return out
 }
 
-func portFix(p platform.Platform, port int, holder string) string {
-	var pid, comm string
-	n, _ := fmt.Sscanf(holder, "%s %s", &pid, &comm)
-	if n < 2 {
-		return fmt.Sprintf("find the process on port %d and stop it", port)
+func portFix(port int, holder string) string {
+	pid, comm, ok := strings.Cut(holder, " ")
+	if !ok {
+		return fmt.Sprintf("find the process listening on port %d and stop it", port)
 	}
-	if p.Name() == "linux" {
-		return fmt.Sprintf("stop %s (e.g. `sudo systemctl stop %s`, or `kill %s`) and re-run", comm, comm, pid)
-	}
-	return fmt.Sprintf("stop %s (e.g. `kill %s`) and re-run", comm, pid)
+	return fmt.Sprintf("stop the process %s (pid %s) and re-run", comm, pid)
 }

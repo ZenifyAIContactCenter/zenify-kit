@@ -2,6 +2,7 @@ package platform
 
 import (
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -33,37 +34,137 @@ func TestDetect_Windows(t *testing.T) {
 	}
 }
 
+const resolvedSS = `udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=640,fd=13))
+tcp LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=640,fd=14))
+udp UNCONN 0 0 127.0.0.54:53 0.0.0.0:* users:(("systemd-resolve",pid=640,fd=11))
+tcp LISTEN 0 4096 127.0.0.54:53 0.0.0.0:* users:(("systemd-resolve",pid=640,fd=12))
+`
+
 func fakeOut(out string, err error) *execx.Fake {
-	return &execx.Fake{Handler: func(c execx.Cmd) ([]byte, []byte, error) { return []byte(out), nil, err }}
+	return &execx.Fake{
+		Paths:   map[string]string{"ss": "/usr/bin/ss", "lsof": "/usr/sbin/lsof"},
+		Handler: func(c execx.Cmd) ([]byte, []byte, error) { return []byte(out), nil, err },
+	}
+}
+
+func exit1(t *testing.T) error {
+	t.Helper()
+	err := exec.Command("sh", "-c", "exit 1").Run()
+	if err == nil {
+		t.Fatal("expected exit error")
+	}
+	return err
 }
 
 func TestLinuxPortHolder(t *testing.T) {
-	x := fakeOut("LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:((\"nginx\",pid=812,fd=6),(\"nginx\",pid=813,fd=6))\n", nil)
-	if got := (linux{}).PortHolder(x, 80); got != "812 nginx" {
-		t.Errorf("got %q", got)
+	x := fakeOut("tcp LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:((\"nginx\",pid=812,fd=6),(\"nginx\",pid=813,fd=6))\n", nil)
+	got, err := (linux{}).PortHolder(x, "", 80)
+	if err != nil || got != "812 nginx" {
+		t.Errorf("got %q %v", got, err)
 	}
-	c := x.Calls[0]
-	if c.Name != "ss" || strings.Join(c.Args, " ") != "-ltnpH sport = :80" {
+	if c := x.Calls[0]; c.Name != "ss" || strings.Join(c.Args, " ") != "-ltnpH sport = :80" {
 		t.Errorf("cmd = %v", c)
 	}
-	if got := (linux{}).PortHolder(fakeOut("", nil), 80); got != "" {
-		t.Errorf("free port: %q", got)
+	if got, err := (linux{}).PortHolder(fakeOut("", nil), "", 80); got != "" || err != nil {
+		t.Errorf("free port: %q %v", got, err)
 	}
-	if got := (linux{}).PortHolder(fakeOut("LISTEN 0 511 0.0.0.0:80 0.0.0.0:*\n", nil), 80); got != "unknown" {
+	if got, _ := (linux{}).PortHolder(fakeOut("tcp LISTEN 0 511 0.0.0.0:80 0.0.0.0:*\n", nil), "", 80); got != "unknown" {
 		t.Errorf("no process info: %q", got)
 	}
 }
 
-func TestDarwinPortHolder(t *testing.T) {
-	x := fakeOut("p812\ncnginx\n", nil)
-	if got := (darwin{}).PortHolder(x, 80); got != "812 nginx" {
+func TestLinuxPortHolder_TwoLines(t *testing.T) {
+	out := "tcp LISTEN 0 511 [::]:80 [::]:* users:((\"apache2\",pid=9,fd=4))\ntcp LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:((\"nginx\",pid=812,fd=6))\n"
+	if got, _ := (linux{}).PortHolder(fakeOut(out, nil), "", 80); got != "9 apache2" {
 		t.Errorf("got %q", got)
 	}
-	if c := x.Calls[0]; c.Name != "lsof" || strings.Join(c.Args, " ") != "-nP -iTCP:80 -sTCP:LISTEN -Fpc" {
+}
+
+func TestLinuxPortHolder_IPv6Wildcard(t *testing.T) {
+	out := "tcp LISTEN 0 511 [::]:80 [::]:* users:((\"nginx\",pid=812,fd=6))\n"
+	if got, _ := (linux{}).PortHolder(fakeOut(out, nil), "", 80); got != "812 nginx" {
+		t.Errorf("host \"\": %q", got)
+	}
+	if got, _ := (linux{}).PortHolder(fakeOut(out, nil), "127.0.0.2", 80); got != "812 nginx" {
+		t.Errorf("wildcard conflicts with a specific host: %q", got)
+	}
+}
+
+func TestLinuxPortHolder_SystemdResolvedDoesNotConflictWithDNSHost(t *testing.T) {
+	x := fakeOut(resolvedSS, nil)
+	got, err := (linux{}).PortHolder(x, "127.0.0.2", 53)
+	if err != nil || got != "" {
+		t.Fatalf("127.0.0.53/54 must not conflict with 127.0.0.2: %q %v", got, err)
+	}
+	if c := x.Calls[0]; strings.Join(c.Args, " ") != "-ltnupH sport = :53" {
+		t.Errorf("DNS must probe tcp and udp: %v", c)
+	}
+	if got, _ := (linux{}).PortHolder(fakeOut(resolvedSS, nil), "", 53); got == "" {
+		t.Errorf("host \"\" (any) must see systemd-resolved")
+	}
+}
+
+func TestLinuxPortHolder_WildcardAndExactDNS(t *testing.T) {
+	for _, local := range []string{"0.0.0.0:53", "*:53", "127.0.0.2:53"} {
+		out := "udp UNCONN 0 0 " + local + " 0.0.0.0:* users:((\"dnsmasq\",pid=77,fd=5))\n"
+		if got, _ := (linux{}).PortHolder(fakeOut(out, nil), "127.0.0.2", 53); got != "77 dnsmasq" {
+			t.Errorf("%s: %q", local, got)
+		}
+	}
+}
+
+func TestLinuxPortHolder_ProbeFailures(t *testing.T) {
+	missing := &execx.Fake{}
+	if got, err := (linux{}).PortHolder(missing, "", 80); err == nil || got != "" || !strings.Contains(err.Error(), "ss") {
+		t.Errorf("missing ss must error: %q %v", got, err)
+	}
+	if _, err := (linux{}).PortHolder(fakeOut("", errors.New("boom")), "", 80); err == nil {
+		t.Error("failing ss must error, not report free")
+	}
+}
+
+func TestDarwinPortHolder(t *testing.T) {
+	x := fakeOut("p812\ncnginx\nn*:80\n", nil)
+	got, err := (darwin{}).PortHolder(x, "", 80)
+	if err != nil || got != "812 nginx" {
+		t.Errorf("got %q %v", got, err)
+	}
+	if c := x.Calls[0]; c.Name != "lsof" || strings.Join(c.Args, " ") != "-nP -iTCP:80 -sTCP:LISTEN -Fpcn" {
 		t.Errorf("cmd = %v", c)
 	}
-	if got := (darwin{}).PortHolder(fakeOut("", errors.New("exit 1")), 80); got != "" {
-		t.Errorf("free port: %q", got)
+	if len(x.Calls) != 1 {
+		t.Errorf("only DNS probes UDP: %v", x.Calls)
+	}
+}
+
+func TestDarwinPortHolder_FreeAndFailures(t *testing.T) {
+	if got, err := (darwin{}).PortHolder(fakeOut("", exit1(t)), "", 80); got != "" || err != nil {
+		t.Errorf("lsof exit 1 with no output is free: %q %v", got, err)
+	}
+	if _, err := (darwin{}).PortHolder(fakeOut("", errors.New("boom")), "", 80); err == nil {
+		t.Error("unexpected lsof failure must error")
+	}
+	if _, err := (darwin{}).PortHolder(&execx.Fake{}, "", 80); err == nil || !strings.Contains(err.Error(), "lsof") {
+		t.Errorf("missing lsof must error: %v", err)
+	}
+}
+
+func TestDarwinPortHolder_DNSUsesUDPAndHost(t *testing.T) {
+	x := &execx.Fake{Paths: map[string]string{"lsof": "/usr/sbin/lsof"}, Handler: func(c execx.Cmd) ([]byte, []byte, error) {
+		if strings.Contains(strings.Join(c.Args, " "), "-iUDP:53") {
+			return []byte("p55\ncGoogle Chrome\nn127.0.0.1:53\np56\ncmdns\nn127.0.0.9:53\n"), nil, nil
+		}
+		return nil, nil, exit1(t)
+	}}
+	got, err := (darwin{}).PortHolder(x, "127.0.0.1", 53)
+	if err != nil || got != "55 Google Chrome" {
+		t.Fatalf("got %q %v", got, err)
+	}
+	if len(x.Calls) != 2 {
+		t.Errorf("want tcp+udp probes: %v", x.Calls)
+	}
+	if got, _ := (darwin{}).PortHolder(x, "127.0.0.2", 53); got != "" {
+		t.Errorf("other specific address must not conflict: %q", got)
 	}
 }
 

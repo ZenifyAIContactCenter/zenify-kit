@@ -3,6 +3,7 @@ package platform
 import (
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/execx"
 )
@@ -16,15 +17,34 @@ func (linux) UpstreamHost() string          { return "localhost" }
 // users:(("nginx",pid=812,fd=6)) — first process wins.
 var ssUsers = regexp.MustCompile(`\("([^"]+)",pid=(\d+)`)
 
-func (linux) PortHolder(x execx.Runner, port int) string {
-	out, _, err := x.Run(execx.Cmd{Name: "ss", Args: []string{"-ltnpH", "sport", "=", fmt.Sprintf(":%d", port)}})
-	if err != nil || len(out) == 0 {
-		return ""
+func (linux) PortHolder(x execx.Runner, host string, port int) (string, error) {
+	if _, err := x.LookPath("ss"); err != nil {
+		return "", fmt.Errorf("ss not available (install iproute2): %w", err)
 	}
-	if m := ssUsers.FindSubmatch(out); m != nil {
-		return string(m[2]) + " " + string(m[1])
+	flags := "-ltnpH"
+	if port == 53 {
+		flags = "-ltnupH" // DNS listens on TCP and UDP
 	}
-	return "unknown"
+	out, _, err := x.Run(execx.Cmd{Name: "ss", Args: []string{flags, "sport", "=", fmt.Sprintf(":%d", port)}})
+	if err != nil {
+		return "", fmt.Errorf("ss failed: %w", err)
+	}
+	holder := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 5 {
+			continue
+		}
+		bound, _ := splitLocal(f[4])
+		if !conflicts(host, bound) {
+			continue
+		}
+		if m := ssUsers.FindStringSubmatch(line); m != nil {
+			return m[2] + " " + m[1], nil
+		}
+		holder = "unknown"
+	}
+	return holder, nil
 }
 
 func (linux) InstallHint(tool string) string {
