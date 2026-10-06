@@ -57,7 +57,7 @@ func exit1(t *testing.T) error {
 }
 
 func TestLinuxPortHolder(t *testing.T) {
-	x := fakeOut("tcp LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:((\"nginx\",pid=812,fd=6),(\"nginx\",pid=813,fd=6))\n", nil)
+	x := fakeOut("LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:((\"nginx\",pid=812,fd=6),(\"nginx\",pid=813,fd=6))\n", nil)
 	got, err := (linux{}).PortHolder(x, "", 80)
 	if err != nil || got != "812 nginx" {
 		t.Errorf("got %q %v", got, err)
@@ -68,20 +68,32 @@ func TestLinuxPortHolder(t *testing.T) {
 	if got, err := (linux{}).PortHolder(fakeOut("", nil), "", 80); got != "" || err != nil {
 		t.Errorf("free port: %q %v", got, err)
 	}
-	if got, _ := (linux{}).PortHolder(fakeOut("tcp LISTEN 0 511 0.0.0.0:80 0.0.0.0:*\n", nil), "", 80); got != "unknown" {
+	if got, _ := (linux{}).PortHolder(fakeOut("LISTEN 0 511 0.0.0.0:80 0.0.0.0:*\n", nil), "", 80); got != "unknown" {
 		t.Errorf("no process info: %q", got)
 	}
 }
 
+// Real `ss -ltnpH` output has no Netid column: the local address is field 4.
+func TestLinuxPortHolder_TCPOnlyHostSpecific(t *testing.T) {
+	out := "LISTEN 0      4096   127.0.0.53%lo:8080 0.0.0.0:*    users:((\"systemd-resolve\",pid=640,fd=14))\n"
+	if got, err := (linux{}).PortHolder(fakeOut(out, nil), "127.0.0.2", 8080); got != "" || err != nil {
+		t.Errorf("listener on 127.0.0.53 must not conflict with 127.0.0.2: %q %v", got, err)
+	}
+	out += "LISTEN 0      4096       127.0.0.2:8080 0.0.0.0:*    users:((\"myapp\",pid=51,fd=3))\n"
+	if got, _ := (linux{}).PortHolder(fakeOut(out, nil), "127.0.0.2", 8080); got != "51 myapp" {
+		t.Errorf("listener on 127.0.0.2 must conflict: %q", got)
+	}
+}
+
 func TestLinuxPortHolder_TwoLines(t *testing.T) {
-	out := "tcp LISTEN 0 511 [::]:80 [::]:* users:((\"apache2\",pid=9,fd=4))\ntcp LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:((\"nginx\",pid=812,fd=6))\n"
+	out := "LISTEN 0 511 [::]:80 [::]:* users:((\"apache2\",pid=9,fd=4))\nLISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:((\"nginx\",pid=812,fd=6))\n"
 	if got, _ := (linux{}).PortHolder(fakeOut(out, nil), "", 80); got != "9 apache2" {
 		t.Errorf("got %q", got)
 	}
 }
 
 func TestLinuxPortHolder_IPv6Wildcard(t *testing.T) {
-	out := "tcp LISTEN 0 511 [::]:80 [::]:* users:((\"nginx\",pid=812,fd=6))\n"
+	out := "LISTEN 0 511 [::]:80 [::]:* users:((\"nginx\",pid=812,fd=6))\n"
 	if got, _ := (linux{}).PortHolder(fakeOut(out, nil), "", 80); got != "812 nginx" {
 		t.Errorf("host \"\": %q", got)
 	}

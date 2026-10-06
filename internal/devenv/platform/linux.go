@@ -32,10 +32,16 @@ func (linux) PortHolder(x execx.Runner, host string, port int) (string, error) {
 	holder := ""
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
-		if len(f) < 5 {
+		// `ss -t` prints State Recv-Q Send-Q Local Peer; with -u as well a
+		// leading Netid column shifts everything right by one.
+		col := 3
+		if len(f) > 0 && (strings.HasPrefix(f[0], "tcp") || strings.HasPrefix(f[0], "udp")) {
+			col = 4
+		}
+		if len(f) <= col {
 			continue
 		}
-		bound, _ := splitLocal(f[4])
+		bound, _ := splitLocal(f[col])
 		if !conflicts(host, bound) {
 			continue
 		}
