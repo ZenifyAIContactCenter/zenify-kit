@@ -82,15 +82,57 @@ func (w *Writer) abs(path string) string {
 	return filepath.Join(w.Root, path)
 }
 
-func (w *Writer) checkProtected(abs string) error {
-	rel, err := filepath.Rel(w.Root, abs)
-	if err != nil {
-		return nil // outside Root cannot match a Root-relative prefix
+// resolve returns abs with symlinks resolved in its deepest existing
+// ancestor; the not-yet-existing tail is appended unchanged.
+func resolve(abs string) (string, error) {
+	abs = filepath.Clean(abs)
+	var tail []string
+	cur := abs
+	for {
+		r, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				r = filepath.Join(r, tail[i])
+			}
+			return r, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
 	}
-	rel = filepath.ToSlash(rel)
+}
+
+func within(base, target string) bool {
+	rel, err := filepath.Rel(base, target)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// checkProtected refuses targets that resolve outside Root or at/under a
+// Protected directory, following symlinks on both sides.
+func (w *Writer) checkProtected(abs string) error {
+	root, err := resolve(w.Root)
+	if err != nil {
+		return err
+	}
+	target, err := resolve(abs)
+	if err != nil {
+		return err
+	}
+	if !within(root, target) {
+		return fmt.Errorf("refusing to touch %s: outside workspace root %s", abs, w.Root)
+	}
 	for _, p := range w.Protected {
-		p = strings.TrimSuffix(filepath.ToSlash(filepath.Clean(p)), "/")
-		if rel == p || strings.HasPrefix(rel, p+"/") {
+		prot, err := resolve(filepath.Join(w.Root, p))
+		if err != nil {
+			return err
+		}
+		if within(prot, target) {
 			return fmt.Errorf("refusing to touch protected path %s (under %s)", abs, p)
 		}
 	}
@@ -102,15 +144,49 @@ func (w *Writer) add(c Change) Change {
 	return c
 }
 
-// writeFile writes content with exactly mode, creating parent directories.
+// beforeWriteHook is a test seam called with the temp file path after it has
+// been chmoded and before any content is written.
+var beforeWriteHook func(tmp string)
+
+// writeFile writes content so that the final path never exists with a mode
+// other than mode: a same-directory temp file is chmoded first, filled,
+// synced, then renamed over path.
 func writeFile(path string, content []byte, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	if err := WriteFileAtomic(path, content); err != nil {
+	tmp, err := os.CreateTemp(dir, ".zenify-write-*")
+	if err != nil {
 		return err
 	}
-	return os.Chmod(path, mode)
+	name := tmp.Name()
+	fail := func(err error) error {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		return fail(err)
+	}
+	if beforeWriteHook != nil {
+		beforeWriteHook(name)
+	}
+	if _, err := tmp.Write(content); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 func (w *Writer) record(abs string, content []byte) {

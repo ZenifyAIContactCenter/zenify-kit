@@ -326,3 +326,98 @@ func TestUnifiedDiffHunks(t *testing.T) {
 		t.Fatal("identical must be empty")
 	}
 }
+
+func TestManagedWriterModeExactOnNewAndOverwrite(t *testing.T) {
+	w, root := newTestWriter(t, true)
+	oldMask := syscallUmask(0)
+	defer syscallUmask(oldMask)
+
+	p := filepath.Join(root, "new.env")
+	if _, err := w.Write(p, []byte("S=1\n"), 0o600, PolicyKitOwned); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("new mode %v", fi.Mode().Perm())
+	}
+	q := filepath.Join(root, "old.env")
+	mustWrite(t, q, []byte("OLD=1\n"), 0o644)
+	if err := os.Chmod(q, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(q, []byte("NEW=1\n"), 0o600, PolicyBackupThenWrite); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(q); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("overwrite mode %v", fi.Mode().Perm())
+	}
+}
+
+func TestManagedWriterTempChmodedBeforeContent(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "s")
+	var seen os.FileMode
+	beforeWriteHook = func(tmp string) {
+		fi, err := os.Stat(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = fi.Mode().Perm()
+	}
+	defer func() { beforeWriteHook = nil }()
+	if err := writeFile(p, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if seen != 0o600 {
+		t.Fatalf("temp mode before content = %v", seen)
+	}
+}
+
+func TestManagedWriterSymlinkIntoProtectedRefused(t *testing.T) {
+	w, root := newTestWriter(t, true)
+	data := filepath.Join(root, "localenv", "data")
+	if err := os.MkdirAll(data, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(data, "keep"), []byte("k"), 0o600)
+	link := filepath.Join(root, "localenv", "x")
+	if err := os.Symlink(data, link); err != nil {
+		t.Skip("symlink unsupported:", err)
+	}
+	if _, err := w.Write(filepath.Join(link, "f"), []byte("x"), 0o600, PolicyKitOwned); err == nil {
+		t.Fatal("write through link: want error")
+	}
+	if _, err := os.Stat(filepath.Join(data, "f")); err == nil {
+		t.Fatal("file written into protected dir")
+	}
+	if _, err := w.Remove(filepath.Join(link, "keep")); err == nil {
+		t.Fatal("remove through link: want error")
+	}
+	if _, err := os.Stat(filepath.Join(data, "keep")); err != nil {
+		t.Fatal("protected file removed")
+	}
+}
+
+func TestManagedWriterEscapingRootRefused(t *testing.T) {
+	w, root := newTestWriter(t, true)
+	outside := filepath.Join(filepath.Dir(root), filepath.Base(root)+"-outside")
+	for _, p := range []string{"../escape", outside, filepath.Join(root, "..", "escape2")} {
+		if _, err := w.Write(p, []byte("x"), 0o600, PolicyKitOwned); err == nil {
+			t.Fatalf("write %s: want error", p)
+		}
+		if _, err := w.Remove(p); err == nil {
+			t.Fatalf("remove %s: want error", p)
+		}
+	}
+	if _, err := os.Stat(outside); err == nil {
+		t.Fatal("outside file created")
+	}
+	// A symlink inside Root pointing outside is also an escape.
+	out := t.TempDir()
+	link := filepath.Join(root, "out")
+	if err := os.Symlink(out, link); err != nil {
+		t.Skip("symlink unsupported:", err)
+	}
+	if _, err := w.Write(filepath.Join(link, "f"), []byte("x"), 0o600, PolicyKitOwned); err == nil {
+		t.Fatal("symlink escape: want error")
+	}
+}
