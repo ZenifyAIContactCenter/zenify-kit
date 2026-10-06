@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/managed"
@@ -99,5 +100,35 @@ func TestDown_DryRun_NoWritesAndNonGoalsUntouched(t *testing.T) {
 	}
 	if ok, err := guardInstalled(home); err != nil || ok {
 		t.Errorf("down --apply must remove git-guard, installed=%v err=%v", ok, err)
+	}
+}
+
+// A manifest without `local:` leaves down's preview as before.
+func TestUpDown_NoLocalUnchanged(t *testing.T) {
+	ws := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	repos := filepath.Join(ws, "manifest", "repos.yaml")
+	if err := os.MkdirAll(filepath.Dir(repos), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(repos, []byte("org: TestOrg\nrepos:\n  - name: svc\n    path: svc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	cmd := newDownCmd()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--workspace", ws, "--manifest", repos})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("down preview: %v", err)
+	}
+	// ASCII-only pins (the language gate forbids untagged Vietnamese in source).
+	got := out.String()
+	for _, want := range []string{"zenify down", "PREVIEW", "no git-guard hook to remove", "--apply"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("down preview missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(strings.ToLower(got), "local") {
+		t.Errorf("down preview mentions local-dev for a manifest without local:\n%s", got)
 	}
 }

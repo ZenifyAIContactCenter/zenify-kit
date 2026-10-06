@@ -494,3 +494,40 @@ func TestWriteRelocateLog_ToIsWorkspaceAbsolute(t *testing.T) {
 		t.Fatalf("relocate.json missing workspace-absolute To %q:\n%s", wantTo, b)
 	}
 }
+
+// A manifest without `local:` must plan and render exactly as before: Repo.Local
+// stays nil, the plan is the plain CLONE row, and no local-dev wording appears.
+// Up's dry-run table is pinned through buildPlan + renderPlanTable with a fake
+// gh (the full command output depends on the real `gh` login, so it is not
+// pinned byte for byte); down's preview is pinned in down_test.go.
+func TestUpDown_NoLocalUnchanged_Up(t *testing.T) {
+	m, err := manifest.Parse([]byte("org: ZenifyAIContactCenter\nrepos:\n  - name: contact-center-be\n    url: git@github.com:ZenifyAIContactCenter/contact-center-be.git\n    path: contact-center-be\n    base: origin/staging\n"), "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Repos[0].Local != nil {
+		t.Fatal("manifest without local: must leave Repo.Local nil")
+	}
+	if err := manifest.ValidateLocal(m, nil, nil); err != nil {
+		t.Fatalf("ValidateLocal on a manifest without local: %v", err)
+	}
+	gh := fakeGH{
+		auth: []byte("  ✓ Logged in to github.com account natepxn\n  - Token scopes: 'read:org', 'repo'\n"),
+		list: []byte(`[{"name":"contact-center-be","sshUrl":"git@github.com:ZenifyAIContactCenter/contact-center-be.git","viewerPermission":"MAINTAIN","isArchived":false}]`),
+	}
+	plans, auth, err := buildPlan(m, gh, fakeGit{}, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	renderPlanTable(&out, plans, auth)
+	got := out.String()
+	for _, want := range []string{"contact-center-be", "CLONE", "(dry-run — nothing was changed; run with --apply or in a terminal to apply)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("table missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(strings.ToLower(got), "local") {
+		t.Errorf("table mentions local-dev for a manifest without local:\n%s", got)
+	}
+}
