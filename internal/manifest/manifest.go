@@ -17,6 +17,7 @@ type Repo struct {
 	Base       string   `yaml:"base"`
 	Tags       []string `yaml:"tags"`
 	SecretKeys []string `yaml:"secretKeys"` // repo-only env keys, scaffolded on top of Manifest.SecretKeys; names only, never values (FR-041)
+	Local      *Local   `yaml:"local"`      // local-dev profile; nil when the repo declares none
 }
 
 // Manifest is the full desired-set plus the GitHub org that owns it.
@@ -82,8 +83,9 @@ func applyOverlay(m *Manifest, overlayPath string) (*Manifest, error) {
 	}
 	var ov struct {
 		Repos []struct {
-			Name string `yaml:"name"`
-			Path string `yaml:"path"`
+			Name  string `yaml:"name"`
+			Path  string `yaml:"path"`
+			Local *Local `yaml:"local"`
 		} `yaml:"repos"`
 	}
 	if err := yaml.Unmarshal(ob, &ov); err != nil {
@@ -91,8 +93,14 @@ func applyOverlay(m *Manifest, overlayPath string) (*Manifest, error) {
 	}
 	for _, o := range ov.Repos {
 		for i := range m.Repos {
-			if m.Repos[i].Name == o.Name && o.Path != "" {
+			if m.Repos[i].Name != o.Name {
+				continue
+			}
+			if o.Path != "" {
 				m.Repos[i].Path = o.Path
+			}
+			if o.Local != nil && m.Repos[i].Local != nil {
+				mergeLocal(m.Repos[i].Local, o.Local)
 			}
 		}
 	}
