@@ -1,0 +1,29 @@
+# Infra service catalog for `zenify local`. Ports mirror localenv/.env.
+secrets: [JWT_SECRET, LUMI_INTERNAL_TOKEN, CCU_METRICS_TOKEN]
+
+services:
+  - {name: mongodb, required: true, ports: [27017]}
+  - {name: mysql, required: true, ports: [3306]}
+  - {name: redis, required: true, ports: [6379]}
+  - {name: dns, required: true}
+  - {name: caddy, required: true}
+  - name: elasticsearch
+    default: true
+    ports: [9200]
+    domains: [{name: es, port: 9200}]
+  - name: minio
+    default: true
+    ports: [9000, 9001]
+    domains: [{name: s3, port: 9000}]
+  - {name: postgres, ports: [5432]}
+  - {name: kafka, ports: [9092]}
+  - name: kafka-ui
+    needs: [kafka]
+    ports: [8080]
+    domains: [{name: kafka-ui, port: 8080}]
+  - name: kibana
+    needs: [elasticsearch]
+    ports: [5601]
+    domains: [{name: kibana, port: 5601}]
+  - {name: monstache, needs: [mongodb, elasticsearch]}
+  - {name: sftp, ports: [2222]}
