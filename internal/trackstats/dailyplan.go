@@ -79,11 +79,15 @@ func computeDailyPlan(in Input, logEv []Event, items []Item, works map[string]*w
 		return nil
 	}
 	itemOf := map[string]Item{}
-	from := map[string]Item{} // the first item started from a ref wins
+	// The first item started from a ref wins, unless it ended and a later one took the ref
+	// again (an open GitHub/Plane item can be re-taken): then the later run wins.
+	from := map[string]Item{}
+	runs := map[string][]Item{} // every item started from a ref: their wall time all counts
 	for _, it := range items {
 		itemOf[it.ID] = it
 		if f := works[it.ID].from; f != "" {
-			if _, ok := from[f]; !ok {
+			runs[f] = append(runs[f], it)
+			if prev, ok := from[f]; !ok || (prev.Status != "running" && prev.Status != "stale") {
 				from[f] = it
 			}
 		}
@@ -115,7 +119,9 @@ func computeDailyPlan(in Input, logEv []Event, items []Item, works map[string]*w
 	}
 	bound := map[string]int{"S": scale.S, "M": scale.M, "L": scale.L}
 	plan := &DailyPlan{Items: []DailyPlanItem{}}
-	counted := map[string]bool{}
+	// Wall time and estimate are deduplicated apart: counting an earlier run's wall time
+	// under a re-taken ref must not mark that run's own plan row as estimated.
+	wallCounted, estCounted := map[string]bool{}, map[string]bool{}
 	seen := map[string]bool{}
 	for _, id := range ids {
 		if seen[id] {
@@ -127,8 +133,10 @@ func computeDailyPlan(in Input, logEv []Event, items []Item, works map[string]*w
 			pi.URL = id
 		}
 		tr, tracked := itemOf[id]
+		viaFrom := false
 		if !tracked {
 			tr, tracked = from[id]
+			viaFrom = tracked
 		}
 		if r, ok := rows[id]; ok {
 			pi.Repo, pi.Est, pi.Title = r.repo, r.est, r.title
@@ -144,10 +152,19 @@ func computeDailyPlan(in Input, logEv []Event, items []Item, works map[string]*w
 				pi.Est = tr.Est
 			}
 			pi.Title = brief(tr, false)
-			if !counted[tr.ID] {
-				counted[tr.ID] = true
-				plan.WallMin += tr.WallMin
+			if !estCounted[tr.ID] {
+				estCounted[tr.ID] = true
 				plan.EstMin += bound[pi.Est]
+			}
+			wallRuns := []Item{tr}
+			if viaFrom {
+				wallRuns = runs[id]
+			}
+			for _, r := range wallRuns {
+				if !wallCounted[r.ID] {
+					wallCounted[r.ID] = true
+					plan.WallMin += r.WallMin
+				}
 			}
 		} else {
 			if at, ok := mergedCache[id]; ok && isPRURL(id) && at != ClosedUnmerged {

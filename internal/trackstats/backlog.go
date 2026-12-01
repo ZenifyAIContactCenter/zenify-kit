@@ -65,6 +65,15 @@ func ageDays(now, t time.Time) int {
 // also returns the issues GitHub gave, so the source is asked once.
 func computeBacklog(in Input, logEv []Event, from map[string]bool, items []Item) (Backlog, []Issue) {
 	b := Backlog{Items: []BacklogItem{}}
+	// A Plane or GitHub item still open after the item that took it ended is unfinished
+	// work: only a running or stale item keeps it off the backlog. Manual bids and SDD
+	// lines have no open/closed state of their own, so any start keeps hiding them.
+	takenLive := map[string]bool{}
+	for _, it := range items {
+		if it.From != "" && (it.Status == "running" || it.Status == "stale") {
+			takenLive[it.From] = true
+		}
+	}
 	dropped := map[string]bool{}
 	for _, e := range logEv {
 		if e.Type == "drop" {
@@ -84,7 +93,7 @@ func computeBacklog(in Input, logEv []Event, from map[string]bool, items []Item)
 		}
 		seen := map[string]bool{}
 		for _, p := range got {
-			if seen[p.URL] || from[p.URL] || dropped[p.URL] {
+			if seen[p.URL] || takenLive[p.URL] || dropped[p.URL] {
 				continue
 			}
 			seen[p.URL] = true
@@ -100,7 +109,7 @@ func computeBacklog(in Input, logEv []Event, from map[string]bool, items []Item)
 		}
 		seen := map[string]bool{}
 		for _, is := range issues {
-			if seen[is.URL] || from[is.URL] || dropped[is.URL] {
+			if seen[is.URL] || takenLive[is.URL] || dropped[is.URL] {
 				continue
 			}
 			seen[is.URL] = true

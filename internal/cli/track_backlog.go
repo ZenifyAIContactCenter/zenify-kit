@@ -334,6 +334,11 @@ func checkStartFrom(logPath, from string) error {
 			if p[6] != from {
 				continue
 			}
+			// A GitHub or Plane item still open after its run ended is unfinished work and may
+			// be taken again; a closed one is no longer offered by its source.
+			if strings.HasPrefix(from, "http") {
+				continue
+			}
 			return badTrack("track: %s was taken by %s (ended)", from, id)
 		}
 		sess, err := bindSession(filepath.Join(filepath.Dir(logPath), "sessions"), id)

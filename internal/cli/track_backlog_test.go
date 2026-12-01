@@ -231,6 +231,30 @@ func TestTrackStart_FromTaken(t *testing.T) {
 	}
 }
 
+// An open GitHub/Plane item whose earlier task ended is still unfinished work: a new
+// start may take it again (otherwise it is listed in the backlog but cannot be started).
+func TestTrackStart_FromURLTakenAgainAfterEnd(t *testing.T) {
+	const from = "https://github.com/o/r/issues/19"
+	ws := trackWS(t, true)
+	if err := os.MkdirAll(filepath.Join(ws, ".zenify", "track", "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := startFrom(t, ws, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := trackOutRe.FindStringSubmatch(out)[1]
+	if _, err := startFrom(t, ws, from); err == nil || !strings.Contains(err.Error(), "is taken by "+a) {
+		t.Fatalf("running: err = %v", err)
+	}
+	if _, err := runTrack(t, ws, "end", a, "--done", "--rounds", "0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startFrom(t, ws, from); err != nil {
+		t.Fatalf("ended: start --from an open issue again failed: %v", err)
+	}
+}
+
 // FR-4.1: no bind in any session log prints "session -".
 func TestTrackStart_FromTakenNoSession(t *testing.T) {
 	ws := trackWS(t, true)

@@ -113,6 +113,38 @@ func TestBacklogGitHubHiddenByFrom(t *testing.T) {
 	}
 }
 
+// An issue or Plane item still open after the task that took it ended (done, cancelled,
+// a PR that did not close it) is unfinished work: it comes back to the backlog instead
+// of staying hidden for good (infrastructure#19 vanished after an 8-minute task).
+func TestBacklogOpenIssueReturnsAfterTakingTaskEnds(t *testing.T) {
+	const plane1 = "https://plane.example/ws/browse/OPS-1/"
+	a, b, c := cid("task", 1), cid("fix", 2), cid("task", 3)
+	in := base(lines(
+		row(now.Add(-3*time.Hour), "start", a, "task", "r", "S", issue1),
+		row(now.Add(-2*time.Hour), "end", a, "done", "0", "0"),
+		row(now.Add(-time.Hour), "start", b, "fix", "r", "S", issue2),
+		row(now.Add(-3*time.Hour), "start", c, "task", "r", "S", plane1),
+		row(now.Add(-2*time.Hour), "end", c, "cancelled", "-", "-"),
+	))
+	in.GitHub = func() ([]Issue, error) {
+		return []Issue{{URL: issue1, Repo: "r", Title: "one", CreatedAt: now}, {URL: issue2, Repo: "r", Title: "two", CreatedAt: now}}, nil
+	}
+	in.Plane = func() ([]PlaneItem, error) {
+		return []PlaneItem{{Key: "OPS-1", URL: plane1, Title: "p", CreatedAt: now}}, nil
+	}
+	r, _ := Compute(in)
+	got := map[string]bool{}
+	for _, it := range r.Backlog.Items {
+		got[it.ID] = true
+	}
+	if !got[issue1] || !got[plane1] {
+		t.Fatalf("open items whose task ended are hidden: %+v", r.Backlog.Items)
+	}
+	if got[issue2] {
+		t.Fatalf("issue taken by a running task is listed: %+v", r.Backlog.Items)
+	}
+}
+
 func TestBacklogGitHubHiddenByDrop(t *testing.T) { // SC-8 stats part
 	in := base(lines(row(now, "drop", issue1)))
 	in.GitHub = func() ([]Issue, error) {
