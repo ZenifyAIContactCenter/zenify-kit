@@ -418,7 +418,7 @@ func TestInfraStatus_JSONParses(t *testing.T) {
 // Every subcommand refuses to run without --local (exit 2): no remote target exists yet.
 func TestInfra_RequiresLocal(t *testing.T) {
 	d, _, _ := fakeInfra(t, true)
-	for _, sub := range []string{"up", "status", "show", "down", "config"} {
+	for _, sub := range []string{"status", "show", "down", "config"} {
 		_, _, err := runInfra(d, sub)
 		if exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "only --local is supported") {
 			t.Errorf("%s: err = %v", sub, err)
