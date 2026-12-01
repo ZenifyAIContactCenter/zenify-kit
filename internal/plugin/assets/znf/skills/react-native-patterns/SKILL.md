@@ -1,6 +1,6 @@
 ---
 name: react-native-patterns
-description: Use when writing or changing React Native app code (react-native dependency, ios/ + android/) — design tokens over hex/inline styles, JS-only vs native rebuild, iOS/Android native-module parity, runtime permissions, background push, release logging, device verification.
+description: Use when writing or changing React Native app code (react-native dependency, ios/ + android/) — design tokens, spacing / control sizes / touch targets, JS-only vs native rebuild, OTA on old binaries, iOS/Android native-module parity, permissions, background push, logging, device verification.
 allowed-tools: Read Grep Glob Bash
 ---
 
@@ -45,6 +45,14 @@ const styles = StyleSheet.create({
 - Stop regressions mechanically: a lint rule (`no-restricted-syntax` on hex `Literal`s, off inside
   the theme module) plus a counter script whose numbers a PR may only lower.
 
+## Spacing, control sizes, touch targets
+
+- Spacing, control heights (button, input, search bar) and touch targets come from role-named tokens
+  copied from the platform's system controls; shared button / input components use them.
+- Touch target >= 44pt (iOS) / 48dp: a smaller control adds `hitSlop`; an input box is a `Pressable`
+  that focuses the `TextInput`. No `lineHeight` on a single-line `TextInput` (iOS offsets the text).
+- Values, card / row rules and how to roll a size change out: `references/sizing.md`.
+
 ## Layout
 
 - Pad screens with safe-area insets (`useSafeAreaInsets`) instead of fixed status-bar heights; notch,
@@ -64,6 +72,12 @@ fonts or assets registered natively. Everything else reloads through Metro.
   aliases that the type checker does not (aliases live in both `tsconfig.json` and the Babel
   resolver).
 - Before claiming a native change works, build **both** platforms.
+- An OTA (JS) bundle also reaches users still on the **previous** binary. JS that calls a native
+  method added in this release must guard it (`Module.newMethod ? await Module.newMethod() : fallback`,
+  and type it optional in the wrapper) so the old binary keeps the old behaviour instead of throwing.
+- Native surfaces drawn before JS runs (notifications, the iOS call screen, a native call activity)
+  do not re-render when JS later loads config that changes them (e.g. masking a phone number):
+  push an explicit refresh from JS to each surface still on screen.
 
 ## Native modules: keep iOS and Android in step
 
@@ -113,4 +127,14 @@ fonts or assets registered natively. Everything else reloads through Metro.
 
 - Type check and lint (new lint warnings in touched files are yours to fix).
 - JS bundle builds (see above); native build on both platforms when native code changed.
+- Raising Xcode / the iOS SDK: check the archive still runs on the **lowest** supported iOS. A newer
+  toolchain can link runtime symbols the old OS lacks (the app crashes at launch before JS); list the
+  binary's undefined symbols (`nm -u`) for the suspect ones and test on a device or simulator with
+  that iOS version before uploading.
 - Run the real flow on a device or simulator; for style changes, screenshot before and after.
+
+## References
+
+Read one when its trigger fires.
+
+- `references/sizing.md` — read when setting spacing, a button / input / row height, or a touch target, or rolling a size change across the app.
