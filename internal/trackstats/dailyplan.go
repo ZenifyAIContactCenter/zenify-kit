@@ -79,11 +79,13 @@ func computeDailyPlan(in Input, logEv []Event, items []Item, works map[string]*w
 		return nil
 	}
 	itemOf := map[string]Item{}
-	from := map[string]Item{} // the first item started from a ref wins
+	// The first item started from a ref wins, unless it ended and a later one took the ref
+	// again (an open GitHub/Plane item can be re-taken): then the later run wins.
+	from := map[string]Item{}
 	for _, it := range items {
 		itemOf[it.ID] = it
 		if f := works[it.ID].from; f != "" {
-			if _, ok := from[f]; !ok {
+			if prev, ok := from[f]; !ok || (prev.Status != "running" && prev.Status != "stale") {
 				from[f] = it
 			}
 		}

@@ -82,6 +82,23 @@ func TestDailyPlanTrackID(t *testing.T) {
 	}
 }
 
+// An open issue taken again after its first run ended: the plan shows the live run, not
+// the finished one, so the user does not see "done" while work on the issue is running.
+func TestDailyPlanURLRetakenShowsLiveRun(t *testing.T) {
+	const u = "https://github.com/o/r/issues/19"
+	a, b := cid("task", 1), cid("fix", 2)
+	r, _ := Compute(base(lines(
+		row(now.Add(-4*time.Hour), "start", a, "task", "infra", "S", u),
+		row(now.Add(-3*time.Hour), "end", a, "done", "0", "0"),
+		row(now.Add(-time.Hour), "start", b, "fix", "infra", "S", u),
+		planRow(now.Add(-time.Minute), planDay, u),
+	)))
+	p := r.Today.DailyPlan
+	if p == nil || len(p.Items) != 1 || p.Items[0].Status != "running" {
+		t.Fatalf("plan = %+v", p)
+	}
+}
+
 func TestDailyPlanPRMerged(t *testing.T) { // SC-5b
 	u := "https://github.com/o/r/pull/9"
 	in := base(lines(planRow(now.Add(-time.Minute), planDay, u)))
