@@ -405,7 +405,8 @@ func TestRemoteUp_GithubSSHByOutput(t *testing.T) {
 	}
 	rr = newRemoteRun(t, "dev", "", remoteRule{match: "git@github.com", out: "git@github.com: Permission denied (publickey).\n"})
 	_, _, err := rr.up("box", "", "", "", nil, false)
-	if err == nil || !strings.Contains(err.Error(), "gh ssh-key add") || !strings.Contains(err.Error(), "ssh-keygen -t ed25519") {
+	if err == nil || !strings.Contains(err.Error(), "gh ssh-key add") || !strings.Contains(err.Error(), "ssh-keygen -t ed25519") ||
+		!strings.Contains(err.Error(), "admin:public_key") || !strings.Contains(err.Error(), "github.com/settings/keys") {
 		t.Fatalf("err = %v", err)
 	}
 	if len(rr.interactive) != 0 {

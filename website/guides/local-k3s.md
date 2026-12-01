@@ -36,7 +36,7 @@ Không cần SSH tay vào devbox: [`zenify infra up --remote`](/reference/cli/ze
 Điều kiện:
 
 - Laptop có `zenify` bản release và `gh auth login` xong (token được chuyển sang devbox qua stdin).
-- Devbox là Ubuntu/Debian có systemd, nhận SSH bằng key (key có passphrase phải nạp vào ssh-agent), user có quyền sudo (mật khẩu sudo chỉ nhập một lần, không được lưu), và đã có key SSH GitHub (`ssh -T git@github.com` thành công): kit không tự tạo key này.
+- Devbox là Ubuntu/Debian có systemd, nhận SSH bằng key (key có passphrase phải nạp vào ssh-agent), user có quyền sudo (mật khẩu sudo chỉ nhập một lần, không được lưu), và đã có key SSH GitHub (`ssh -T git@github.com` thành công): kit không tự tạo key này. Chưa có thì trên devbox chạy `ssh-keygen -t ed25519`, rồi thêm `~/.ssh/id_ed25519.pub` vào GitHub bằng `gh auth refresh -h github.com -s admin:public_key && gh ssh-key add ~/.ssh/id_ed25519.pub` (token `gh` mặc định thiếu scope `admin:public_key`) hoặc dán vào https://github.com/settings/keys, sau đó chạy lại `zenify infra up --remote <tên>`.
 
 ```bash
 zenify infra up --remote devbox                      # lần đầu hỏi host, user, port, key rồi lưu vào ~/.zenify/devices.json

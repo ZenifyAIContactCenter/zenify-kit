@@ -336,7 +336,7 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 		if err != nil {
 			detail = strings.TrimSpace(detail + " " + err.Error())
 		}
-		return fail("github-ssh", fmt.Errorf("the devbox cannot clone from GitHub over ssh (%s); on the devbox run:\n  1. ssh-keygen -t ed25519\n  2. gh ssh-key add ~/.ssh/id_ed25519.pub\n  3. %s", detail, rerun))
+		return fail("github-ssh", fmt.Errorf("the devbox cannot clone from GitHub over ssh (%s); on the devbox run:\n  1. ssh-keygen -t ed25519\n  2. add ~/.ssh/id_ed25519.pub to GitHub: gh auth refresh -h github.com -s admin:public_key && gh ssh-key add ~/.ssh/id_ed25519.pub (or paste it at https://github.com/settings/keys)\n  3. %s", detail, rerun))
 	}
 	done("github-ssh", "ok")
 
