@@ -51,8 +51,6 @@ mongo:
   msghub_db: <database>
 ```
 
-`project_id` chỉ là project MCP `zenify-posthog` mở ra lúc đầu, không giới hạn quyền: trong mỗi phiên MCP, agent đổi sang project khác bằng tool `switch-project` của PostHog, và lựa chọn đó chỉ có tác dụng trong phiên đó. App mobile gửi dữ liệu vào project riêng (khai báo ở `posthog_mobile.project_id` trong catalog), nên `POSTHOG_API_KEY` phải đọc được cả project đó. Key chỉ gắn với một project thì PostHog ẩn `switch-project` và agent không đọc được dữ liệu app.
-
 Query trong `posthog.upstream` được giữ nguyên khi proxy chuyển tiếp. Nếu client gửi cùng key thì giá trị của upstream thắng; key khác của client vẫn được nối thêm. Cặp nào của client chứa dấu `;` hoặc có key không giải mã được thì bị bỏ, để client không chèn được key mà upstream giữ.
 
 ::: warning Khi nâng cấp broker

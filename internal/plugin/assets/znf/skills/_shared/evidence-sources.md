@@ -38,13 +38,8 @@ that, not as catalog drift.
   Web front end: PostHog exceptions first.
 - **Queue / background job** — find the project's backlog or lag metric with
   `list_prometheus_metric_names`, query it, then confirm the real keys with `zenify redis-read`.
-- **User-side** (what a user saw or clicked) — PostHog: events, sessions, exceptions.
-- **Mobile app** (repo `Zenify`, React Native) — same `zenify-posthog` server, other project: it starts
-  in `posthog.project_id` (web, backend), so first `exec` `call switch-project {"projectId": <id>}` with
-  `posthog_mobile.project_id` from `zenify catalog`. The switch lasts for this MCP session only. The app
-  sends exceptions, native crashes and Logs (`service.name = zenify-mobile`, attributes `userId`,
-  `domain`, `platform`). No `switch-project` tool, or no `posthog_mobile` → the broker key cannot read
-  that project; say so, never answer from the web project.
+- **User-side** (what a user saw or clicked) — PostHog: events, sessions, exceptions. Mobile or
+  native client flow → PostHog Logs (see below).
 
 Then confirm stored state with `zenify db-read [--prd]` and `zenify redis-read [--prd]`.
 
@@ -113,6 +108,22 @@ The PostHog MCP server exposes **one** tool, `exec`, which takes one command per
 
 There is no separate MCP tool per PostHog tool, so never write one as `mcp__…__<name>`. The broker
 key is read-only, so no write tool is available.
+
+### PostHog Logs — replay one flow
+
+Clients that ship OTLP logs to PostHog (mobile apps, native modules) are read with the `logs-*`
+tools, not `events`. The app's `service.name`, its correlation attribute (a call, request or
+session id) and its tag prefixes come from the repo's own conventions skill.
+
+1. Find the flow: `logs-group-by` with `serviceNames`, a narrow `dateRange` and `groupBys` on the
+   correlation attribute (`source: log`), filtered by user or tenant attribute in `filterGroup`.
+2. Replay it: `query-logs` with the same `serviceNames` and `dateRange` (both required in practice,
+   a missing `dateRange` is a 400), `filterGroup` `[{key: <id attr>, type: log_attribute,
+   operator: exact, value: <id>}]`, `orderBy: earliest`. Page with `after`.
+3. Lines without the id (push wake-up, native layer, reconnect) → drop the id filter, keep the user
+   filter and a window of a few seconds around the first and last line.
+4. Report the timeline as `time · source · body · key attrs`, then name the first step that is
+   missing or out of order. `logs-attributes-list` lists the attribute keys that exist.
 
 ## Data handling
 

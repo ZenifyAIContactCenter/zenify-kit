@@ -197,21 +197,3 @@ func TestParse_ProjectIDIsNumberOnTheWire(t *testing.T) {
 		t.Errorf("posthog json = %s, want %s", b, want)
 	}
 }
-
-func TestParse_PostHogMobileOptional(t *testing.T) {
-	c, err := Parse([]byte(fixture))
-	if err != nil || c.PostHogMobile != nil {
-		t.Fatalf("absent posthog_mobile: %+v %v", c.PostHogMobile, err)
-	}
-	withMobile := strings.Replace(fixture, "ignore:\n", "posthog_mobile:\n  project_id: 7\n  covers: [svc-b]\nignore:\n", 1)
-	if c, err = Parse([]byte(withMobile)); err != nil {
-		t.Fatal(err)
-	}
-	b, err := json.Marshal(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := `"posthog_mobile":{"project_id":7,"covers":["svc-b"]}`; !strings.Contains(string(b), want) {
-		t.Errorf("catalog json = %s, want %s", b, want)
-	}
-}
