@@ -82,9 +82,11 @@ func computeDailyPlan(in Input, logEv []Event, items []Item, works map[string]*w
 	// The first item started from a ref wins, unless it ended and a later one took the ref
 	// again (an open GitHub/Plane item can be re-taken): then the later run wins.
 	from := map[string]Item{}
+	runs := map[string][]Item{} // every item started from a ref: their wall time all counts
 	for _, it := range items {
 		itemOf[it.ID] = it
 		if f := works[it.ID].from; f != "" {
+			runs[f] = append(runs[f], it)
 			if prev, ok := from[f]; !ok || (prev.Status != "running" && prev.Status != "stale") {
 				from[f] = it
 			}
@@ -129,8 +131,10 @@ func computeDailyPlan(in Input, logEv []Event, items []Item, works map[string]*w
 			pi.URL = id
 		}
 		tr, tracked := itemOf[id]
+		viaFrom := false
 		if !tracked {
 			tr, tracked = from[id]
+			viaFrom = tracked
 		}
 		if r, ok := rows[id]; ok {
 			pi.Repo, pi.Est, pi.Title = r.repo, r.est, r.title
@@ -150,6 +154,14 @@ func computeDailyPlan(in Input, logEv []Event, items []Item, works map[string]*w
 				counted[tr.ID] = true
 				plan.WallMin += tr.WallMin
 				plan.EstMin += bound[pi.Est]
+			}
+			if viaFrom {
+				for _, r := range runs[id] {
+					if !counted[r.ID] {
+						counted[r.ID] = true
+						plan.WallMin += r.WallMin
+					}
+				}
 			}
 		} else {
 			if at, ok := mergedCache[id]; ok && isPRURL(id) && at != ClosedUnmerged {

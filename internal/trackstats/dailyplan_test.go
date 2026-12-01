@@ -97,6 +97,10 @@ func TestDailyPlanURLRetakenShowsLiveRun(t *testing.T) {
 	if p == nil || len(p.Items) != 1 || p.Items[0].Status != "running" {
 		t.Fatalf("plan = %+v", p)
 	}
+	// Both runs count toward the day's wall time: 60 min ended + 60 min running.
+	if p.WallMin != 120 || p.EstMin != 15 {
+		t.Fatalf("wallMin=%d estMin=%d, want 120 and 15", p.WallMin, p.EstMin)
+	}
 }
 
 func TestDailyPlanPRMerged(t *testing.T) { // SC-5b
