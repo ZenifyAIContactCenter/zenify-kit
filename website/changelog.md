@@ -8,6 +8,12 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.84.0
+
+*2026-12-01*
+
+- **Dựng devbox từ laptop:** `zenify infra up --remote [<tên>]` chạy trên laptop, qua SSH chuẩn bị một devbox Ubuntu/Debian trắng rồi chạy `zenify infra up --local` trên đó, log hiện thẳng trên terminal laptop. Lần đầu lệnh hỏi host, user, port, SSH key và lưu vào `~/.zenify/devices.json` (không lưu mật khẩu). Các bước tự làm, có rồi thì bỏ qua: ghi sudoers không mật khẩu (hỏi y/N, sudo hỏi mật khẩu một lần), cài tool thiếu bằng apt (`gh` từ repo chính thức `cli.github.com`), cài zenify cùng version với laptop, đăng nhập gh bằng token của laptop, kiểm devbox clone được GitHub qua SSH, onboard workspace bằng `zenify up`. Các cờ `--profile`, `--chart-ref`, `--ref`, `--verbose` được chuyển nguyên sang devbox; `--remote-workspace` đổi thư mục workspace khi devbox chưa có. Điều kiện: devbox đăng nhập SSH bằng key và tự có SSH key GitHub. Xem [Devbox k3s cục bộ](/guides/local-k3s#cai-tu-laptop). ([#426](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/426))
+
 ## v0.83.0
 
 *2026-11-27*
