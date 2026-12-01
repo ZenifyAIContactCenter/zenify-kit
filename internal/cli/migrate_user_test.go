@@ -810,7 +810,7 @@ func TestUp_UnreadableClaudeJSONKeepsPlaneGuard(t *testing.T) {
 // zenify-zenie was never a user-scope kit install: up must not take a
 // user-scope server of that name back, even one on the kit's /mcp/zenie path.
 func TestUserScoped_LeavesZenieAlone(t *testing.T) {
-	got := userScoped([]string{"zenify-grafana", "zenify-posthog", "zenify-posthog-mobile", "zenify-zenie", "zenify-plane"})
+	got := userScoped([]string{"zenify-grafana", "zenify-posthog", "zenify-zenie", "zenify-plane"})
 	if strings.Join(got, ",") != "zenify-grafana,zenify-posthog,zenify-plane" {
 		t.Fatalf("userScoped = %v", got)
 	}

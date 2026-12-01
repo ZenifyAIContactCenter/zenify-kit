@@ -171,11 +171,6 @@ func run(cfgPath string) error {
 	}
 	// Optional (config.Zenie): zenie answers per person, so the caller's login
 	// goes along; its tools are read-only on zenie's side.
-	// Optional (config.PostHog.MobileProjectID): the mobile app sends to its own
-	// PostHog project, so it gets its own route rather than a project switch.
-	if cfg.PostHog.MobileProjectID != "" {
-		deps.MCP["posthog-mobile"] = mcpproxy.New("posthog-mobile", posthogUp, mcpproxy.PostHogHeaders(s.POSTHOGAPIKey, cfg.PostHog.MobileProjectID), log)
-	}
 	if zenieUp != nil {
 		deps.MCP["zenie"] = mcpproxy.New("zenie", zenieUp, mcpproxy.BearerHeader(s.ZenieMCPSecret), log, mcpproxy.WithLogin())
 	}

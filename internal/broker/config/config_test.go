@@ -332,15 +332,3 @@ func TestLoad_Zenie(t *testing.T) {
 		t.Errorf("with zenie: %+v %v", c.Zenie, err)
 	}
 }
-
-func TestLoad_PostHogMobileProjectOptional(t *testing.T) {
-	c, err := Load(writeCfg(t, sampleYAML), envOf(fullEnv()))
-	if err != nil || c.PostHog.MobileProjectID != "" {
-		t.Fatalf("absent mobile_project_id: %q %v", c.PostHog.MobileProjectID, err)
-	}
-	withMobile := strings.Replace(sampleYAML, `  project_id: "123"`, "  project_id: \"123\"\n  mobile_project_id: \"456\"", 1)
-	c, err = Load(writeCfg(t, withMobile), envOf(fullEnv()))
-	if err != nil || c.PostHog.ProjectID != "123" || c.PostHog.MobileProjectID != "456" {
-		t.Fatalf("mobile_project_id: %+v %v", c.PostHog, err)
-	}
-}

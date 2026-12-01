@@ -39,9 +39,12 @@ that, not as catalog drift.
 - **Queue / background job** — find the project's backlog or lag metric with
   `list_prometheus_metric_names`, query it, then confirm the real keys with `zenify redis-read`.
 - **User-side** (what a user saw or clicked) — PostHog: events, sessions, exceptions.
-- **Mobile app** (repo `Zenify`, React Native; also the Flutter SDK) — `mcp__zenify-posthog-mobile__exec`,
-  not `zenify-posthog`: the app sends exceptions, native crashes and Logs (`service.name = zenify-mobile`,
-  attributes `userId`, `domain`, `platform`) to its own project. It captures no product events.
+- **Mobile app** (repo `Zenify`, React Native) — same `zenify-posthog` server, other project: it starts
+  in `posthog.project_id` (web, backend), so first `exec` `call switch-project {"projectId": <id>}` with
+  `posthog_mobile.project_id` from `zenify catalog`. The switch lasts for this MCP session only. The app
+  sends exceptions, native crashes and Logs (`service.name = zenify-mobile`, attributes `userId`,
+  `domain`, `platform`). No `switch-project` tool, or no `posthog_mobile` → the broker key cannot read
+  that project; say so, never answer from the web project.
 
 Then confirm stored state with `zenify db-read [--prd]` and `zenify redis-read [--prd]`.
 

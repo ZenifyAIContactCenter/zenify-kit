@@ -36,7 +36,6 @@ grafana:
 posthog:
   upstream: https://mcp.posthog.com/mcp?features=insights,flags  # danh sách feature chỉ là ví dụ
   project_id: "137053"
-  # mobile_project_id: "<id>"  # tuỳ chọn: bật /mcp/posthog-mobile cho project của app mobile
 # zenie:                    # tuỳ chọn: bật /mcp/zenie; cần env ZENIE_MCP_SECRET
 #   upstream: https://plane.zenify.vn/zen/mcp
 e2e:
@@ -52,13 +51,13 @@ mongo:
   msghub_db: <database>
 ```
 
+`project_id` chỉ là project MCP `zenify-posthog` mở ra lúc đầu, không giới hạn quyền: trong mỗi phiên MCP, agent đổi sang project khác bằng tool `switch-project` của PostHog, và lựa chọn đó chỉ có tác dụng trong phiên đó. App mobile gửi dữ liệu vào project riêng (khai báo ở `posthog_mobile.project_id` trong catalog), nên `POSTHOG_API_KEY` phải đọc được cả project đó. Key chỉ gắn với một project thì PostHog ẩn `switch-project` và agent không đọc được dữ liệu app.
+
 Query trong `posthog.upstream` được giữ nguyên khi proxy chuyển tiếp. Nếu client gửi cùng key thì giá trị của upstream thắng; key khác của client vẫn được nối thêm. Cặp nào của client chứa dấu `;` hoặc có key không giải mã được thì bị bỏ, để client không chèn được key mà upstream giữ.
 
 ::: warning Khi nâng cấp broker
 Bản broker này đổi cách chuyển tiếp một URL upstream MCP đã có sẵn query string: query của client giờ được nối thêm vào sau query của upstream (key của upstream thắng, cặp của client chứa `;` bị bỏ). Sau khi nâng cấp, kiểm tra lại từng URL upstream có query (ví dụ `posthog.upstream`) để chắc upstream vẫn nhận đúng tham số.
 :::
-
-Có `posthog.mobile_project_id` thì broker phục vụ thêm `/mcp/posthog-mobile`: cùng `posthog.upstream`, cùng `POSTHOG_API_KEY` và chế độ chỉ đọc, nhưng ghim vào project PostHog của app mobile (app React Native và SDK Flutter gửi lỗi, crash và Logs vào project này, không vào project của web). Key phải có quyền đọc project đó. Không có `mobile_project_id` thì `/mcp/posthog-mobile` trả 404 và MCP `zenify-posthog-mobile` ở máy dev báo lỗi kết nối, nên điền giá trị này trước khi phát hành bản kit đăng ký nó.
 
 Có `zenie.upstream` thì broker phục vụ `/mcp/zenie`: gửi `Authorization: Bearer $ZENIE_MCP_SECRET` (cùng giá trị với file secret `mcp_secret` trên host Zenie) và header `X-Zenify-Login` mang GitHub login của người gọi, lấy từ JWT; giá trị client tự gửi dưới tên đó bị bỏ. Không có khối `zenie` thì `/mcp/zenie` trả 404 và `ZENIE_MCP_SECRET` không bắt buộc. Bật khối này trước khi phát hành bản kit đăng ký `zenify-zenie`, nếu không MCP đó báo lỗi kết nối ở máy dev.
 

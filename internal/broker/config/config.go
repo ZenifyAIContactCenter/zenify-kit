@@ -41,10 +41,6 @@ type Config struct {
 	PostHog struct {
 		Upstream  string `yaml:"upstream"`
 		ProjectID string `yaml:"project_id"`
-		// MobileProjectID is optional: with it set the broker also serves
-		// /mcp/posthog-mobile, pinned to the mobile app's PostHog project
-		// (React Native + Flutter SDK), with the same read-only key.
-		MobileProjectID string `yaml:"mobile_project_id"`
 	} `yaml:"posthog"`
 	// Zenie is optional: with upstream set the broker serves /mcp/zenie, the
 	// team bot's own MCP endpoint (review scores, ZEN items, product knowledge).
