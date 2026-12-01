@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/device"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/reconcile"
 )
 
 // remoteDeps are the boundaries `zenify infra up --remote` touches; tests replace them.
@@ -59,14 +61,20 @@ func (d infraDeps) selectDevice(name string, out io.Writer) (device.Device, erro
 	if err != nil {
 		return device.Device{}, err
 	}
+	validSaved := func(s device.Device) (device.Device, error) {
+		if err := s.Validate(); err != nil {
+			return device.Device{}, badArgs("%s: device %q: %w", d.remote.devicesPath, s.Name, err)
+		}
+		return s, nil
+	}
 	if name != "" {
 		for _, s := range saved {
 			if s.Name == name {
-				return s, nil
+				return validSaved(s)
 			}
 		}
 	} else if len(saved) == 1 {
-		return saved[0], nil
+		return validSaved(saved[0])
 	} else if len(saved) > 1 {
 		names := make([]string, len(saved))
 		for i, s := range saved {
@@ -139,6 +147,17 @@ var aptPackages = []struct{ cmd, pkg string }{
 // docs/install_linux.md, Debian, with curl instead of wget): distro gh builds can
 // lack `gh auth token`, which the devbox preflight needs.
 const ghInstall = `sudo mkdir -p -m 755 /etc/apt/keyrings && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && sudo mkdir -p -m 755 /etc/apt/sources.list.d && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null && sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gh`
+
+// toolsProbe prints each tool `infra up --local` needs that the devbox lacks.
+// /usr/sbin holds nft and resolvectl but is off PATH in a Debian non-login
+// shell. A gh without `gh auth token` (old distro build) counts as missing; it
+// answers `gh auth token --help` with the auth help and exit 0, so the probe
+// looks for the token usage line instead of the exit code.
+const toolsProbe = `PATH="$PATH:/usr/sbin:/sbin"; for c in curl git certutil nft resolvectl gh; do command -v $c >/dev/null || echo $c; done; if command -v gh >/dev/null && ! gh auth token --help 2>&1 | grep -q 'gh auth token'; then echo gh; fi`
+
+// zenifyHomeDir is the devbox zenify home as a shell expression, matching
+// zenifyHome: $ZENIFY_HOME, else ~/.zenify.
+const zenifyHomeDir = `${ZENIFY_HOME:-$HOME/.zenify}`
 
 // unsupportedDistro names what the kit installs on Debian/Ubuntu, for a user on another distro.
 const unsupportedDistro = "only Debian or Ubuntu (apt) is supported; on Debian/Ubuntu the kit installs curl, git, libnss3-tools, nftables, systemd-resolved and gh (from cli.github.com)"
@@ -256,7 +275,7 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 	}
 
 	// tools
-	missingOut, err := remote(nil, `for c in curl git certutil nft resolvectl gh; do command -v $c >/dev/null || echo $c; done`)
+	missingOut, err := remote(nil, toolsProbe)
 	if err != nil {
 		return fail("tools", err)
 	}
@@ -340,28 +359,74 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 	}
 	done("github-ssh", "ok")
 
-	// workspace
-	const wsProbe = `p=$(cat "$HOME/.zenify/workspace" 2>/dev/null) && test -f "$p/.zenify/manifest.json" && echo "$p"; true`
-	wsOut, err := remote(nil, wsProbe)
+	// workspace: complete = the pointer names a workspace with a manifest, the
+	// knowledge store has infra.json and the dry-run plan has no repo left to
+	// clone (a failed clone leaves the pointer behind)
+	probeWorkspace := func() (ws, flagDir string, err error) {
+		// line 1: the pointer's workspace or empty; line 2: --remote-workspace expanded on the devbox
+		probe, err := remote(nil, `h=`+zenifyHomeDir+`; p=$(cat "$h/workspace" 2>/dev/null); test -f "$p/.zenify/manifest.json" || p=; printf '%s\n' "$p"; printf '%s\n' `+remoteDir(workspace))
+		if err != nil {
+			return "", "", err
+		}
+		lines := strings.Split(string(probe), "\n")
+		ws = strings.TrimSpace(lines[0])
+		if len(lines) > 1 {
+			flagDir = strings.TrimSpace(lines[1])
+		}
+		return ws, flagDir, nil
+	}
+	complete := func(ws string) (bool, error) {
+		if ws == "" {
+			return false, nil
+		}
+		if _, err := remote(nil, `test -f "`+zenifyHomeDir+`/knowledge/.config/infra.json"`); err != nil {
+			return false, nil
+		}
+		planOut, err := remote(nil, shellQuote(zen)+" up --non-interactive --json --workspace "+shellQuote(ws))
+		if err != nil {
+			return false, fmt.Errorf("plan %s: %w", ws, err)
+		}
+		var plan struct {
+			Data planData `json:"data"`
+		}
+		if err := json.Unmarshal(planOut, &plan); err != nil {
+			return false, fmt.Errorf("parse the plan of %s: %w", ws, err)
+		}
+		for _, r := range plan.Data.Repos {
+			if r.State == reconcile.Clone {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+	ws, flagDir, err := probeWorkspace()
 	if err != nil {
 		return fail("workspace", err)
 	}
-	if ws := strings.TrimSpace(string(wsOut)); ws != "" {
-		if workspace != "" && workspace != ws {
-			fmt.Fprintf(errW, "warning: the devbox already has workspace %s; --remote-workspace %s is ignored\n", ws, workspace)
-		}
+	if ws != "" && workspace != "" && flagDir != ws {
+		fmt.Fprintf(errW, "warning: the devbox already has workspace %s; --remote-workspace %s is ignored\n", ws, workspace)
+	}
+	ok, err := complete(ws)
+	if err != nil {
+		return fail("workspace", err)
+	}
+	if ok {
 		done("workspace", "skip")
 	} else {
-		upOut, err := remote(nil, shellQuote(zen)+" up --non-interactive --apply --workspace "+remoteDir(workspace))
+		target := remoteDir(workspace)
+		if ws != "" {
+			target = shellQuote(ws)
+		}
+		upOut, err := remote(nil, shellQuote(zen)+" up --non-interactive --apply --workspace "+target)
 		_, _ = out.Write(upOut)
 		if err != nil {
 			// onboarding can exit non-zero after cloning everything (typically no
-			// Claude Code on the devbox); the workspace and the knowledge store
-			// infra.json are all the up step needs
-			ready := false
-			if again, perr := remote(nil, wsProbe); perr == nil && strings.TrimSpace(string(again)) != "" {
-				_, ierr := remote(nil, `test -f "$HOME/.zenify/knowledge/.config/infra.json"`)
-				ready = ierr == nil
+			// Claude Code on the devbox); a complete workspace is all the up step needs
+			ready, cerr := false, error(nil)
+			if again, _, perr := probeWorkspace(); perr != nil {
+				cerr = perr
+			} else {
+				ready, cerr = complete(again)
 			}
 			if !ready {
 				code := exitcode.Fail
@@ -369,9 +434,12 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 				if errors.As(err, &ec) && ec.ExitCode() > 0 {
 					code = ec.ExitCode()
 				}
+				if cerr != nil {
+					err = fmt.Errorf("%w (completeness check: %v)", err, cerr)
+				}
 				return exitcode.New(code, fmt.Errorf("workspace: %w\nrerun: %s", err, rerun))
 			}
-			fmt.Fprintf(errW, "warning: workspace onboarding exited non-zero but the workspace and infra.json are in place; continuing: %v\n%s", err, upOut)
+			fmt.Fprintf(errW, "warning: workspace onboarding exited non-zero but the workspace is complete (manifest, infra.json, every repo cloned); continuing: %v\n%s", err, upOut)
 		}
 		done("workspace", "changed")
 	}

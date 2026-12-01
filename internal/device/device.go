@@ -121,7 +121,7 @@ func (d Device) SSHArgs(tty bool) []string {
 	if d.Key != "" {
 		args = append(args, "-i", d.Key)
 	}
-	args = append(args, "-o", "StrictHostKeyChecking=accept-new")
+	args = append(args, "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15")
 	if tty {
 		args = append(args, "-t")
 	} else {

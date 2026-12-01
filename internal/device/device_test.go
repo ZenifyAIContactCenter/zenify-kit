@@ -100,7 +100,7 @@ func TestDeviceValidate(t *testing.T) {
 
 func TestDeviceSSHArgs(t *testing.T) {
 	d := Device{Name: "box", Host: "10.0.0.5", User: "dev", Port: 2222, Key: "/k/id"}
-	want := []string{"-p", "2222", "-i", "/k/id", "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes", "--", "dev@10.0.0.5"}
+	want := []string{"-p", "2222", "-i", "/k/id", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "BatchMode=yes", "--", "dev@10.0.0.5"}
 	if got := d.SSHArgs(false); !reflect.DeepEqual(got, want) {
 		t.Errorf("tty=false: got %v, want %v", got, want)
 	}

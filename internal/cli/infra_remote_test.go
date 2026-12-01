@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -185,12 +186,26 @@ func satisfiedDevbox() []remoteRule {
 		{match: "os-release", out: "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\nZENIFY_SYSTEMD=1\nZENIFY_ARCH=x86_64\n"},
 		{match: "sudo -n true"},
 		{match: "command -v $c"},
+		{match: "up --non-interactive --json", out: planJSON("OK")},
 		{match: "up --non-interactive"},
 		{match: ".local/bin/zenify", out: "/home/dev/.local/bin/zenify\n0.83.0\n"},
 		{match: "gh auth status"},
 		{match: "git@github.com", out: "Hi dev! You've successfully authenticated, but GitHub does not provide shell access.\n"},
-		{match: ".zenify/workspace", out: "/home/dev/zenify\n"},
+		{match: wsProbeMatch, out: "/home/dev/zenify\n/home/dev/zenify\n"},
 	}
+}
+
+// wsProbeMatch identifies the workspace probe; its output is the pointer's
+// workspace (empty when none) then the devbox-expanded --remote-workspace.
+const wsProbeMatch = `"$h/workspace"`
+
+// planJSON is a `zenify up --json` dry-run plan with one repo per state.
+func planJSON(states ...string) string {
+	repos := make([]string, len(states))
+	for i, s := range states {
+		repos[i] = fmt.Sprintf(`{"name":"r%d","state":%q,"reason":"","path":"/home/dev/zenify/repos/r%d"}`, i, s, i)
+	}
+	return `{"schema_version":"1","data":{"account":"dev","logged_in":true,"repos":[` + strings.Join(repos, ",") + `]}}` + "\n"
 }
 
 type remoteRun struct {
@@ -250,7 +265,7 @@ func TestRemoteUp_AllSatisfiedSkips(t *testing.T) {
 		t.Fatalf("interactive calls = %v, want only the up step", rr.interactive)
 	}
 	for _, c := range rr.runner.joined() {
-		if strings.Contains(c, "apt-get") || strings.Contains(c, "install.sh") || strings.Contains(c, "--with-token") || strings.Contains(c, "up --non-interactive") {
+		if strings.Contains(c, "apt-get") || strings.Contains(c, "install.sh") || strings.Contains(c, "--with-token") || strings.Contains(c, "--apply") {
 			t.Errorf("a satisfied devbox got a change: %s", c)
 		}
 	}
@@ -536,7 +551,7 @@ func TestRemoteUp_InstallsPinnedVersion(t *testing.T) {
 }
 
 func TestRemoteUp_WorkspaceOnboard(t *testing.T) {
-	rr := newRemoteRun(t, "dev", "", remoteRule{match: ".zenify/workspace", out: ""})
+	rr := newRemoteRun(t, "dev", "", remoteRule{match: wsProbeMatch, out: "\n/home/dev/zenify\n"})
 	out, _, err := rr.up("box", "", "", "", nil, false)
 	if err != nil {
 		t.Fatal(err)
@@ -553,7 +568,7 @@ func TestRemoteUp_WorkspaceOnboard(t *testing.T) {
 }
 
 func TestRemoteUp_WorkspaceFlagIgnoredWhenPresent(t *testing.T) {
-	rr := newRemoteRun(t, "dev", "")
+	rr := newRemoteRun(t, "dev", "", remoteRule{match: wsProbeMatch, out: "/home/dev/zenify\n/srv/ws\n"})
 	out, errOut, err := rr.up("box", "/srv/ws", "", "", nil, false)
 	if err != nil {
 		t.Fatal(err)
@@ -642,8 +657,9 @@ func TestRemoteUp_OSChecksStopBeforeSudo(t *testing.T) {
 }
 
 // onboardFailingRun is a devbox with no workspace yet whose onboarding command
-// fails with claudeErr; the workspace probe answers found after onboarding.
-func onboardFailingRun(t *testing.T, found bool, infraJSON error) (*remoteRun, error) {
+// fails with claudeErr; after onboarding the workspace probe answers found and
+// the dry-run plan lists one repo in planState.
+func onboardFailingRun(t *testing.T, found bool, infraJSON error, planState string) (*remoteRun, error) {
 	t.Helper()
 	claudeErr := errors.New(`exit status 1: exec: "claude": executable file not found in $PATH`)
 	rr := newRemoteRun(t, "dev", "")
@@ -652,16 +668,21 @@ func onboardFailingRun(t *testing.T, found bool, infraJSON error) (*remoteRun, e
 	rr.d.remote.run = runnerFunc(func(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
+		case strings.Contains(joined, "up --non-interactive --json"):
+			_, _ = inner.Run(ctx, stdin, name, args...)
+			return []byte(planJSON(planState)), nil
 		case strings.Contains(joined, "up --non-interactive"):
 			_, _ = inner.Run(ctx, stdin, name, args...)
 			return []byte("cloned 11 repos\n"), claudeErr
-		case strings.Contains(joined, ".zenify/workspace"):
+		case strings.Contains(joined, wsProbeMatch):
+			_, _ = inner.Run(ctx, stdin, name, args...)
 			probes++
 			if probes == 1 || !found {
-				return nil, nil
+				return []byte("\n/home/dev/zenify\n"), nil
 			}
-			return []byte("/home/dev/zenify\n"), nil
+			return []byte("/home/dev/zenify\n/home/dev/zenify\n"), nil
 		case strings.Contains(joined, "infra.json"):
+			_, _ = inner.Run(ctx, stdin, name, args...)
 			return nil, infraJSON
 		}
 		return inner.Run(ctx, stdin, name, args...)
@@ -670,7 +691,7 @@ func onboardFailingRun(t *testing.T, found bool, infraJSON error) (*remoteRun, e
 }
 
 func TestRemoteUp_WorkspaceOnboardFailsButWorkspaceReady(t *testing.T) {
-	rr, claudeErr := onboardFailingRun(t, true, nil)
+	rr, claudeErr := onboardFailingRun(t, true, nil, "OK")
 	out, errOut, err := rr.up("box", "", "", "", nil, false)
 	if err != nil {
 		t.Fatal(err)
@@ -684,12 +705,138 @@ func TestRemoteUp_WorkspaceOnboardFailsButWorkspaceReady(t *testing.T) {
 }
 
 func TestRemoteUp_WorkspaceOnboardFailsNoInfraJSON(t *testing.T) {
-	rr, claudeErr := onboardFailingRun(t, true, errors.New("exit status 1"))
+	rr, claudeErr := onboardFailingRun(t, true, errors.New("exit status 1"), "OK")
 	out, _, err := rr.up("box", "", "", "", nil, false)
 	if err == nil || !strings.Contains(err.Error(), claudeErr.Error()) {
 		t.Fatalf("err = %v, want the onboarding error", err)
 	}
 	if strings.Contains(out, "workspace changed") || len(rr.interactive) != 0 {
 		t.Fatalf("out = %s, interactive = %v", out, rr.interactive)
+	}
+}
+
+// A clone that failed (network) leaves the pointer and infra.json behind; the
+// repos still to clone mean the workspace is not ready for `infra up --local`.
+func TestRemoteUp_WorkspaceOnboardFailsReposMissing(t *testing.T) {
+	rr, claudeErr := onboardFailingRun(t, true, nil, "CLONE")
+	out, _, err := rr.up("box", "", "", "", nil, false)
+	if exitcode.Code(err) == 0 || !strings.Contains(err.Error(), claudeErr.Error()) {
+		t.Fatalf("err = %v, want the onboarding error", err)
+	}
+	if strings.Contains(out, "workspace changed") || len(rr.interactive) != 0 {
+		t.Fatalf("out = %s, interactive = %v", out, rr.interactive)
+	}
+}
+
+// A pointer left by an earlier failed clone must not skip onboarding forever.
+func TestRemoteUp_WorkspacePointerButReposMissingReonboards(t *testing.T) {
+	rr := newRemoteRun(t, "dev", "", remoteRule{match: "up --non-interactive --json", out: planJSON("OK", "CLONE")})
+	out, _, err := rr.up("box", "", "", "", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apply bool
+	for _, c := range rr.runner.joined() {
+		if strings.Contains(c, "up --non-interactive --apply --workspace /home/dev/zenify") {
+			apply = true
+		}
+	}
+	if !apply || !strings.Contains(out, "workspace changed\n") {
+		t.Fatalf("out = %s, calls:\n%s", out, strings.Join(rr.runner.joined(), "\n"))
+	}
+}
+
+// Every devbox path under the zenify home honours ZENIFY_HOME.
+func TestRemoteUp_ProbesHonourZenifyHome(t *testing.T) {
+	rr, _ := onboardFailingRun(t, true, nil, "OK")
+	if _, _, err := rr.up("box", "", "", "", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	var pointer, infraJSON bool
+	for _, c := range rr.runner.joined() {
+		if strings.Contains(c, "$HOME/.zenify/") {
+			t.Errorf("probe ignores ZENIFY_HOME: %s", c)
+		}
+		if strings.Contains(c, "h=${ZENIFY_HOME:-$HOME/.zenify}") && strings.Contains(c, `"$h/workspace"`) {
+			pointer = true
+		}
+		if strings.Contains(c, `"${ZENIFY_HOME:-$HOME/.zenify}/knowledge/.config/infra.json"`) {
+			infraJSON = true
+		}
+	}
+	if !pointer || !infraJSON {
+		t.Fatalf("pointer probe %v, infra.json probe %v; calls:\n%s", pointer, infraJSON, strings.Join(rr.runner.joined(), "\n"))
+	}
+}
+
+// --remote-workspace '~/zenify' names the same directory as the pointer's
+// /home/dev/zenify once expanded on the devbox: no warning.
+func TestRemoteUp_WorkspaceFlagSameDirNoWarning(t *testing.T) {
+	rr := newRemoteRun(t, "dev", "")
+	_, errOut, err := rr.up("box", "~/zenify", "", "", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(errOut, "ignored") {
+		t.Fatalf("errW = %s", errOut)
+	}
+	for _, c := range rr.runner.joined() {
+		if strings.Contains(c, wsProbeMatch) && !strings.HasSuffix(c, `"$HOME"/zenify`) {
+			t.Errorf("workspace probe does not expand the flag on the devbox: %s", c)
+		}
+	}
+}
+
+func TestSelectDevice_InvalidSaved(t *testing.T) {
+	d, path := remoteTestDeps(t, "", false)
+	bad := `{"devices":[{"name":"box","host":"-oProxyCommand=x","user":"u","port":22}]}`
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := d.selectDevice("box", &bytes.Buffer{})
+	if exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), `"box"`) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// runToolsProbe runs the tools probe in sh with stub commands first on PATH;
+// ghHelp is what the stub gh prints for any arguments.
+func runToolsProbe(t *testing.T, ghHelp string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, c := range []string{"curl", "git", "certutil", "nft", "resolvectl"} {
+		if err := os.WriteFile(filepath.Join(dir, c), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil { //nolint:gosec // G306 -- test stub must be executable
+			t.Fatal(err)
+		}
+	}
+	gh := "#!/bin/sh\nprintf '%s\\n' " + shellQuote(ghHelp) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(gh), 0o755); err != nil { //nolint:gosec // G306 -- test stub must be executable
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", toolsProbe)
+	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// A distro gh without `gh auth token` counts as missing so the official build
+// replaces it. An old gh answers `gh auth token --help` with the auth help and
+// exit 0 (cobra), so the probe reads the usage line, not the exit code.
+func TestToolsProbe_OldGhIsMissing(t *testing.T) {
+	if got := runToolsProbe(t, "USAGE\n  gh auth <command> [flags]"); got != "gh" {
+		t.Fatalf("old gh: missing = %q, want gh", got)
+	}
+	if got := runToolsProbe(t, "USAGE\n  gh auth token [flags]"); got != "" {
+		t.Fatalf("current gh: missing = %q, want none", got)
+	}
+}
+
+// nft and resolvectl live in /usr/sbin, which a Debian non-login shell lacks.
+func TestToolsProbe_SearchesSbin(t *testing.T) {
+	if !strings.HasPrefix(toolsProbe, `PATH="$PATH:/usr/sbin:/sbin"; `) {
+		t.Fatalf("tools probe = %s", toolsProbe)
 	}
 }
