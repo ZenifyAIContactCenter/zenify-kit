@@ -13,11 +13,31 @@ Domain lấy theo thứ tự: `zenify infra config`, `state.json`, platform đan
 
 Lệnh chỉ nhận trạng thái Synced/Healthy khi Argo đã so sánh với đúng spec vừa apply (`status.sync.comparedTo.source` trùng `spec.source`), và chờ Application con chưa được tạo tới hết thời gian chờ.
 
+## Chạy từ laptop
+
+`zenify infra up --remote [<tên>]` dựng devbox mà không cần SSH tay vào. Điều kiện: máy này có `zenify` bản release và `gh` đã đăng nhập; devbox là Ubuntu/Debian (systemd, x86_64 hoặc arm64), nhận SSH bằng key (key có passphrase phải nạp vào ssh-agent; không hỗ trợ đăng nhập bằng mật khẩu), user có quyền sudo, và đã có key SSH GitHub để clone repo. Thông tin devbox (tên, host, user, port, key; không có mật khẩu) lưu ở `~/.zenify/devices.json` (hoặc `$ZENIFY_HOME`), quyền 0600. Chưa có tên hoặc chưa lưu thì lệnh hỏi tương tác (cần terminal); có đúng một devbox đã lưu thì không cần gõ tên, có nhiều thì lệnh dừng và liệt kê tên.
+
+Lệnh chạy 9 bước theo thứ tự, mỗi bước in `<bước> ok|skip|changed`; bước đã đạt thì `skip`, nên chạy lại an toàn:
+
+1. `connect`: SSH vào devbox.
+2. `os`: `ID` hoặc `ID_LIKE` chứa `debian`/`ubuntu`, có systemd, kiến trúc x86_64 hoặc arm64.
+3. `sudo`: kiểm `sudo -n true`. Chưa được thì hỏi `[y/N]` rồi ghi `/etc/sudoers.d/zenify-<user>` (`<user> ALL=(ALL) NOPASSWD:ALL`, mode 0440, kiểm bằng `visudo -cf`); sudo hỏi mật khẩu một lần trên terminal của bạn, kit không lưu. Trả lời `N` hoặc không có terminal thì lệnh dừng và in lệnh để bạn tự ghi.
+4. `tools`: cài bằng `apt-get` các tool thiếu trong `curl`, `git`, `certutil` (`libnss3-tools`), `nft` (`nftables`), `resolvectl` (`systemd-resolved`); `gh` cài từ repo `cli.github.com`.
+5. `zenify`: devbox có cùng phiên bản `zenify` thì bỏ qua, không thì cài qua `install.sh` đúng tag của máy này. Bản dev build không cài được: devbox đã có `zenify` thì giữ nguyên kèm cảnh báo, chưa có thì dừng.
+6. `gh-auth`: devbox chưa đăng nhập `gh` thì đẩy token của máy này qua stdin (`gh auth login --with-token`), token không nằm trong argv hay file.
+7. `github-ssh`: devbox phải clone được từ GitHub qua SSH; không thì dừng và in cách tạo key: `ssh-keygen -t ed25519`, rồi thêm `~/.ssh/id_ed25519.pub` vào GitHub bằng `gh auth refresh -h github.com -s admin:public_key && gh ssh-key add ~/.ssh/id_ed25519.pub` (token `gh` mặc định thiếu scope `admin:public_key`) hoặc dán vào https://github.com/settings/keys, sau đó chạy lại `zenify infra up --remote <tên>`.
+8. `workspace`: devbox chưa có workspace thì chạy `zenify up --non-interactive --apply --workspace <dir>` (mặc định `~/zenify`). Onboarding thoát khác 0 nhưng workspace và `~/.zenify/knowledge/.config/infra.json` đã có thì chỉ cảnh báo rồi đi tiếp (nguyên nhân thường gặp: devbox không có Claude Code).
+9. `up`: chạy `zenify infra up --local` trên devbox, cùng `--profile`, `--chart-ref`, `--ref` đã truyền, và in kết quả ngay trên terminal; mã thoát của lệnh này là mã thoát của `--remote`.
+
+Bước nào lỗi thì lệnh dừng, nêu tên bước và in dòng `rerun: zenify infra up --remote <tên> ...` để chạy lại sau khi sửa.
+
 ## Cờ
 
 | Cờ | Ý nghĩa |
 |---|---|
-| `--local` | Bắt buộc: nhắm devbox k3s cục bộ. |
+| `--local` | Chạy trên chính máy này (devbox k3s cục bộ). Cần `--local` hoặc `--remote`, hai cờ loại trừ nhau. |
+| `--remote` | Chạy từ máy này: chuẩn bị một devbox qua SSH rồi chạy `up --local` trên đó. Nhận một tên devbox tuỳ chọn (`--remote devbox`). |
+| `--remote-workspace` | Chỉ cùng `--remote`: thư mục workspace trên devbox khi devbox chưa có workspace (mặc định `~/zenify`). Devbox đã có workspace thì cờ bị bỏ qua kèm cảnh báo. |
 | `--verbose` | In mọi dòng log build ra màn hình (file log luôn có đủ). |
 | `--chart-ref` | Ref của repo helm cho chart platform và env. Mặc định là `chartRef` trong config, không có thì ref của platform đang chạy, không có nữa thì `main`. |
 | `--profile` | `core` hoặc `full`: bộ app của env (`envApps[].profiles` trong `infra.json`; app không khai `profiles` thuộc cả hai). Mặc định là profile đã lưu trong `state.json` bởi lần `up` trước, chưa có thì `core`. Đổi profile tắt (`enabled: false`) app ngoài profile mới chọn. Giá trị khác thoát mã 2. Profile được ghi vào `state.json` và `status`, `show` đọc lại từ đó. Các dòng `skipped`, `kept` và `no deploy config` chỉ xét app của profile đang chọn. |
@@ -28,4 +48,5 @@ Lệnh chỉ nhận trạng thái Synced/Healthy khi Argo đã so sánh với đ
 ```bash
 zenify infra up --local
 zenify infra up --local --chart-ref feat/local-env --ref my-web=origin/feat/x
+zenify infra up --remote devbox
 ```

@@ -19,8 +19,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/device"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/version"
 )
 
 var (
@@ -71,6 +73,8 @@ type infraDeps struct {
 	k3sVersion      func(ctx context.Context, r infra.Runner) (string, error)
 	argoVersion     func(ctx context.Context, r infra.Runner) (string, error)
 	envApps         func(ctx context.Context, r infra.Runner) ([]string, error)
+
+	remote remoteDeps
 }
 
 func defaultInfraDeps() infraDeps {
@@ -125,6 +129,14 @@ func defaultInfraDeps() infraDeps {
 		k3sVersion:      infra.K3sInstalledVersion,
 		argoVersion:     infra.ArgoInstalledVersion,
 		envApps:         infra.EnvApps,
+		remote: remoteDeps{
+			devicesPath: filepath.Join(zenifyHome(os.Getenv, os.UserHomeDir), device.FileName),
+			run:         infra.ExecRunner(),
+			interactive: runInteractive,
+			in:          os.Stdin,
+			isTTY:       stdinIsTTY,
+			version:     version.Current(),
+		},
 	}
 }
 
@@ -269,18 +281,24 @@ func parseRefs(in []string) (map[string]string, error) {
 
 func (d infraDeps) upCmd() *cobra.Command {
 	var (
-		local, verbose bool
-		chartRef       string
-		profile        string
-		refFlags       []string
+		local, remote, verbose bool
+		chartRef               string
+		profile                string
+		remoteWorkspace        string
+		refFlags               []string
 	)
 	cmd := &cobra.Command{
 		Use:   "up",
 		Short: "Cài hoặc tiếp tục cài devbox cục bộ tới env base", //znf:allow-lang
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := requireLocal(local); err != nil {
-				return err
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			switch {
+			case local && remote:
+				return exitcode.New(exitcode.BadArgs, errors.New("--local and --remote are exclusive"))
+			case !local && !remote:
+				return exitcode.New(exitcode.BadArgs, errors.New("want --local or --remote"))
+			case !remote && (len(args) > 0 || remoteWorkspace != ""):
+				return exitcode.New(exitcode.BadArgs, errors.New("a device name and --remote-workspace need --remote"))
 			}
 			refs, err := parseRefs(refFlags)
 			if err != nil {
@@ -289,10 +307,19 @@ func (d infraDeps) upCmd() *cobra.Command {
 			if cmd.Flags().Changed("profile") && !infra.ValidProfile(profile) {
 				return exitcode.New(exitcode.BadArgs, fmt.Errorf("--profile %q: want %s or %s", profile, infra.ProfileCore, infra.ProfileFull))
 			}
+			if remote {
+				name := ""
+				if len(args) > 0 {
+					name = args[0]
+				}
+				return d.runRemoteUp(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), name, remoteWorkspace, chartRef, profile, refs, verbose)
+			}
 			return d.runUp(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), chartRef, profile, refs, verbose)
 		},
 	}
-	cmd.Flags().BoolVar(&local, "local", false, "target the local k3s devbox (required)")
+	cmd.Flags().BoolVar(&local, "local", false, "target the local k3s devbox")
+	cmd.Flags().BoolVar(&remote, "remote", false, "run up on a saved or new devbox over ssh from this machine")
+	cmd.Flags().StringVar(&remoteWorkspace, "remote-workspace", "", "workspace dir on the devbox when it has none (default ~/zenify)")
 	cmd.Flags().StringVar(&chartRef, "chart-ref", "", "helm repo ref for the platform and env charts (default: config, else the deployed platform's, else main)")
 	cmd.Flags().StringVar(&profile, "profile", "", "app set to deploy: core or full (default: the profile saved by the last up, else core)")
 	cmd.Flags().StringArrayVar(&refFlags, "ref", nil, "build <repo>=<ref> instead of the repo's baseRef (repeatable)")
