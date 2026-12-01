@@ -375,6 +375,8 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 		}
 		return ws, flagDir, nil
 	}
+	// complete reports whether ws is complete; when it is not, a non-nil error
+	// says why the check could not tell (plan failed, gh logged out)
 	complete := func(ws string) (bool, error) {
 		if ws == "" {
 			return false, nil
@@ -392,6 +394,10 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 		if err := json.Unmarshal(planOut, &plan); err != nil {
 			return false, fmt.Errorf("parse the plan of %s: %w", ws, err)
 		}
+		// a logged-out gh gives a plan with no repos at all
+		if !plan.Data.LoggedIn {
+			return false, errors.New("the devbox gh is not logged in, so its plan lists no repos: run `gh auth login` on the devbox")
+		}
 		for _, r := range plan.Data.Repos {
 			if r.State == reconcile.Clone {
 				return false, nil
@@ -406,9 +412,10 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 	if ws != "" && workspace != "" && flagDir != ws {
 		fmt.Fprintf(errW, "warning: the devbox already has workspace %s; --remote-workspace %s is ignored\n", ws, workspace)
 	}
-	ok, err := complete(ws)
-	if err != nil {
-		return fail("workspace", err)
+	// before any apply, a check that cannot tell only means onboarding runs
+	ok, cerr := complete(ws)
+	if cerr != nil {
+		fmt.Fprintf(errW, "warning: workspace check: %v; running the onboarding\n", cerr)
 	}
 	if ok {
 		done("workspace", "skip")

@@ -840,3 +840,66 @@ func TestToolsProbe_SearchesSbin(t *testing.T) {
 		t.Fatalf("tools probe = %s", toolsProbe)
 	}
 }
+
+// loggedOutPlan is the dry-run plan of a devbox whose gh is not logged in:
+// buildPlan returns no repos at all, so "no CLONE" proves nothing.
+const loggedOutPlan = `{"schema_version":"1","data":{"account":"","logged_in":false,"repos":[]}}` + "\n"
+
+// applied reports whether the onboarding apply ran.
+func (rr *remoteRun) applied() bool {
+	for _, c := range rr.runner.joined() {
+		if strings.Contains(c, "up --non-interactive --apply") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRemoteUp_WorkspaceLoggedOutPlanReonboards(t *testing.T) {
+	rr := newRemoteRun(t, "dev", "", remoteRule{match: "up --non-interactive --json", out: loggedOutPlan})
+	out, _, err := rr.up("box", "", "", "", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rr.applied() || !strings.Contains(out, "workspace changed\n") {
+		t.Fatalf("out = %s, calls:\n%s", out, strings.Join(rr.runner.joined(), "\n"))
+	}
+}
+
+func TestRemoteUp_WorkspaceOnboardFailsLoggedOut(t *testing.T) {
+	rr, claudeErr := onboardFailingRun(t, true, nil, "OK")
+	inner := rr.d.remote.run
+	rr.d.remote.run = runnerFunc(func(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "up --non-interactive --json") {
+			_, _ = inner.Run(ctx, stdin, name, args...)
+			return []byte(loggedOutPlan), nil
+		}
+		return inner.Run(ctx, stdin, name, args...)
+	})
+	out, _, err := rr.up("box", "", "", "", nil, false)
+	if exitcode.Code(err) == 0 || !strings.Contains(err.Error(), claudeErr.Error()) || !strings.Contains(err.Error(), "gh is not logged in") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(out, "workspace changed") || len(rr.interactive) != 0 {
+		t.Fatalf("out = %s, interactive = %v", out, rr.interactive)
+	}
+}
+
+// Before any apply, a plan that fails or prints no JSON only means onboarding must run.
+func TestRemoteUp_WorkspaceFirstPlanFailureReonboards(t *testing.T) {
+	for name, rule := range map[string]remoteRule{
+		"error":   {match: "up --non-interactive --json", err: exitErr{1}},
+		"no json": {match: "up --non-interactive --json", out: "not json\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rr := newRemoteRun(t, "dev", "", rule)
+			out, _, err := rr.up("box", "", "", "", nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !rr.applied() || !strings.Contains(out, "workspace changed\n") {
+				t.Fatalf("out = %s, calls:\n%s", out, strings.Join(rr.runner.joined(), "\n"))
+			}
+		})
+	}
+}
