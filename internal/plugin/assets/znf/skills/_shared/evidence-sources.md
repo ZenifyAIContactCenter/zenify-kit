@@ -1,6 +1,6 @@
 # Evidence sources — shared reference
 
-**Last updated:** 2026-10-18
+**Last updated:** 2026-12-01
 
 The one place a skill learns how to pull runtime evidence: logs, traces and metrics via `zenify obs`
 or the Grafana MCP server, product analytics through the PostHog MCP server, and stored state through
@@ -40,6 +40,12 @@ that, not as catalog drift.
   `list_prometheus_metric_names`, query it, then confirm the real keys with `zenify redis-read`.
 - **User-side** (what a user saw or clicked) — PostHog: events, sessions, exceptions. Mobile or
   native client flow → PostHog Logs (see below).
+- **One id across server and client** (a call, session or request id the user hands over) — query
+  the server logs and the client's PostHog Logs in the same pass, even when the user does not say
+  "mobile"; never conclude what the device did from server logs alone. `posthog.covers` in
+  `zenify catalog` lists the repos whose clients log to PostHog. The client's `service.name`, id
+  attribute and expected step order come from that repo's conventions skill; in a workspace-root
+  session it is not loaded, so read `repos/<repo>/.claude/skills/*/SKILL.md` directly.
 
 Then confirm stored state with `zenify db-read [--prd]` and `zenify redis-read [--prd]`.
 
