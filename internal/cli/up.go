@@ -1006,7 +1006,7 @@ func registerBrokerMCP(w, errW io.Writer, workspace string, m *manifest.Manifest
 	if _, err := lookPath("claude"); err != nil {
 		return nil, nil
 	}
-	for _, name := range []string{"grafana", "posthog", "zenie"} {
+	for _, name := range []string{"grafana", "posthog", "posthog-mobile", "zenie"} {
 		timeout := 0
 		if name == "zenie" {
 			timeout = zenieMCPTimeoutMS

@@ -18,8 +18,9 @@ import (
 var userKitMCPs = []string{"zenify-grafana", "zenify-posthog", "zenify-plane"}
 
 // localKitMCPs are the MCP servers `up` registers at local scope, which `down`
-// takes back. zenify-zenie was never registered at user scope.
-var localKitMCPs = append(append([]string(nil), userKitMCPs...), "zenify-zenie")
+// takes back. zenify-posthog-mobile and zenify-zenie were never registered at
+// user scope.
+var localKitMCPs = append(append([]string(nil), userKitMCPs...), "zenify-posthog-mobile", "zenify-zenie")
 
 // userScoped keeps the names older kits registered at user scope: only those
 // may be taken back from there. A user-scope zenify-zenie is the user's own,

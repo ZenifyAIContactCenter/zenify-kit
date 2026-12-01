@@ -17,7 +17,7 @@ import (
 // refuses every subcommand outside its allowlist (run-code, upload, drop,
 // attach, show, …), so the wrapper, not this prompt, is the guard.
 //
-// zenify-grafana, zenify-posthog and zenify-zenie DO get server-wide
+// zenify-grafana, zenify-posthog(-mobile) and zenify-zenie DO get server-wide
 // wildcards: every tool is read-only on the far side (mcp-grafana runs
 // --disable-write with a Viewer service-account token; PostHog gets
 // x-posthog-read-only; zenie's MCP endpoint offers read tools only, except the
@@ -44,6 +44,7 @@ var KitAllowRules = []string{
 	"Bash(gh stack view *)",
 	"mcp__zenify-grafana__*",
 	"mcp__zenify-posthog__*",
+	"mcp__zenify-posthog-mobile__*",
 	"mcp__zenify-zenie__*",
 }
 

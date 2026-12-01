@@ -26,7 +26,10 @@ type Catalog struct {
 	Datastores  []Entry                `yaml:"datastores" json:"datastores"`
 	Attributes  map[string]string      `yaml:"attributes" json:"attributes"`
 	PostHog     PostHog                `yaml:"posthog" json:"posthog"`
-	Ignore      map[string]Names       `yaml:"ignore" json:"ignore"`
+	// PostHogMobile is the mobile app's own PostHog project, read through the
+	// zenify-posthog-mobile MCP server; nil when the catalog does not declare it.
+	PostHogMobile *PostHog         `yaml:"posthog_mobile,omitempty" json:"posthog_mobile,omitempty"`
+	Ignore        map[string]Names `yaml:"ignore" json:"ignore"`
 }
 
 // Datasources are the Grafana datasource uids of one environment.
