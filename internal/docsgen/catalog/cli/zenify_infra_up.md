@@ -26,7 +26,7 @@ Lệnh chạy 9 bước theo thứ tự, mỗi bước in `<bước> ok|skip|cha
 5. `zenify`: devbox có cùng phiên bản `zenify` thì bỏ qua, không thì cài qua `install.sh` đúng tag của máy này. Bản dev build không cài được: devbox đã có `zenify` thì giữ nguyên kèm cảnh báo, chưa có thì dừng.
 6. `gh-auth`: devbox chưa đăng nhập `gh` thì đẩy token của máy này qua stdin (`gh auth login --with-token`), token không nằm trong argv hay file.
 7. `github-ssh`: devbox phải clone được từ GitHub qua SSH; không thì dừng và in cách tạo key: `ssh-keygen -t ed25519`, rồi thêm `~/.ssh/id_ed25519.pub` vào GitHub bằng `gh auth refresh -h github.com -s admin:public_key && gh ssh-key add ~/.ssh/id_ed25519.pub` (token `gh` mặc định thiếu scope `admin:public_key`) hoặc dán vào https://github.com/settings/keys, sau đó chạy lại `zenify infra up --remote <tên>`.
-8. `workspace`: devbox chưa có workspace thì chạy `zenify up --non-interactive --apply --workspace <dir>` (mặc định `~/zenify`).
+8. `workspace`: devbox chưa có workspace thì chạy `zenify up --non-interactive --apply --workspace <dir>` (mặc định `~/zenify`). Onboarding thoát khác 0 nhưng workspace và `~/.zenify/knowledge/.config/infra.json` đã có thì chỉ cảnh báo rồi đi tiếp (nguyên nhân thường gặp: devbox không có Claude Code).
 9. `up`: chạy `zenify infra up --local` trên devbox, cùng `--profile`, `--chart-ref`, `--ref` đã truyền, và in kết quả ngay trên terminal; mã thoát của lệnh này là mã thoát của `--remote`.
 
 Bước nào lỗi thì lệnh dừng, nêu tên bước và in dòng `rerun: zenify infra up --remote <tên> ...` để chạy lại sau khi sửa.

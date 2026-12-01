@@ -43,7 +43,7 @@ zenify infra up --remote devbox                      # lần đầu hỏi host, 
 zenify infra up --remote devbox --remote-workspace ~/zenify
 ```
 
-Lệnh tự làm 9 bước, in `ok`/`skip`/`changed` cho từng bước: `connect`, `os`, `sudo` (hỏi `[y/N]` rồi ghi `/etc/sudoers.d/zenify-<user>`), `tools` (`curl`, `git`, `libnss3-tools`, `nftables`, `systemd-resolved`, `gh`), `zenify` (cài đúng phiên bản của laptop), `gh-auth`, `github-ssh`, `workspace` (`zenify up` với workspace mặc định `~/zenify`), `up` (`infra up --local` trên devbox). Bước lỗi thì lệnh dừng và in dòng `rerun:` để chạy lại; bước đã xong tự `skip`.
+Lệnh tự làm 9 bước, in `ok`/`skip`/`changed` cho từng bước: `connect`, `os`, `sudo` (hỏi `[y/N]` rồi ghi `/etc/sudoers.d/zenify-<user>`), `tools` (`curl`, `git`, `libnss3-tools`, `nftables`, `systemd-resolved`, `gh`), `zenify` (cài đúng phiên bản của laptop), `gh-auth`, `github-ssh`, `workspace` (`zenify up` với workspace mặc định `~/zenify`; nếu lệnh thoát khác 0 nhưng workspace và `infra.json` đã có thì chỉ cảnh báo, thường do devbox không có Claude Code), `up` (`infra up --local` trên devbox). Bước lỗi thì lệnh dừng và in dòng `rerun:` để chạy lại; bước đã xong tự `skip`.
 
 Gỡ những gì `--remote` đã làm, chạy trên devbox: `sudo rm /etc/sudoers.d/zenify-<user>` (thay `.` trong tên user bằng `_`), `gh auth logout`, `zenify infra down --local --apply --purge`. Muốn quên devbox trên laptop thì xoá mục của nó trong `~/.zenify/devices.json`.
 

@@ -640,3 +640,56 @@ func TestRemoteUp_OSChecksStopBeforeSudo(t *testing.T) {
 		})
 	}
 }
+
+// onboardFailingRun is a devbox with no workspace yet whose onboarding command
+// fails with claudeErr; the workspace probe answers found after onboarding.
+func onboardFailingRun(t *testing.T, found bool, infraJSON error) (*remoteRun, error) {
+	t.Helper()
+	claudeErr := errors.New(`exit status 1: exec: "claude": executable file not found in $PATH`)
+	rr := newRemoteRun(t, "dev", "")
+	inner := rr.runner
+	probes := 0
+	rr.d.remote.run = runnerFunc(func(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "up --non-interactive"):
+			_, _ = inner.Run(ctx, stdin, name, args...)
+			return []byte("cloned 11 repos\n"), claudeErr
+		case strings.Contains(joined, ".zenify/workspace"):
+			probes++
+			if probes == 1 || !found {
+				return nil, nil
+			}
+			return []byte("/home/dev/zenify\n"), nil
+		case strings.Contains(joined, "infra.json"):
+			return nil, infraJSON
+		}
+		return inner.Run(ctx, stdin, name, args...)
+	})
+	return rr, claudeErr
+}
+
+func TestRemoteUp_WorkspaceOnboardFailsButWorkspaceReady(t *testing.T) {
+	rr, claudeErr := onboardFailingRun(t, true, nil)
+	out, errOut, err := rr.up("box", "", "", "", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "workspace changed\n") || !strings.Contains(errOut, claudeErr.Error()) {
+		t.Fatalf("out = %s, errW = %s", out, errOut)
+	}
+	if len(rr.interactive) != 1 {
+		t.Fatalf("interactive = %v, want the up step", rr.interactive)
+	}
+}
+
+func TestRemoteUp_WorkspaceOnboardFailsNoInfraJSON(t *testing.T) {
+	rr, claudeErr := onboardFailingRun(t, true, errors.New("exit status 1"))
+	out, _, err := rr.up("box", "", "", "", nil, false)
+	if err == nil || !strings.Contains(err.Error(), claudeErr.Error()) {
+		t.Fatalf("err = %v, want the onboarding error", err)
+	}
+	if strings.Contains(out, "workspace changed") || len(rr.interactive) != 0 {
+		t.Fatalf("out = %s, interactive = %v", out, rr.interactive)
+	}
+}

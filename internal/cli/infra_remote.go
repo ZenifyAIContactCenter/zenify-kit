@@ -341,7 +341,8 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 	done("github-ssh", "ok")
 
 	// workspace
-	wsOut, err := remote(nil, `p=$(cat "$HOME/.zenify/workspace" 2>/dev/null) && test -f "$p/.zenify/manifest.json" && echo "$p"; true`)
+	const wsProbe = `p=$(cat "$HOME/.zenify/workspace" 2>/dev/null) && test -f "$p/.zenify/manifest.json" && echo "$p"; true`
+	wsOut, err := remote(nil, wsProbe)
 	if err != nil {
 		return fail("workspace", err)
 	}
@@ -354,12 +355,23 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 		upOut, err := remote(nil, shellQuote(zen)+" up --non-interactive --apply --workspace "+remoteDir(workspace))
 		_, _ = out.Write(upOut)
 		if err != nil {
-			code := exitcode.Fail
-			var ec interface{ ExitCode() int }
-			if errors.As(err, &ec) && ec.ExitCode() > 0 {
-				code = ec.ExitCode()
+			// onboarding can exit non-zero after cloning everything (typically no
+			// Claude Code on the devbox); the workspace and the knowledge store
+			// infra.json are all the up step needs
+			ready := false
+			if again, perr := remote(nil, wsProbe); perr == nil && strings.TrimSpace(string(again)) != "" {
+				_, ierr := remote(nil, `test -f "$HOME/.zenify/knowledge/.config/infra.json"`)
+				ready = ierr == nil
 			}
-			return exitcode.New(code, fmt.Errorf("workspace: %w\nrerun: %s", err, rerun))
+			if !ready {
+				code := exitcode.Fail
+				var ec interface{ ExitCode() int }
+				if errors.As(err, &ec) && ec.ExitCode() > 0 {
+					code = ec.ExitCode()
+				}
+				return exitcode.New(code, fmt.Errorf("workspace: %w\nrerun: %s", err, rerun))
+			}
+			fmt.Fprintf(errW, "warning: workspace onboarding exited non-zero but the workspace and infra.json are in place; continuing: %v\n%s", err, upOut)
 		}
 		done("workspace", "changed")
 	}
