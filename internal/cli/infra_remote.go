@@ -159,6 +159,21 @@ const toolsProbe = `PATH="$PATH:/usr/sbin:/sbin"; for c in curl git certutil nft
 // zenifyHome: $ZENIFY_HOME, else ~/.zenify.
 const zenifyHomeDir = `${ZENIFY_HOME:-$HOME/.zenify}`
 
+// infraJSONProbe exits 0 when the knowledge store `infra up --local` would use
+// for workspace ws holds .config/infra.json. It follows resolveDocsStore:
+// <zenify home>/knowledge when it is a directory, else the shallowest repo
+// named docs in ws (workspace.Resolve: depth 1 or 2, hidden dirs and
+// node_modules skipped, no descent into a repo), else ws/docs when it is a
+// directory, else <zenify home>/knowledge.
+func infraJSONProbe(ws string) string {
+	return `zh=` + zenifyHomeDir + `; w=` + shellQuote(ws) + `; r() { [ -d "$1/.git" ] || [ -f "$1/.claude/worktree.json" ]; }; s=; ` +
+		`if [ -d "$zh/knowledge" ]; then s="$zh/knowledge"; ` +
+		`elif r "$w/docs"; then s="$w/docs"; ` +
+		`else for p in "$w"/*/; do p=${p%/}; [ "${p##*/}" = node_modules ] && continue; if ! r "$p" && r "$p/docs"; then s="$p/docs"; break; fi; done; fi; ` +
+		`if [ -z "$s" ]; then if [ -d "$w/docs" ]; then s="$w/docs"; else s="$zh/knowledge"; fi; fi; ` +
+		`test -f "$s/.config/infra.json"`
+}
+
 // unsupportedDistro names what the kit installs on Debian/Ubuntu, for a user on another distro.
 const unsupportedDistro = "only Debian or Ubuntu (apt) is supported; on Debian/Ubuntu the kit installs curl, git, libnss3-tools, nftables, systemd-resolved and gh (from cli.github.com)"
 
@@ -381,7 +396,7 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 		if ws == "" {
 			return false, nil
 		}
-		if _, err := remote(nil, `test -f "`+zenifyHomeDir+`/knowledge/.config/infra.json"`); err != nil {
+		if _, err := remote(nil, infraJSONProbe(ws)); err != nil {
 			return false, nil
 		}
 		planOut, err := remote(nil, shellQuote(zen)+" up --non-interactive --json --workspace "+shellQuote(ws))

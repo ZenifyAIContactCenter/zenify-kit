@@ -760,7 +760,7 @@ func TestRemoteUp_ProbesHonourZenifyHome(t *testing.T) {
 		if strings.Contains(c, "h=${ZENIFY_HOME:-$HOME/.zenify}") && strings.Contains(c, `"$h/workspace"`) {
 			pointer = true
 		}
-		if strings.Contains(c, `"${ZENIFY_HOME:-$HOME/.zenify}/knowledge/.config/infra.json"`) {
+		if strings.Contains(c, "zh=${ZENIFY_HOME:-$HOME/.zenify}") && strings.Contains(c, `s="$zh/knowledge"`) && strings.Contains(c, `s="$w/docs"`) {
 			infraJSON = true
 		}
 	}
@@ -899,6 +899,61 @@ func TestRemoteUp_WorkspaceFirstPlanFailureReonboards(t *testing.T) {
 			}
 			if !rr.applied() || !strings.Contains(out, "workspace changed\n") {
 				t.Fatalf("out = %s, calls:\n%s", out, strings.Join(rr.runner.joined(), "\n"))
+			}
+		})
+	}
+}
+
+// infraJSONProbe must find the store where `infra up --local` does
+// (resolveDocsStore): <zenify home>/knowledge when it is a directory, else the
+// shallowest repo named docs in the workspace (depth 1 or 2, hidden dirs
+// skipped), else <ws>/docs when it is a directory.
+func TestInfraJSONProbe_FollowsDocsStoreRule(t *testing.T) {
+	cases := []struct {
+		name   string
+		layout map[string]string // dir (relative to the temp root) -> "repo" | "dir"; a trailing "+" adds .config/infra.json
+		want   bool
+	}{
+		{"knowledge store", map[string]string{"zh/knowledge": "repo+"}, true},
+		{"knowledge wins over ws docs", map[string]string{"zh/knowledge": "repo", "my ws/docs": "repo+"}, false},
+		{"ws docs repo", map[string]string{"my ws/docs": "repo+"}, true},
+		{"ws repos/docs repo", map[string]string{"my ws/repos/docs": "repo+"}, true},
+		{"shallowest docs wins", map[string]string{"my ws/docs": "repo", "my ws/repos/docs": "repo+"}, false},
+		{"ws docs plain dir", map[string]string{"my ws/docs": "dir+"}, true},
+		{"hidden dir skipped", map[string]string{"my ws/.cache/docs": "repo+"}, false},
+		{"nothing", map[string]string{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			ws := filepath.Join(root, "my ws")
+			if err := os.MkdirAll(ws, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			for dir, kind := range tc.layout {
+				p := filepath.Join(root, dir)
+				if err := os.MkdirAll(p, 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if strings.HasPrefix(kind, "repo") {
+					if err := os.MkdirAll(filepath.Join(p, ".git"), 0o750); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if strings.HasSuffix(kind, "+") {
+					if err := os.MkdirAll(filepath.Join(p, ".config"), 0o750); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(p, ".config", "infra.json"), []byte("{}"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			cmd := exec.Command("sh", "-c", infraJSONProbe(ws))
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + root, "ZENIFY_HOME=" + filepath.Join(root, "zh")}
+			out, err := cmd.CombinedOutput()
+			if got := err == nil; got != tc.want {
+				t.Fatalf("found = %v, want %v (err %v, out %s)", got, tc.want, err, out)
 			}
 		})
 	}
