@@ -96,6 +96,17 @@ Giới hạn cần biết:
 
 Phía host broker bật `obs` cùng khối `catalog:`, xem [mục danh mục dịch vụ](/guides/broker-host#danh-muc-dich-vu).
 
+### Dựng lại một luồng từ PostHog Logs {#posthog-logs}
+
+App mobile và module native gửi log lên PostHog Logs (OTLP), không gửi event. Khi có một mã nối các dòng log của cùng một luồng (call id, request id, session id), agent dựng lại luồng đó qua MCP `zenify-posthog`, tool `exec`, nhóm tool `logs-*`:
+
+1. Tìm luồng: `logs-group-by` theo attribute chứa mã đó, lọc `serviceNames`, một khoảng `dateRange` hẹp và user hoặc tenant trong `filterGroup`.
+2. Dựng lại luồng: `query-logs` với cùng `serviceNames` và `dateRange` (thiếu `dateRange` thì PostHog trả 400), lọc `exact` theo mã, `orderBy: earliest`, phân trang bằng `after`.
+3. Các dòng không mang mã (push đánh thức app, tầng native, kết nối lại) thì bỏ bộ lọc mã, giữ bộ lọc user và lấy vài giây quanh dòng đầu và dòng cuối của luồng.
+4. Báo cáo dạng dòng thời gian `thời điểm · nguồn · nội dung · attribute chính`, rồi chỉ ra bước đầu tiên bị thiếu hoặc sai thứ tự.
+
+Tên `service.name`, tên attribute chứa mã và các tag log của từng app nằm trong skill conventions của repo app đó, không nằm trong kit. Ví dụ repo mobile-app ghi cách trace một cuộc gọi theo call id trong skill `mobile-conventions`.
+
 ## Kết quả
 
 | Artifact | Nội dung |
