@@ -38,7 +38,7 @@ var safeToken = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // Load reads the saved devices. A missing file yields nil, nil.
 func Load(path string) ([]Device, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304 -- path is <zenify home>/devices.json computed by the kit, not external input
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
