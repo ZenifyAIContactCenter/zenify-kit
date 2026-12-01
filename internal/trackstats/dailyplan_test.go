@@ -103,6 +103,30 @@ func TestDailyPlanURLRetakenShowsLiveRun(t *testing.T) {
 	}
 }
 
+// A plan naming both a re-taken URL and the id of its earlier run gives the same totals
+// in either order: the day's estimate and wall time do not depend on how the plan is sorted.
+func TestDailyPlanURLAndRunIDOrderIndependent(t *testing.T) {
+	const u = "https://github.com/o/r/issues/19"
+	a, b := cid("task", 1), cid("fix", 2)
+	runs := []string{
+		row(now.Add(-4*time.Hour), "start", a, "task", "infra", "S", u),
+		row(now.Add(-3*time.Hour), "end", a, "done", "0", "0"),
+		row(now.Add(-time.Hour), "start", b, "fix", "infra", "S", u),
+	}
+	var got [2][2]int
+	for i, ids := range [][]string{{u, a}, {a, u}} {
+		r, _ := Compute(base(lines(append(runs, planRow(now.Add(-time.Minute), planDay, ids...))...)))
+		p := r.Today.DailyPlan
+		if p == nil || len(p.Items) != 2 {
+			t.Fatalf("order %v: plan = %+v", ids, p)
+		}
+		got[i] = [2]int{p.EstMin, p.WallMin}
+	}
+	if got[0] != got[1] || got[0] != [2]int{30, 120} {
+		t.Fatalf("est/wall by order = %v, want both {30 120}", got)
+	}
+}
+
 func TestDailyPlanPRMerged(t *testing.T) { // SC-5b
 	u := "https://github.com/o/r/pull/9"
 	in := base(lines(planRow(now.Add(-time.Minute), planDay, u)))

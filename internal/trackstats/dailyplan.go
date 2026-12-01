@@ -119,7 +119,9 @@ func computeDailyPlan(in Input, logEv []Event, items []Item, works map[string]*w
 	}
 	bound := map[string]int{"S": scale.S, "M": scale.M, "L": scale.L}
 	plan := &DailyPlan{Items: []DailyPlanItem{}}
-	counted := map[string]bool{}
+	// Wall time and estimate are deduplicated apart: counting an earlier run's wall time
+	// under a re-taken ref must not mark that run's own plan row as estimated.
+	wallCounted, estCounted := map[string]bool{}, map[string]bool{}
 	seen := map[string]bool{}
 	for _, id := range ids {
 		if seen[id] {
@@ -150,17 +152,18 @@ func computeDailyPlan(in Input, logEv []Event, items []Item, works map[string]*w
 				pi.Est = tr.Est
 			}
 			pi.Title = brief(tr, false)
-			if !counted[tr.ID] {
-				counted[tr.ID] = true
-				plan.WallMin += tr.WallMin
+			if !estCounted[tr.ID] {
+				estCounted[tr.ID] = true
 				plan.EstMin += bound[pi.Est]
 			}
+			wallRuns := []Item{tr}
 			if viaFrom {
-				for _, r := range runs[id] {
-					if !counted[r.ID] {
-						counted[r.ID] = true
-						plan.WallMin += r.WallMin
-					}
+				wallRuns = runs[id]
+			}
+			for _, r := range wallRuns {
+				if !wallCounted[r.ID] {
+					wallCounted[r.ID] = true
+					plan.WallMin += r.WallMin
 				}
 			}
 		} else {
