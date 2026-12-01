@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -125,8 +126,274 @@ func (d infraDeps) selectDevice(name string, out io.Writer) (device.Device, erro
 	return dev, nil
 }
 
+// aptPackages maps each tool `infra up --local` needs to the Debian package that ships it.
+var aptPackages = []struct{ cmd, pkg string }{
+	{"curl", "curl"},
+	{"git", "git"},
+	{"certutil", "libnss3-tools"},
+	{"nft", "nftables"},
+	{"resolvectl", "systemd-resolved"},
+}
+
+// ghInstall adds the official GitHub CLI apt repo and installs gh (cli/cli
+// docs/install_linux.md, Debian, with curl instead of wget): distro gh builds can
+// lack `gh auth token`, which the devbox preflight needs.
+const ghInstall = `sudo mkdir -p -m 755 /etc/apt/keyrings && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && sudo mkdir -p -m 755 /etc/apt/sources.list.d && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null && sudo apt-get update && sudo apt-get install -y gh`
+
+// unsupportedDistro names what the kit installs on Debian/Ubuntu, for a user on another distro.
+const unsupportedDistro = "only Debian or Ubuntu (apt) is supported; on Debian/Ubuntu the kit installs curl, git, libnss3-tools, nftables, systemd-resolved and gh (from cli.github.com)"
+
+// zenifyProbe prints the path and version of the devbox zenify, preferring
+// ~/.local/bin (where install.sh puts it) over PATH; nothing when absent.
+const zenifyProbe = `for z in "$HOME/.local/bin/zenify" "$(command -v zenify)"; do if [ -n "$z" ] && [ -x "$z" ]; then echo "$z"; "$z" version; exit 0; fi; done; true`
+
+// parseZenifyProbe returns the path and version printed by zenifyProbe.
+func parseZenifyProbe(out []byte) (path, ver string) {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	path = strings.TrimSpace(lines[0])
+	if len(lines) > 1 {
+		ver = strings.TrimSpace(lines[1])
+	}
+	return path, ver
+}
+
+// remoteDir turns a --remote-workspace value into a remote shell word; "~/" and
+// the default expand on the devbox.
+func remoteDir(dir string) string {
+	switch {
+	case dir == "":
+		return `"$HOME"/zenify`
+	case dir == "~":
+		return `"$HOME"`
+	case strings.HasPrefix(dir, "~/"):
+		return `"$HOME"/` + shellQuote(strings.TrimPrefix(dir, "~/"))
+	}
+	return shellQuote(dir)
+}
+
 // runRemoteUp prepares the selected devbox over ssh and runs `up --local` there.
-func (d infraDeps) runRemoteUp(_ context.Context, out, _ io.Writer, name, _, _, _ string, _ map[string]string, _ bool) error {
-	_, err := d.selectDevice(name, out)
-	return err
+func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, workspace, chartRef, profile string, refs map[string]string, verbose bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// one buffered reader for the whole run: selectDevice and the sudo prompt
+	// read the same stream (bufio.NewReader in selectDevice reuses it)
+	in := bufio.NewReader(d.remote.in)
+	d.remote.in = in
+	dev, err := d.selectDevice(name, out)
+	if err != nil {
+		return err
+	}
+
+	// upArgs is upResume without its leading "zenify": the devbox binary goes first
+	upArgs := strings.TrimPrefix(upResume(chartRef, profile, refs), "zenify")
+	if verbose {
+		upArgs += " --verbose"
+	}
+	rerunFlags := strings.TrimPrefix(upArgs, " infra up --local")
+	if workspace != "" {
+		rerunFlags += " --remote-workspace " + shellQuote(workspace)
+	}
+	rerun := "zenify infra up --remote " + dev.Name + rerunFlags
+	fail := func(step string, err error) error {
+		return exitcode.New(exitcode.Fail, fmt.Errorf("%s: %w\nrerun: %s", step, err, rerun))
+	}
+	done := func(step, status string) { fmt.Fprintf(out, "%s %s\n", step, status) }
+	remote := func(stdin io.Reader, script string) ([]byte, error) {
+		return d.remote.run.Run(ctx, stdin, "ssh", append(dev.SSHArgs(false), script)...)
+	}
+	interactive := func(script string) (int, error) {
+		return d.remote.interactive(ctx, "ssh", append(dev.SSHArgs(true), script)...)
+	}
+
+	// connect
+	if _, err := remote(nil, "true"); err != nil {
+		return fail("connect", fmt.Errorf("%w\nthe devbox must accept ssh login with a key (password login is not supported); a key with a passphrase must be loaded into ssh-agent", err))
+	}
+	done("connect", "ok")
+
+	// os
+	osOut, err := remote(nil, `cat /etc/os-release; if test -d /run/systemd/system; then echo ZENIFY_SYSTEMD=1; fi; echo ZENIFY_ARCH=$(uname -m)`)
+	if err != nil {
+		return fail("os", err)
+	}
+	if err := checkRemoteOS(osOut); err != nil {
+		return fail("os", err)
+	}
+	done("os", "ok")
+
+	// sudo
+	if _, err := remote(nil, "sudo -n true"); err == nil {
+		done("sudo", "skip")
+	} else {
+		file := "/etc/sudoers.d/zenify-" + strings.ReplaceAll(dev.User, ".", "_")
+		content := dev.User + " ALL=(ALL) NOPASSWD:ALL"
+		script := `tmp=$(mktemp) && printf '%s\n' ` + shellQuote(content) + ` > "$tmp" && sudo visudo -cf "$tmp" && sudo install -m 0440 "$tmp" ` + file + `; rc=$?; rm -f "$tmp"; exit $rc`
+		manual := fmt.Errorf("zenify infra up --local needs passwordless sudo; write %s yourself on the devbox:\n  %s", file, script)
+		if !d.remote.isTTY() {
+			return fail("sudo", manual)
+		}
+		fmt.Fprintf(out, "sudo -n true failed on %s (%v)\nwrite %s with:\n  %s\nsudo asks for your password once on this terminal. Write it? [y/N]: ", dev.Name, err, file, content)
+		answer, rerr := in.ReadString('\n')
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return fail("sudo", fmt.Errorf("read answer: %w", rerr))
+		}
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+			return fail("sudo", manual)
+		}
+		code, err := interactive(script)
+		if err != nil {
+			return fail("sudo", err)
+		}
+		if code != 0 {
+			return fail("sudo", fmt.Errorf("writing %s failed (exit %d)", file, code))
+		}
+		if _, err := remote(nil, "sudo -n true"); err != nil {
+			return fail("sudo", fmt.Errorf("%s written but sudo -n true still fails: %w", file, err))
+		}
+		done("sudo", "changed")
+	}
+
+	// tools
+	missingOut, err := remote(nil, `for c in curl git certutil nft resolvectl gh; do command -v $c >/dev/null || echo $c; done`)
+	if err != nil {
+		return fail("tools", err)
+	}
+	missing := strings.Fields(string(missingOut))
+	var pkgs []string
+	for _, p := range aptPackages {
+		if slices.Contains(missing, p.cmd) {
+			pkgs = append(pkgs, p.pkg)
+		}
+	}
+	if len(pkgs) > 0 {
+		if _, err := remote(nil, "sudo apt-get update && sudo apt-get install -y "+strings.Join(pkgs, " ")); err != nil {
+			return fail("tools", err)
+		}
+	}
+	if slices.Contains(missing, "gh") {
+		if _, err := remote(nil, ghInstall); err != nil {
+			return fail("tools", fmt.Errorf("install gh: %w", err))
+		}
+	}
+	if len(missing) == 0 {
+		done("tools", "skip")
+	} else {
+		done("tools", "changed")
+	}
+
+	// zenify
+	probe, err := remote(nil, zenifyProbe)
+	if err != nil {
+		return fail("zenify", err)
+	}
+	zen, have := parseZenifyProbe(probe)
+	want := d.remote.version
+	switch {
+	case zen != "" && have == want:
+		done("zenify", "skip")
+	case want == "dev":
+		if zen == "" {
+			return fail("zenify", errors.New("the devbox has no zenify and this one is a dev build: run a release build of zenify here to install the same version there"))
+		}
+		fmt.Fprintf(errW, "warning: this zenify is a dev build; the devbox keeps %s %s\n", zen, have)
+		done("zenify", "skip")
+	default:
+		tag := shellQuote("v" + want)
+		if _, err := remote(nil, "curl -fsSL https://raw.githubusercontent.com/ZenifyAIContactCenter/zenify-kit/"+tag+"/scripts/install.sh | ZENIFY_VERSION="+tag+" sh"); err != nil {
+			return fail("zenify", err)
+		}
+		if probe, err = remote(nil, zenifyProbe); err != nil {
+			return fail("zenify", err)
+		}
+		// install.sh writes ~/.local/bin/zenify, which the probe prefers
+		if zen, have = parseZenifyProbe(probe); zen == "" || have != want {
+			return fail("zenify", fmt.Errorf("after install.sh the devbox zenify is %q version %q, want %s", zen, have, want))
+		}
+		done("zenify", "changed")
+	}
+
+	// gh-auth
+	if _, err := remote(nil, "gh auth status"); err == nil {
+		done("gh-auth", "skip")
+	} else {
+		tok, terr := d.remote.run.Run(ctx, nil, "gh", "auth", "token")
+		token := strings.TrimSpace(string(tok))
+		if terr != nil || token == "" {
+			return fail("gh-auth", fmt.Errorf("the devbox is not logged in to gh and this machine has no gh token (%v): run `gh auth login` here", terr))
+		}
+		if _, err := remote(strings.NewReader(token), "gh auth login --with-token"); err != nil {
+			return fail("gh-auth", err)
+		}
+		done("gh-auth", "changed")
+	}
+
+	// github-ssh: ssh -T always exits 1, so judge by the output
+	ghOut, err := remote(nil, "ssh -T -o StrictHostKeyChecking=accept-new git@github.com 2>&1; true")
+	if !strings.Contains(string(ghOut), "successfully authenticated") {
+		detail := strings.TrimSpace(string(ghOut))
+		if err != nil {
+			detail = strings.TrimSpace(detail + " " + err.Error())
+		}
+		return fail("github-ssh", fmt.Errorf("the devbox cannot clone from GitHub over ssh (%s); on the devbox run:\n  1. ssh-keygen -t ed25519\n  2. gh ssh-key add ~/.ssh/id_ed25519.pub\n  3. %s", detail, rerun))
+	}
+	done("github-ssh", "ok")
+
+	// workspace
+	wsOut, err := remote(nil, `p=$(cat "$HOME/.zenify/workspace" 2>/dev/null) && test -f "$p/.zenify/manifest.json" && echo "$p"; true`)
+	if err != nil {
+		return fail("workspace", err)
+	}
+	if ws := strings.TrimSpace(string(wsOut)); ws != "" {
+		if workspace != "" && workspace != ws {
+			fmt.Fprintf(errW, "warning: the devbox already has workspace %s; --remote-workspace %s is ignored\n", ws, workspace)
+		}
+		done("workspace", "skip")
+	} else {
+		upOut, err := remote(nil, shellQuote(zen)+" up --non-interactive --apply --workspace "+remoteDir(workspace))
+		_, _ = out.Write(upOut)
+		if err != nil {
+			code := exitcode.Fail
+			var ec interface{ ExitCode() int }
+			if errors.As(err, &ec) && ec.ExitCode() > 0 {
+				code = ec.ExitCode()
+			}
+			return exitcode.New(code, fmt.Errorf("workspace: %w\nrerun: %s", err, rerun))
+		}
+		done("workspace", "changed")
+	}
+
+	// up
+	code, err := interactive(shellQuote(zen) + upArgs)
+	if err != nil {
+		return fail("up", err)
+	}
+	if code != 0 {
+		return exitcode.New(code, fmt.Errorf("up: zenify infra up --local on %s exited %d\nrerun: %s", dev.Name, code, rerun))
+	}
+	return nil
+}
+
+// checkRemoteOS checks the os step output: /etc/os-release plus the
+// ZENIFY_SYSTEMD and ZENIFY_ARCH markers.
+func checkRemoteOS(out []byte) error {
+	vals := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			vals[k] = strings.Trim(v, `"'`)
+		}
+	}
+	ids := strings.Fields(vals["ID"] + " " + vals["ID_LIKE"])
+	if !slices.Contains(ids, "debian") && !slices.Contains(ids, "ubuntu") {
+		return fmt.Errorf("unsupported distro %q: %s", vals["ID"], unsupportedDistro)
+	}
+	if vals["ZENIFY_SYSTEMD"] != "1" {
+		return errors.New("the devbox does not run systemd")
+	}
+	switch arch := vals["ZENIFY_ARCH"]; arch {
+	case "x86_64", "amd64", "aarch64", "arm64":
+	default:
+		return fmt.Errorf("unsupported architecture %q: want x86_64 or arm64", arch)
+	}
+	return nil
 }
