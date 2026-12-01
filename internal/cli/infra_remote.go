@@ -138,14 +138,15 @@ var aptPackages = []struct{ cmd, pkg string }{
 // ghInstall adds the official GitHub CLI apt repo and installs gh (cli/cli
 // docs/install_linux.md, Debian, with curl instead of wget): distro gh builds can
 // lack `gh auth token`, which the devbox preflight needs.
-const ghInstall = `sudo mkdir -p -m 755 /etc/apt/keyrings && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && sudo mkdir -p -m 755 /etc/apt/sources.list.d && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null && sudo apt-get update && sudo apt-get install -y gh`
+const ghInstall = `sudo mkdir -p -m 755 /etc/apt/keyrings && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && sudo mkdir -p -m 755 /etc/apt/sources.list.d && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null && sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gh`
 
 // unsupportedDistro names what the kit installs on Debian/Ubuntu, for a user on another distro.
 const unsupportedDistro = "only Debian or Ubuntu (apt) is supported; on Debian/Ubuntu the kit installs curl, git, libnss3-tools, nftables, systemd-resolved and gh (from cli.github.com)"
 
 // zenifyProbe prints the path and version of the devbox zenify, preferring
 // ~/.local/bin (where install.sh puts it) over PATH; nothing when absent.
-const zenifyProbe = `for z in "$HOME/.local/bin/zenify" "$(command -v zenify)"; do if [ -n "$z" ] && [ -x "$z" ]; then echo "$z"; "$z" version; exit 0; fi; done; true`
+// `zenify version` prints on stderr (cobra Println), hence 2>&1.
+const zenifyProbe = `for z in "$HOME/.local/bin/zenify" "$(command -v zenify)"; do if [ -n "$z" ] && [ -x "$z" ]; then echo "$z"; "$z" version 2>&1; exit 0; fi; done; true`
 
 // parseZenifyProbe returns the path and version printed by zenifyProbe.
 func parseZenifyProbe(out []byte) (path, ver string) {
@@ -267,7 +268,7 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 		}
 	}
 	if len(pkgs) > 0 {
-		if _, err := remote(nil, "sudo apt-get update && sudo apt-get install -y "+strings.Join(pkgs, " ")); err != nil {
+		if _, err := remote(nil, "sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "+strings.Join(pkgs, " ")); err != nil {
 			return fail("tools", err)
 		}
 	}

@@ -266,6 +266,9 @@ func TestRemoteUp_InstallsOnlyMissing(t *testing.T) {
 	for _, c := range rr.runner.joined() {
 		if strings.Contains(c, "apt-get install -y libnss3-tools") {
 			apt++
+			if !strings.Contains(c, "sudo DEBIAN_FRONTEND=noninteractive apt-get install") {
+				t.Errorf("apt install may prompt over a tty-less ssh: %s", c)
+			}
 			if strings.HasSuffix(c, " gh") || strings.Contains(c, " gh ") {
 				t.Errorf("distro apt install carries gh: %s", c)
 			}
@@ -275,6 +278,9 @@ func TestRemoteUp_InstallsOnlyMissing(t *testing.T) {
 		}
 		if strings.Contains(c, "cli.github.com/packages") {
 			ghRepo++
+			if !strings.Contains(c, "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gh") {
+				t.Errorf("gh install may prompt over a tty-less ssh: %s", c)
+			}
 		}
 	}
 	if apt != 1 || ghRepo != 1 {
@@ -574,5 +580,62 @@ func TestRemoteUp_NewDeviceThenSudoAnswer(t *testing.T) {
 	}
 	if len(rr.interactive) != 2 {
 		t.Fatalf("interactive = %v, want sudoers + up", rr.interactive)
+	}
+}
+
+// `zenify version` prints on stderr; a probe reading only stdout would see no
+// version and reinstall on every run.
+func TestRemoteUp_ZenifyProbeMergesVersionStderr(t *testing.T) {
+	rr := newRemoteRun(t, "dev", "")
+	if _, _, err := rr.up("box", "", "", "", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	var probes int
+	for _, c := range rr.runner.joined() {
+		if strings.Contains(c, ".local/bin/zenify") && !strings.Contains(c, " up --") {
+			probes++
+			if !strings.Contains(c, "version 2>&1") {
+				t.Errorf("probe drops the version's stderr: %s", c)
+			}
+		}
+	}
+	if probes == 0 {
+		t.Fatal("no zenify probe ran")
+	}
+}
+
+func TestRemoteUp_SudoNeedsTTY(t *testing.T) {
+	rr := newRemoteRun(t, "dev", "y\n", remoteRule{match: "sudo -n true", err: errors.New("exit status 1: sudo: a password is required")})
+	rr.d.remote.isTTY = func() bool { return false }
+	_, _, err := rr.up("box", "", "", "", nil, false)
+	if exitcode.Code(err) == 0 || !strings.Contains(err.Error(), "/etc/sudoers.d/zenify-dev") {
+		t.Fatalf("err = %v", err)
+	}
+	calls := rr.runner.joined()
+	if last := calls[len(calls)-1]; !strings.HasSuffix(last, "sudo -n true") {
+		t.Errorf("a command ran after sudo stopped: %s", last)
+	}
+	if len(rr.interactive) != 0 {
+		t.Fatalf("interactive ran without a tty: %v", rr.interactive)
+	}
+}
+
+func TestRemoteUp_OSChecksStopBeforeSudo(t *testing.T) {
+	for name, osRelease := range map[string]string{
+		"systemd": "ID=ubuntu\nZENIFY_ARCH=x86_64\n",
+		"arch":    "ID=debian\nZENIFY_SYSTEMD=1\nZENIFY_ARCH=riscv64\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			rr := newRemoteRun(t, "dev", "", remoteRule{match: "os-release", out: osRelease})
+			_, _, err := rr.up("box", "", "", "", nil, false)
+			if exitcode.Code(err) == 0 || !strings.Contains(err.Error(), name) {
+				t.Fatalf("err = %v", err)
+			}
+			for _, c := range rr.runner.joined() {
+				if strings.Contains(c, "sudo") {
+					t.Errorf("sudo ran: %s", c)
+				}
+			}
+		})
 	}
 }
