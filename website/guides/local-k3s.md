@@ -4,7 +4,7 @@ title: Devbox k3s cục bộ
 
 # Devbox k3s cục bộ với `zenify infra`
 
-[`zenify infra`](/reference/cli/zenify_infra) dựng trên một máy Linux (Ubuntu Server, systemd, sudo không cần mật khẩu) một cluster k3s riêng, ArgoCD, chart `local-platform` và env `base` gồm các datastore, app và dữ liệu seed mà workspace khai báo. Mọi lệnh cần cờ `--local`.
+[`zenify infra`](/reference/cli/zenify_infra) dựng trên một máy Linux (Ubuntu Server, systemd, sudo không cần mật khẩu) một cluster k3s riêng, ArgoCD, chart `local-platform` và env `base` gồm các datastore, app và dữ liệu seed mà workspace khai báo. `up` nhận `--local` (chạy trên chính devbox) hoặc `--remote` (chạy từ laptop, xem [Cài từ laptop](#cai-tu-laptop)); các lệnh còn lại cần `--local`.
 
 ## Trước khi chạy
 
@@ -28,6 +28,24 @@ zenify infra show --local
 [`zenify infra show --local`](/reference/cli/zenify_infra_show) in URL, repo, image tag đang chạy của từng app, tài khoản seed kèm tenant và mật khẩu (`seed.password` trong `infra.json`) và cách vào cluster (kubeconfig, registry, ArgoCD). Dùng `kubectl`, xem log, ArgoCD và registry trên devbox: xem [Làm việc trên devbox k3s](/guides/local-k3s-dev).
 
 `up` in trước danh sách bước có đánh số, rồi hiện bước đang chạy và việc nó đang chờ; log đầy đủ nằm ở `~/.zenify/infra/logs/` (đường dẫn in ở đầu lệnh), `--verbose` in cả log build ra màn hình. `up` quét `<ws>/repos/*` lấy mọi repo có `Dockerfile` ở base ref và build thêm image cho chúng (sau các image trong `builds[]`). Một image build lỗi không dừng `up`: bước đó hiện `✗` kèm dòng lỗi cuối, các image sau vẫn build, rồi `up` in bảng `image · OK|FAIL|SKIP · thời gian · lý do`. App dùng image lỗi mà đã chạy thì giữ tag đang chạy (in `kept <app> at <tag>: image <repo> failed`), chưa chạy thì bị bỏ khỏi env (in `skipped <app>: image <repo> failed`), phần còn lại vẫn deploy và `state.json` vẫn ghi, nhưng `up` thoát khác 0 và nêu tên image lỗi cùng app bị bỏ; sửa nguyên nhân rồi chạy lại `up`, chỉ phần lỗi được build lại. Image seed lỗi thì `up` dừng trước khi deploy. `up` chạy lại được: bước đã xong in `unchanged`; bị Ctrl-C giữa chừng thì chạy lại `up` để tiếp tục. Khi đã có platform, `up` giữ domain và chart ref đang chạy; muốn đổi thì đặt rõ domain bằng `zenify infra config --local --domain <x>.test` hoặc chart ref bằng `zenify infra up --local --chart-ref <ref>`, nếu không lệnh dừng và báo khác biệt. `up --local --profile core|full` chọn bộ app của env: `infra.json` đánh dấu từng app bằng `profiles` (thiếu = cả hai, nên datastore và seed luôn có); app ngoài profile bị tắt (`enabled: false`), nên đổi từ `full` sang `core` gỡ các app chỉ thuộc `full`. Không có cờ thì `up` dùng profile đã lưu trong `state.json`, chưa có thì `core`; `status` và `show` chỉ liệt kê app của profile đó. Mỗi lần `up` làm mới config helm của env (hard refresh các Application, sync app seed để hook chạy, gắn commit đã sync vào pod annotation `zenify.dev/config-revision` nên pod roll khi config đổi). Khi xong, lệnh in URL các app (env `base` không có slug trong host, ví dụ `web.zenify.test`; env khác là `<svc>-<slug>.<domain>`), email, tenant domain và mật khẩu của tài khoản seed (`seed.password`; không có thì in `seed.passwordHint`). Trước pha 1, lệnh đặt CA nội bộ vào ConfigMap `local-ca` (key `ca.crt`) của namespace env để pod tin HTTPS của env. Nếu URL không mở được, [`zenify infra status --local`](/reference/cli/zenify_infra_status) cho biết DNS có resolve không và CA đã được tin chưa.
+
+## Cài từ laptop {#cai-tu-laptop}
+
+Không cần SSH tay vào devbox: [`zenify infra up --remote`](/reference/cli/zenify_infra_up) chuẩn bị devbox qua SSH rồi chạy `up --local` trên đó.
+
+Điều kiện:
+
+- Laptop có `zenify` bản release và `gh auth login` xong (token được chuyển sang devbox qua stdin).
+- Devbox là Ubuntu/Debian có systemd, nhận SSH bằng key (key có passphrase phải nạp vào ssh-agent), user có quyền sudo (mật khẩu sudo chỉ nhập một lần, không được lưu), và đã có key SSH GitHub (`ssh -T git@github.com` thành công): kit không tự tạo key này.
+
+```bash
+zenify infra up --remote devbox                      # lần đầu hỏi host, user, port, key rồi lưu vào ~/.zenify/devices.json
+zenify infra up --remote devbox --remote-workspace ~/zenify
+```
+
+Lệnh tự làm 9 bước, in `ok`/`skip`/`changed` cho từng bước: `connect`, `os`, `sudo` (hỏi `[y/N]` rồi ghi `/etc/sudoers.d/zenify-<user>`), `tools` (`curl`, `git`, `libnss3-tools`, `nftables`, `systemd-resolved`, `gh`), `zenify` (cài đúng phiên bản của laptop), `gh-auth`, `github-ssh`, `workspace` (`zenify up` với workspace mặc định `~/zenify`), `up` (`infra up --local` trên devbox). Bước lỗi thì lệnh dừng và in dòng `rerun:` để chạy lại; bước đã xong tự `skip`.
+
+Gỡ những gì `--remote` đã làm, chạy trên devbox: `sudo rm /etc/sudoers.d/zenify-<user>` (thay `.` trong tên user bằng `_`), `gh auth logout`, `zenify infra down --local --apply --purge`. Muốn quên devbox trên laptop thì xoá mục của nó trong `~/.zenify/devices.json`.
 
 ## Gỡ
 
