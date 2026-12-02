@@ -32,8 +32,8 @@ Two rules for skill authors:
 | Run a data script against stg or prd with broker credentials | `Bash`: `zenify data run (--stg\|--prd) [--write] -- <cmd>`, a bare call (no pipe, redirect or `cd`) — see `data-scripts.md` | same command |
 | Call a tool the project declares by name (e.g. on its `PR review check:` line) | the MCP tool whose name ends in `__<name>`; load a deferred one with `ToolSearch` first. None in the session → the tool is missing | the same MCP tool when its server is configured; otherwise missing |
 | Find an MCP server's tools (they may load late) | `ToolSearch`, query `+<server>` | the server's tools when it is configured; otherwise missing |
-| Read an MCP resource (a `skill://…` URI) | `ReadMcpResourceTool` (`server`, `uri`) | none: treat the resource as missing |
-| View a downloaded image | `Read` on the image file | none: rely on the text the tools return |
+| Read an MCP resource (a `skill://…` URI) | `ReadMcpResourceTool` (`server`, `uri`) | `read_mcp_resource` (`server`, `uri`) |
+| View a downloaded image | `Read` on the image file | `view_image` (`path`); not available → say the image was not viewed |
 | Query logs, traces, metrics or product analytics | MCP `mcp__<broker-grafana>__*`, `mcp__<broker-posthog>__exec` — see `evidence-sources.md` | same MCP servers |
 
 Codex notes: `zenify browser` runs inside Codex's shell sandbox and is not verified there; Codex in this workflow does CI review only. `Workflow` has no equivalent (only `contract-sweep` uses it); review T3 is a plain parallel `Agent` fan-out and runs the same on Codex. `context: fork` frontmatter is

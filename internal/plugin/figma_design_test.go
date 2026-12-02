@@ -45,7 +45,7 @@ func TestFigmaDesignPointers(t *testing.T) {
 
 func TestHarnessToolsHasFigmaActions(t *testing.T) {
 	assertContainsAll(t, "harness-tools.md", syncedAsset(t, "skills/_shared/harness-tools.md"), []string{
-		"Find an MCP server's tools", "Read an MCP resource", "View a downloaded image", "ReadMcpResourceTool", "ToolSearch",
+		"Find an MCP server's tools", "Read an MCP resource", "View a downloaded image", "ReadMcpResourceTool", "ToolSearch", "read_mcp_resource", "view_image",
 	})
 	s := syncedAsset(t, "skills/_shared/figma-design.md")
 	for _, tool := range []string{"ReadMcpResourceTool", "ToolSearch", "with `Read`"} {
