@@ -25,7 +25,7 @@ func TestTrackSharedDoc(t *testing.T) {
 	})
 }
 
-// FR-12.2: the four skills already at the byte cap stay at their pinned size (cook/hotfix re-pinned by the Plane-key pointer, cook/fix again by the read-the-item pointer, ship by the move of its PR review loop to znf:pr-review, again by the ENGINE=project pointer again by the agent+project one and again by the Figma-link pointer).
+// FR-12.2: the four skills already at the byte cap stay at their pinned size (cook/hotfix re-pinned by the Plane-key pointer, cook/fix again by the read-the-item pointer, ship by the move of its PR review loop to znf:pr-review, again by the ENGINE=project pointer, again by the agent+project one and again by the Figma-link pointer).
 func TestTrackLeavesCappedSkillsAlone(t *testing.T) {
 	sizes := map[string]int64{"cook": 8189, "fix": 8171, "hotfix": 8191, "ship": 8184}
 	for name, want := range sizes {

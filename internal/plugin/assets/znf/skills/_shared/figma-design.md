@@ -1,6 +1,6 @@
 # Figma design — shared reference
 
-Read when: the request, its Plane item, a spec **Design:** line or a task _Design: line carries a figma.com link.
+Read when: the request, its Plane item, a spec **Design:** line or a task `_Design:` line carries a figma.com link.
 
 ## Read the link
 
@@ -25,7 +25,7 @@ A link with no `node-id`: read `get_metadata` at page/file level. Do not guess a
   take only the level-1 children from that file (opening tags indented exactly 2 spaces: id, name, size). Do
   not read the whole tree.
 - `get_screenshot` returns a short-lived PNG URL, not an image. Download it into the scratchpad with
-  `curl -f -L -o <scratchpad>/<node>.png <url>`, then view it with `Read`. Never copy that URL into a spec or
+  `curl -f -L -o <scratchpad>/<node>.png '<url>'` (URL single-quoted), then view it with `Read`. Never copy that URL into a spec or
   plan: Figma treats it as a secret.
 - Result: a list of screens (node name, `fileKey:nodeId`, link) handed to brainstorm. The spec records it on
   its `**Design:**` line.
