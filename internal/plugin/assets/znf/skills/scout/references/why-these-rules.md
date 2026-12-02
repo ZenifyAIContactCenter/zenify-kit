@@ -121,8 +121,10 @@ corroboration; a positive that would close it needs to be read before you act on
 
 ## Why a repo-local target pins only its own repo
 
-A repo-local target (a screen, a component, an internal function) has no cross-repo consumers by
-definition. Pinning every `/gate` participant for it made a mobile or UI-only task sweep eight
+A repo-local target (a screen, a component, a style) has no cross-repo consumers by definition.
+The test is the outcome, not where the edit sits: a backend "internal" helper whose output lands
+in a route response or a stored document is shared, because the frontend reading that field breaks
+without ever importing the helper. Pinning every `/gate` participant for it made a mobile or UI-only task sweep eight
 backend repos and return eight empty rows — context spent on nothing the change could break. The
 line between the two is the repo's own contracts: when its `CLAUDE.md` lists what crosses out of
 it (an API client, a socket event, a push payload), a change to one of those is shared, and the
