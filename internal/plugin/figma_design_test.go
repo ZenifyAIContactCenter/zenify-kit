@@ -23,3 +23,22 @@ func TestFigmaDesignReference(t *testing.T) {
 		t.Error("figma-design.md must not carry a screenshot asset URL")
 	}
 }
+
+func TestFigmaDesignPointers(t *testing.T) {
+	for _, rel := range []string{
+		"skills/cook/SKILL.md",
+		"skills/writing-plans/SKILL.md",
+		"skills/_shared/spec-template.md",
+		"skills/subagent-driven-development/implementer-prompt.md",
+	} {
+		if !strings.Contains(syncedAsset(t, rel), "_shared/figma-design.md") {
+			t.Errorf("%s must point at _shared/figma-design.md", rel)
+		}
+	}
+	if n := strings.Count(syncedAsset(t, "skills/cook/SKILL.md"), "Skill(znf:ground)"); n != 4 {
+		t.Errorf("cook/SKILL.md Skill(znf:ground) count = %d, want 4 (unchanged from base)", n)
+	}
+	assertContainsAll(t, "spec-template", syncedAsset(t, "skills/_shared/spec-template.md"), []string{"## Design line", "**Design:**"})
+	assertContainsAll(t, "writing-plans", syncedAsset(t, "skills/writing-plans/SKILL.md"), []string{"**Design:**", "_Design:"})
+	assertContainsAll(t, "implementer-prompt", syncedAsset(t, "skills/subagent-driven-development/implementer-prompt.md"), []string{"_Design:", "Deep read"})
+}

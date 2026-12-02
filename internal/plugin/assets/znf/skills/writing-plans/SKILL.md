@@ -12,8 +12,7 @@ Write implementation plans for an engineer who has not seen this codebase or thi
 
 **Announce at start:** "I'm using the writing-plans skill to create the implementation plan."
 
-**Save plans to:** `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md`
-- (User preferences for plan location override this default)
+**Save plans to:** `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md` (a user preference for the location overrides it)
 
 **Author plans against the shared references.** Format/language/diagram rules follow
 `znf:_shared/artifact-style` (a plan is as much a human-read artifact as the spec); plan
@@ -55,6 +54,8 @@ A task is the smallest unit with its own test cycle that is worth a fresh review
 > **For agentic workers:** REQUIRED SUB-SKILL: Use znf:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Việc Plane:** [copy from the spec header, only if it has one]
+
+**Design:** [copy from the spec header, only if it has one; UI tasks add `_Design:` — `_shared/figma-design.md`]
 
 **Goal:** [One sentence describing what this builds]
 
@@ -148,17 +149,17 @@ Building more than the smallest thing that works: three lines (What is built / W
 
 After writing the plan, check it against the spec with fresh eyes — a checklist you run yourself, not a subagent dispatch.
 
-**1. Spec coverage:** Skim each section/requirement in the spec. Can you point to a task that implements it? List any gaps.
+**1. Spec coverage:** every spec requirement maps to a task; list any gaps.
 
 **2. Step scan:** a line that decides nothing is a gap; a body the signature and tests determine is a transcript. Fix both.
 
-**3. Type consistency:** Do the types, method signatures, and property names you used in later tasks match what you defined in earlier tasks? A function called `clearLayers()` in Task 3 but `clearFullLayers()` in Task 7 is a bug.
+**3. Type consistency:** types, signatures and property names in later tasks match their definitions in earlier ones (`clearLayers()` in Task 3 vs `clearFullLayers()` in Task 7 is a bug).
 
 **4. Review Focus:** each input class the spec implies has a task whose tests exercise it.
 
 **5. Proportion:** a plan several times longer than its spec is a transcript; swap bodies for signatures and assertions.
 
-Fix issues inline — no need to re-review. Add a task for any spec requirement that has none.
+Fix issues inline; no re-review. Add a task for any spec requirement that has none.
 
 ## Execution Handoff
 

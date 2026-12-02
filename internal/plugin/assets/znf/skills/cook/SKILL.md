@@ -30,7 +30,7 @@ git -C <repo> rev-list --count HEAD..<baseRef> # how far behind
 
 ## Step 1: Ground the request — before brainstorming
 
-A `ZEN-<a>`/`OPS-<a>` key → read the item first (`_shared/plane-key.md`). **`Skill(znf:ground)`** on the entities the request names, before any question; fields wait for Step 3.
+A `ZEN-<a>`/`OPS-<a>` key → read the item first (`_shared/plane-key.md`); a Figma link there or in the request → light-read it (`_shared/figma-design.md`). **`Skill(znf:ground)`** on the entities the request names, before any question; fields wait for Step 3.
 
 ```bash
 zenify db-read collections <term-from-the-request>   # real names
@@ -71,7 +71,7 @@ Before dispatching SDD, **`Skill(znf:analyze)`** on the spec+plan pair (absolute
 
 ```bash
 git -C <repo> fetch origin
-cd <repo> && wt new <slug: plane-key.md> --type feat --base "$(node -e 'console.log(JSON.parse(require("fs").readFileSync(".claude/worktree.json","utf8")).baseRef)')"
+cd <repo> && wt new <slug: plane-key.md> --type feat --base <baseRef from Step 0>
 ```
 
 - **Polyrepo:** one worktree per repo, **same slug**; one implementer per repo, a dependent repo gated on the other's **contract-frozen** commit. Re-entering `/cook` is not a second worktree: `cd` into it.
