@@ -45,7 +45,7 @@ Yêu cầu càng đủ các trường dưới đây, bước brainstorm càng ng
 
 ```mermaid
 flowchart TD
-  A["0. Fetch base ref"] --> B["1. Ground yêu cầu"]
+  A["0. Fetch base ref"] --> B["1. Ground yêu cầu, đọc design Figma"]
   B --> C["2. Brainstorm"]
   C --> C2["Research check → /znf:research nếu checklist bật"]
   C2 --> D["Chốt thiết kế"]
@@ -65,7 +65,7 @@ flowchart TD
 | Bước | Kit làm gì | Bạn làm gì |
 |---|---|---|
 | 0 | `git fetch` base ref của mỗi repo liên quan | Không cần làm gì |
-| 1 | Ground các tên trong yêu cầu bằng `zenify db-read collections/doc` | Đọc kết quả ground |
+| 1 | Ground các tên trong yêu cầu bằng `zenify db-read collections/doc`. Có link Figma trong yêu cầu hoặc việc Plane: đọc nhẹ design (cấu trúc node + ảnh chụp) qua `zenify-figma`; thiếu server, chưa đăng nhập hoặc hết lượt gọi thì báo cách bật rồi đi tiếp, spec ghi NEEDS CLARIFICATION | Đọc kết quả ground. Đăng nhập `zenify-figma` trong `/mcp` nếu kit báo |
 | 2 | Brainstorm 13 bước. Bước đầu viết lại hiểu biết chung (bạn nói gì, kit giả định gì) để bạn sửa trước khi đi tiếp. Sau câu hỏi làm rõ, bước **Research check** chạy checklist sáu mục (gồm mục "dựng hạ tầng quanh tool bên thứ ba", luôn đúng với loại thiết kế đó); một mục đúng thì gọi `/znf:research` (chạy tách context, trả về ≤ 40 dòng) trước khi đề xuất phương án. Câu hỏi làm rõ đi theo lượt: tối đa 4 câu trắc nghiệm mỗi lượt, đáp án khuyến nghị đứng đầu; điều repo hoặc DB trả lời được thì kit tự tra thay vì hỏi bạn. Khi thiết kế, kit kiểm module có "sâu" không: xoá module đi thì độ phức tạp có dồn về nơi gọi không, test được qua giao diện của nó không, và không thêm lớp trừu tượng khi mới có một cài đặt thật | Trả lời từng lượt câu hỏi. Chốt thiết kế, rồi duyệt spec trước khi kit ghi file. Kit dừng chờ bạn ở cả hai gate; mỗi lần duyệt chỉ duyệt đúng stage vừa trình bày. Đọc khối scope của research nếu có |
 | 3 | Ground lại mọi tên trong spec vừa chốt | Đọc nếu có mâu thuẫn. Spec được sửa trước khi viết plan |
 | 4 | Chạy `/znf:scout` (agent) tìm nơi phụ thuộc vào phần sắp đổi | Đọc báo cáo scout |
