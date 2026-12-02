@@ -25,14 +25,14 @@ A link with no `node-id`: read `get_metadata` at page/file level. Do not guess a
   take only the level-1 children from that file (opening tags indented exactly 2 spaces: id, name, size). Do
   not read the whole tree.
 - `get_screenshot` returns a short-lived PNG URL, not an image. Download it into the scratchpad with
-  `curl -f -L -o <scratchpad>/<node>.png '<url>'` (URL single-quoted), then view it with `Read`. Never copy that URL into a spec or
+  `curl -f -L -o <scratchpad>/<node>.png '<url>'` (URL single-quoted), then view the image (`harness-tools.md`). Never copy that URL into a spec or
   plan: Figma treats it as a secret.
 - Result: a list of screens (node name, `fileKey:nodeId`, link) handed to brainstorm. The spec records it on
   its `**Design:**` line.
 
 ## When the server is missing
 
-Check with `ToolSearch` query `+zenify-figma`. The tools load late while the server connects: wait, then
+Find the `zenify-figma` tools (`harness-tools.md`, query `+zenify-figma`). The tools load late while the server connects: wait, then
 search once more. Then handle each case:
 
 - No `mcp__zenify-figma__*` tool, or a call says authentication is needed: say the server is missing and how
@@ -48,8 +48,8 @@ written in the spec's language (this reference is English only as a pattern); ea
 
 ## Deep read (implement)
 
-1. Read the resource `skill://figma/figma-design-to-code/SKILL.md` with `ReadMcpResourceTool` (server
-   `zenify-figma`; read-only, one permission prompt is acceptable).
+1. Read the MCP resource `skill://figma/figma-design-to-code/SKILL.md` on server `zenify-figma` (`harness-tools.md`;
+   read-only, one permission prompt is acceptable; no way to read it → treat the design as unread).
 2. `create_session`, then `get_design_context` for exactly the task's `fileKey:nodeId` with
    `skillNames: "resource:figma-design-to-code"`.
 3. The output is a reference: map it onto the repo's existing components and tokens. Fetching assets as the

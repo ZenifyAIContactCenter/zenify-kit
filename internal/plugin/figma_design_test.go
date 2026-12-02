@@ -15,7 +15,7 @@ func TestFigmaDesignReference(t *testing.T) {
 		"create_session", "sessionId", "get_metadata", "get_screenshot", "curl -f -L -o",
 		"+zenify-figma", "/mcp", "zenify up --apply", "whoami", "tool call limit",
 		"NEEDS CLARIFICATION", "spec's language",
-		"ReadMcpResourceTool", "skill://figma/figma-design-to-code/SKILL.md",
+		"harness-tools.md", "skill://figma/figma-design-to-code/SKILL.md",
 		`skillNames: "resource:figma-design-to-code"`, "get_design_context", "download_assets",
 		"_Design: unread <link>_", "NEEDS_CONTEXT",
 	})
@@ -41,4 +41,16 @@ func TestFigmaDesignPointers(t *testing.T) {
 	assertContainsAll(t, "spec-template", syncedAsset(t, "skills/_shared/spec-template.md"), []string{"## Design line", "**Design:**"})
 	assertContainsAll(t, "writing-plans", syncedAsset(t, "skills/writing-plans/SKILL.md"), []string{"**Design:**", "_Design:"})
 	assertContainsAll(t, "implementer-prompt", syncedAsset(t, "skills/subagent-driven-development/implementer-prompt.md"), []string{"_Design:", "Deep read"})
+}
+
+func TestHarnessToolsHasFigmaActions(t *testing.T) {
+	assertContainsAll(t, "harness-tools.md", syncedAsset(t, "skills/_shared/harness-tools.md"), []string{
+		"Find an MCP server's tools", "Read an MCP resource", "View a downloaded image", "ReadMcpResourceTool", "ToolSearch",
+	})
+	s := syncedAsset(t, "skills/_shared/figma-design.md")
+	for _, tool := range []string{"ReadMcpResourceTool", "ToolSearch", "with `Read`"} {
+		if strings.Contains(s, tool) {
+			t.Errorf("figma-design.md names harness tool %q; describe the action and point at harness-tools.md", tool)
+		}
+	}
 }
