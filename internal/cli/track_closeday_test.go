@@ -560,7 +560,7 @@ func TestFeedbackOffStillCollects(t *testing.T) {
 	if _, err := runTrackErr(t, ws, "end", id, "--pr", pr, "--ledger", ledger, "--rounds", "0"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(ws, ".zenify", "track", "merged.json"), []byte(`{"`+pr+`":"2026-11-18T05:00:00Z"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(ws, ".zenify", "track", "merged.json"), []byte(`{"`+pr+`":"`+time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)+`"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	oldM, oldT := trackMerged, trackPRTitle
