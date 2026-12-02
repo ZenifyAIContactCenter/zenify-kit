@@ -89,6 +89,12 @@ infer a key from code (`znf:_shared/evidence-sources`).
 
 **Put the list in the dispatch and require a line per repo, including the empty ones.**
 
+**Which list depends on the outcome, not the file.** Repo-local only when nothing that leaves the
+repo changes shape — no API response, stored document, queue/socket/push payload or exported
+constant (a screen, component or style) → the feature repo only, plus any repo its own `CLAUDE.md`
+names as reference or contract. Anything else, including a backend helper whose output reaches a
+route or a write → the `/gate` §1 list below. Unsure → shared (references: repo-local scope).
+
 **Read the list out of `/gate` §1 at dispatch time. Do not reproduce it here.** That section is
 the one source; the list also lives in `contract-sweep.js` and the `contract-sweep` skill, and a
 fourth copy would only make drift likelier. Open `/gate` §1, copy the repos into the brief for

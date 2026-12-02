@@ -8,6 +8,7 @@ Evidence behind the rules in `SKILL.md`. Read when a rule looks like overhead.
 - [Why the four targets are those four](#why-the-four-targets-are-those-four)
 - [Why the repo list is pinned, and pinned in the project](#why-the-repo-list-is-pinned-and-pinned-in-the-project)
 - [Why a clean result gets the same scepticism](#why-a-clean-result-gets-the-same-scepticism)
+- [Why a repo-local target pins only its own repo](#why-a-repo-local-target-pins-only-its-own-repo)
 
 ## Why dispatch instead of searching inline
 
@@ -117,3 +118,15 @@ have been the opposite error, made in one step, from one unexamined grep line.
 
 The asymmetry is only about which results let you proceed. A negative that opens the door needs
 corroboration; a positive that would close it needs to be read before you act on it.
+
+## Why a repo-local target pins only its own repo
+
+A repo-local target (a screen, a component, a style) has no cross-repo consumers by definition.
+The test is the outcome, not where the edit sits: a backend "internal" helper whose output lands
+in a route response or a stored document is shared, because the frontend reading that field breaks
+without ever importing the helper. Pinning every `/gate` participant for it made a mobile or UI-only task sweep eight
+backend repos and return eight empty rows — context spent on nothing the change could break. The
+line between the two is the repo's own contracts: when its `CLAUDE.md` lists what crosses out of
+it (an API client, a socket event, a push payload), a change to one of those is shared, and the
+repo it names is pinned; when it names none, fall back to the `/gate` list. A wrong "local" call
+costs a missed consumer, a wrong "shared" call costs only tokens — so doubt resolves to shared.
