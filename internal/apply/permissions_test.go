@@ -298,6 +298,30 @@ func TestKitAllowRules_BrokerMCPServers(t *testing.T) {
 	}
 }
 
+func TestKitAllowRules_FigmaReadOnly(t *testing.T) {
+	const prefix = "mcp__zenify-figma__"
+	tools := []string{"create_session", "get_design_context", "get_screenshot", "get_metadata",
+		"get_variable_defs", "get_figjam", "get_code_connect_map", "get_code_connect_suggestions",
+		"get_context_for_code_connect", "get_comments", "get_libraries", "search_design_system", "whoami"}
+	for _, tool := range tools {
+		if !slices.Contains(KitAllowRules, prefix+tool) {
+			t.Errorf("KitAllowRules lacks %q", prefix+tool)
+		}
+	}
+	n := 0
+	for _, r := range KitAllowRules {
+		if strings.HasPrefix(r, prefix) {
+			n++
+		}
+	}
+	if n != 13 {
+		t.Errorf("figma rules = %d, want 13", n)
+	}
+	if slices.Contains(KitAllowRules, prefix+"*") {
+		t.Error("figma has write tools; wildcard must not be allowed")
+	}
+}
+
 func TestKitStackEntries(t *testing.T) {
 	subs := []string{"init", "add", "checkout", "rebase", "push", "submit", "view"}
 	for _, sub := range subs {

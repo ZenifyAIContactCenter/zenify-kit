@@ -1,7 +1,9 @@
 // Package mcpreg registers the kit's broker-backed HTTP MCP servers (Grafana,
 // PostHog) with Claude Code. Claude connects to the broker as `type: http` and
 // calls `zenify broker headers` for a fresh bearer header on each connection,
-// so no credential is ever written to the registration.
+// so no credential is ever written to the registration. It also registers
+// fixed-URL remote servers with their own OAuth (zenify-figma), owned by an
+// exact URL match rather than by the /mcp/<name> path.
 package mcpreg
 
 import (
@@ -119,8 +121,9 @@ func RemoveScoped(name, scope string, run func(string, ...string) ([]byte, error
 // KitOwned reports whether the registration of name in claudeJSON (Claude
 // Code's ~/.claude.json) is the kit's own: at user scope when project is "",
 // else at local scope under projects[project]. The marks are the ones
-// Bootstrap and BootstrapStdio use: an http server whose URL path is
-// /mcp/<name without "zenify-">, or a stdio server whose command is zenify.
+// Bootstrap, BootstrapStdio and BootstrapRemote use: an http server whose URL
+// path is /mcp/<name without "zenify-">, a stdio server whose command is
+// zenify, or (zenify-figma only) an http server whose URL is exactly FigmaURL.
 // A missing file or entry is not owned. Errors never carry the file content.
 func KitOwned(claudeJSON, project, name string) (bool, error) {
 	b, err := os.ReadFile(claudeJSON) //nolint:gosec // G304 -- the user's own Claude state file
@@ -152,6 +155,8 @@ func KitOwned(claudeJSON, project, name string) (bool, error) {
 	switch {
 	case !ok:
 		return false, nil
+	case name == FigmaName:
+		return s.Type == "http" && s.URL == FigmaURL, nil
 	case s.Type == "http":
 		return samePath(s.URL, "https://x/mcp/"+strings.TrimPrefix(name, "zenify-")), nil
 	case s.Type == "stdio" || s.Type == "":
@@ -267,4 +272,44 @@ func parseStdioGet(out string) stdioGet {
 		}
 	}
 	return g
+}
+
+// FigmaName and FigmaURL identify the official Figma remote MCP server, which
+// authenticates each developer through its own OAuth (no headersHelper).
+const (
+	FigmaName = "zenify-figma"
+	FigmaURL  = "https://mcp.figma.com/mcp"
+)
+
+// RemoteSpec names a fixed-URL http MCP server registered without headers.
+type RemoteSpec struct{ Name, URL string }
+
+// BootstrapRemote registers spec at local scope when absent. A local http entry
+// with the same URL is RegDesired (whatever its auth Status says); anything
+// else under the name (other URL, user/project scope, other type) is the
+// user's (RegCustom) and is never touched.
+func BootstrapRemote(spec RemoteSpec, run func(string, ...string) ([]byte, error)) (playwright.RegState, error) {
+	out, err := run("claude", "mcp", "get", spec.Name)
+	if err == nil {
+		g := parseStdioGet(string(out))
+		url, _, _ := parseGet(string(out))
+		if strings.HasPrefix(g.scope, "Local config") && g.typ == "http" && url == spec.URL {
+			return playwright.RegDesired, nil
+		}
+		return playwright.RegCustom, nil
+	}
+	if !isNotFound(string(out)) {
+		return playwright.RegAbsent, fmt.Errorf("claude mcp get %s: %w: %s", spec.Name, err, strings.TrimSpace(string(out)))
+	}
+	cfg, err := json.Marshal(struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	}{"http", spec.URL})
+	if err != nil {
+		return playwright.RegAbsent, err
+	}
+	if _, err := run("claude", "mcp", "add-json", spec.Name, string(cfg), "-s", "local"); err != nil {
+		return playwright.RegAbsent, fmt.Errorf("register %s MCP: %w", spec.Name, err)
+	}
+	return playwright.RegAbsent, nil
 }

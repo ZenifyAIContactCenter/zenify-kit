@@ -377,6 +377,8 @@ func runApplyWith(w io.Writer, errW io.Writer, plans []reconcile.RepoPlan, m *ma
 	if err != nil {
 		localErrs = append(localErrs, "broker MCP: "+err.Error())
 	}
+	// Figma's remote MCP: OAuth per developer, no broker; warn-only, never a local failure.
+	registerFigmaMCP(w, errW, run)
 	// Per-developer Plane MCP (stdio, the dev's own PAT, not via the broker).
 	// Its plane-guard hook is a workspace hook: after a failed local step those
 	// are unwired below, so Plane waits for the next up rather than run unguarded.
@@ -1033,6 +1035,24 @@ func registerBrokerMCP(w, errW io.Writer, workspace string, m *manifest.Manifest
 		registered = append(registered, "zenify-"+name)
 	}
 	return registered, first
+}
+
+// registerFigmaMCP registers the remote `zenify-figma` MCP at local scope. It
+// needs no broker (each developer signs in to their own Figma via /mcp), so a
+// failure only warns and a kept custom entry is left alone.
+func registerFigmaMCP(w, errW io.Writer, run func(string, ...string) ([]byte, error)) {
+	if _, err := lookPath("claude"); err != nil {
+		return
+	}
+	st, err := mcpreg.BootstrapRemote(mcpreg.RemoteSpec{Name: mcpreg.FigmaName, URL: mcpreg.FigmaURL}, run)
+	switch {
+	case err != nil:
+		_, _ = fmt.Fprintf(errW, "warning: %s MCP: %v (onboarding otherwise succeeded)\n", mcpreg.FigmaName, err)
+	case st == playwright.RegAbsent:
+		_, _ = fmt.Fprintf(w, "%s: registered MCP server (local scope)\n", mcpreg.FigmaName)
+	case st == playwright.RegCustom:
+		_, _ = fmt.Fprintf(w, "%s: custom MCP registration kept\n", mcpreg.FigmaName)
+	}
 }
 
 // registerPlaneMCP registers the stdio `zenify-plane` MCP with Claude at local

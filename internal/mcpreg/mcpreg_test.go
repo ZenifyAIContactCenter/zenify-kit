@@ -373,9 +373,14 @@ func TestKitOwned(t *testing.T) {
 	body := `{"mcpServers":{
 	  "zenify-grafana":{"type":"http","url":"https://old-broker.example/mcp/grafana","headers":{"x":"secret"}},
 	  "zenify-posthog":{"type":"http","url":"https://mine.example/posthog"},
-	  "zenify-plane":{"type":"stdio","command":"uvx","args":["plane-mcp-server"]}},
+	  "zenify-plane":{"type":"stdio","command":"uvx","args":["plane-mcp-server"]},
+	  "zenify-figma":{"type":"http","url":"https://mcp.figma.com/mcp"}},
 	 "projects":{"/ws":{"mcpServers":{
-	  "zenify-plane":{"type":"stdio","command":"zenify","args":["plane-mcp"]}}}}}`
+	  "zenify-plane":{"type":"stdio","command":"zenify","args":["plane-mcp"]},
+	  "zenify-figma":{"type":"http","url":"https://mcp.figma.com/mcp"}}},
+	  "/other-url":{"mcpServers":{"zenify-figma":{"type":"http","url":"https://other.example/mcp"}}},
+	  "/path-only":{"mcpServers":{"zenify-figma":{"type":"http","url":"https://x/mcp/figma"}}},
+	  "/stdio":{"mcpServers":{"zenify-figma":{"type":"stdio","command":"zenify"}}}}}`
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -389,6 +394,11 @@ func TestKitOwned(t *testing.T) {
 		{"/ws", "zenify-plane", true},
 		{"/ws", "zenify-grafana", false}, // absent at that scope
 		{"/other", "zenify-plane", false},
+		{"", "zenify-figma", true},
+		{"/ws", "zenify-figma", true},
+		{"/other-url", "zenify-figma", false},
+		{"/path-only", "zenify-figma", false},
+		{"/stdio", "zenify-figma", false},
 	} {
 		got, err := KitOwned(p, c.project, c.name)
 		if err != nil || got != c.want {
@@ -397,5 +407,70 @@ func TestKitOwned(t *testing.T) {
 	}
 	if got, err := KitOwned(filepath.Join(t.TempDir(), "none.json"), "", "zenify-grafana"); err != nil || got {
 		t.Errorf("missing file: %v %v", got, err)
+	}
+}
+
+var figmaSpec = RemoteSpec{Name: FigmaName, URL: FigmaURL}
+
+func figmaGet(scope string) string {
+	return "zenify-figma:\n  Scope: " + scope + "\n  Status: ! Needs authentication\n  Type: http\n  URL: https://mcp.figma.com/mcp\n"
+}
+
+func TestBootstrapRemote_AddsWhenAbsent(t *testing.T) {
+	var calls []call
+	st, err := BootstrapRemote(figmaSpec, fakeRun(`No MCP server named "zenify-figma".`, errors.New("exit 1"), &calls))
+	if err != nil || st != playwright.RegAbsent {
+		t.Fatalf("st=%v err=%v", st, err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("calls=%v", calls)
+	}
+	want := []string{"mcp", "add-json", "zenify-figma", `{"type":"http","url":"https://mcp.figma.com/mcp"}`, "-s", "local"}
+	if calls[1].name != "claude" || !reflect.DeepEqual(calls[1].args, want) {
+		t.Fatalf("add argv=%v", calls[1])
+	}
+}
+
+func TestBootstrapRemote_DesiredNeedsAuth(t *testing.T) {
+	var calls []call
+	st, err := BootstrapRemote(figmaSpec, fakeRun(figmaGet("Local config (private to you in this project)"), nil, &calls))
+	if err != nil || st != playwright.RegDesired {
+		t.Fatalf("st=%v err=%v", st, err)
+	}
+	noMutation(t, calls)
+}
+
+func TestBootstrapRemote_CustomKept(t *testing.T) {
+	for name, out := range map[string]string{
+		"other url":   "zenify-figma:\n  Scope: Local config (private to you in this project)\n  Type: http\n  URL: https://other.example/mcp\n",
+		"user scope":  figmaGet("User config (available in all your projects)"),
+		"project cfg": figmaGet("Project config (shared via .mcp.json)"),
+		"stdio":       "zenify-figma:\n  Scope: Local config (private to you in this project)\n  Type: stdio\n  Command: figma-mcp\n",
+	} {
+		var calls []call
+		st, err := BootstrapRemote(figmaSpec, fakeRun(out, nil, &calls))
+		if err != nil || st != playwright.RegCustom {
+			t.Fatalf("%s: st=%v err=%v", name, st, err)
+		}
+		noMutation(t, calls)
+	}
+}
+
+func TestBootstrapRemote_GetFailureIsError(t *testing.T) {
+	var calls []call
+	if _, err := BootstrapRemote(figmaSpec, fakeRun("signal: killed", errors.New("timeout"), &calls)); err == nil || len(calls) != 1 {
+		t.Fatalf("err=%v calls=%v", err, calls)
+	}
+}
+
+func TestBootstrapRemote_AddFailureReturnsError(t *testing.T) {
+	run := func(name string, args ...string) ([]byte, error) {
+		if args[1] == "get" {
+			return []byte(`No MCP server named "zenify-figma".`), errors.New("exit 1")
+		}
+		return []byte("nope"), errors.New("exit 1")
+	}
+	if _, err := BootstrapRemote(figmaSpec, run); err == nil || !strings.Contains(err.Error(), "register zenify-figma MCP") {
+		t.Fatalf("err=%v", err)
 	}
 }

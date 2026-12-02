@@ -63,8 +63,8 @@ func newDownCmd() *cobra.Command {
 					return exitcode.New(exitcode.Fail, errors.New("zenify-plane (local) chưa gỡ được nên giữ nguyên hook; sửa lỗi trên rồi chạy lại zenify down --apply")) //znf:allow-lang
 				}
 			} else {
-				u.Step(ui.StatusInfo, "plugin", "sẽ gỡ znf@zenify-kit (local) và marketplace zenify-kit") //znf:allow-lang
-				u.Step(ui.StatusInfo, "mcp", "sẽ gỡ 3 MCP server zenify-* (local)")                       //znf:allow-lang
+				u.Step(ui.StatusInfo, "plugin", "sẽ gỡ znf@zenify-kit (local) và marketplace zenify-kit")            //znf:allow-lang
+				u.Step(ui.StatusInfo, "mcp", fmt.Sprintf("sẽ gỡ %d MCP server zenify-* (local)", len(localKitMCPs))) //znf:allow-lang
 			}
 			local := apply.WorkspaceLocalSettings(workspace)
 			res, rerr := apply.RemoveGlobalHooks(local, dryRun)

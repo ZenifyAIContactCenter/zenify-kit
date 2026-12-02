@@ -673,6 +673,42 @@ func TestRegisterBrokerMCP(t *testing.T) {
 	}
 }
 
+func TestRegisterFigmaMCP_States(t *testing.T) {
+	savedLook := lookPath
+	t.Cleanup(func() { lookPath = savedLook })
+	lookPath = func(string) (string, error) { return "/fake/claude", nil }
+	get := func(out string, err error) func(string, ...string) ([]byte, error) {
+		return func(_ string, args ...string) ([]byte, error) {
+			if args[1] == "get" {
+				return []byte(out), err
+			}
+			return nil, nil
+		}
+	}
+	var out, errOut bytes.Buffer
+	registerFigmaMCP(&out, &errOut, get(`No MCP server found with name: zenify-figma`, errors.New("exit status 1")))
+	if !strings.Contains(out.String(), "zenify-figma: registered MCP server (local scope)") || errOut.Len() != 0 {
+		t.Fatalf("absent: out=%q err=%q", out.String(), errOut.String())
+	}
+	out.Reset()
+	registerFigmaMCP(&out, &errOut, get("signal: killed", errors.New("timeout")))
+	if !strings.Contains(errOut.String(), "warning: zenify-figma MCP:") || out.Len() != 0 {
+		t.Fatalf("error: out=%q err=%q", out.String(), errOut.String())
+	}
+	errOut.Reset()
+	registerFigmaMCP(&out, &errOut, get("zenify-figma:\n  Scope: Local config (private to you in this project)\n  Type: http\n  URL: https://other.example/mcp\n", nil))
+	if !strings.Contains(out.String(), "zenify-figma: custom MCP registration kept") || errOut.Len() != 0 {
+		t.Fatalf("custom: out=%q err=%q", out.String(), errOut.String())
+	}
+	out.Reset()
+	calls := 0
+	lookPath = func(string) (string, error) { return "", errors.New("not found") }
+	registerFigmaMCP(&out, &errOut, func(string, ...string) ([]byte, error) { calls++; return nil, nil })
+	if calls != 0 || out.Len() != 0 || errOut.Len() != 0 {
+		t.Fatalf("without claude: calls=%d out=%q err=%q", calls, out.String(), errOut.String())
+	}
+}
+
 // runClaudeBounded kills a hung child at claudeMCPTimeout.
 func TestRunClaudeBounded_TimesOut(t *testing.T) {
 	saved := claudeMCPTimeout

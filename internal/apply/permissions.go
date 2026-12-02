@@ -26,6 +26,11 @@ import (
 // write guard. The zenify- prefix is
 // reserved for kit-registered servers, but the rule matches by name only: a
 // user's own server registered under one of these names is auto-approved too.
+//
+// zenify-figma does NOT get a wildcard: the official Figma MCP has write tools
+// (use_figma, upload_assets, send_code_to_figma, generate_*, create_new_file, ...),
+// so only the read tools are listed and writes keep prompting. create_session
+// only opens a session (required before any file tool) and modifies no file.
 var KitAllowRules = []string{
 	"Bash(zenify e2e *)",
 	"Bash(zenify visual *)",
@@ -45,6 +50,19 @@ var KitAllowRules = []string{
 	"mcp__zenify-grafana__*",
 	"mcp__zenify-posthog__*",
 	"mcp__zenify-zenie__*",
+	"mcp__zenify-figma__create_session",
+	"mcp__zenify-figma__get_design_context",
+	"mcp__zenify-figma__get_screenshot",
+	"mcp__zenify-figma__get_metadata",
+	"mcp__zenify-figma__get_variable_defs",
+	"mcp__zenify-figma__get_figjam",
+	"mcp__zenify-figma__get_code_connect_map",
+	"mcp__zenify-figma__get_code_connect_suggestions",
+	"mcp__zenify-figma__get_context_for_code_connect",
+	"mcp__zenify-figma__get_comments",
+	"mcp__zenify-figma__get_libraries",
+	"mcp__zenify-figma__search_design_system",
+	"mcp__zenify-figma__whoami",
 }
 
 // KitSandboxExcluded are the commands the kit unions into
