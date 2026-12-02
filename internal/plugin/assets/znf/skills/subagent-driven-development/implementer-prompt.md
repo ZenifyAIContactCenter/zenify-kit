@@ -37,6 +37,10 @@ Subagent (general-purpose):
     `SKILL.md` under `<repo>/.claude/skills/` directly. `_Skills: none_` → nothing to invoke.
     Your report file must list the skills you invoked, or say "no skills routed".
 
+    Your brief may carry a `_Design: <fileKey>:<nodeId>_` line: before writing UI code, follow
+    "Deep read" in `znf:_shared/figma-design.md` for that node. `_Design: unread <link>_` → retry
+    the read once; still unreadable → report NEEDS_CONTEXT, never guess the screen.
+
     ## Your Job
 
     Once you're clear on requirements:

@@ -21,7 +21,7 @@ Khi chưa có thiết kế, hoặc chưa rõ cần xây gì và xây thế nào.
 ## Cách hoạt động
 
 1. Skill fetch base ref của từng repo liên quan và báo một dòng mỗi repo: base khai báo, checkout có đang ở base không, đứng sau bao nhiêu commit, có dirty không.
-2. Skill ground các tên trong yêu cầu, gọi `/znf:brainstorming` để ra spec với hai lần bạn duyệt, ground lại những gì spec cam kết, gọi `/znf:scout` để tìm phần phụ thuộc, gọi `/znf:writing-plans` để viết plan, ground lần ba các tên plan thêm vào, rồi `/znf:analyze` kiểm cặp spec và plan. Bước nào cần bạn quyết, skill hỏi.
+2. Skill ground các tên trong yêu cầu, đọc nhẹ design khi việc có link Figma (spec và plan ghi node, implementer task giao diện đọc chi tiết node đó), gọi `/znf:brainstorming` để ra spec với hai lần bạn duyệt, ground lại những gì spec cam kết, gọi `/znf:scout` để tìm phần phụ thuộc, gọi `/znf:writing-plans` để viết plan, ground lần ba các tên plan thêm vào, rồi `/znf:analyze` kiểm cặp spec và plan. Bước nào cần bạn quyết, skill hỏi.
 3. Worktree được tạo ở bước implement, không ở bước đầu, một worktree mỗi repo cùng slug. Skill gọi `/znf:subagent-driven-development`: mỗi task một implementer, một reviewer, fix loop, cuối cùng review toàn branch. Task nào plan đánh dấu cần nhìn giao diện thì agent ui-verifier kiểm trước khi ghi hoàn tất.
 4. Skill gọi `/znf:standards` kiểm mỗi FR có test thật, rồi `/znf:ship`: lint, build, contract gate, verify hành vi, review độc lập; xanh hết thì commit, push branch và mở PR. Không merge.
 

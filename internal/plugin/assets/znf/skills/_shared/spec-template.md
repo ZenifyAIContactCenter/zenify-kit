@@ -12,6 +12,12 @@ Any unsettled point uses the marker `[NEEDS CLARIFICATION: …]`.
 When the request names a Plane item, put `**Việc Plane:**` in the spec header; rules in
 `znf:_shared/plane-key.md`.
 
+## Design line
+
+When the request or its Plane item carries a Figma link, put `**Design:** <link>` in the spec
+header (several screens: one sub-line per link) and name the node in each UI FR. Rules, and what to
+write when the design cannot be read, in `znf:_shared/figma-design.md`.
+
 ## Brief
 
 Eight fields, in order. The **floor** fields — required at every tier — are 1, 2, 5, 6, 8. Fields
