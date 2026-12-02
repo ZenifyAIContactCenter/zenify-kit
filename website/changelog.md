@@ -8,6 +8,14 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.85.0
+
+*2026-12-02*
+
+- **MCP Figma cho mọi dev:** `zenify up --apply` đăng ký thêm `zenify-figma` (`-s local`), trỏ tới MCP chính thức `https://mcp.figma.com/mcp`, không qua broker. Mỗi dev tự đăng nhập Figma trong `/mcp`; trạng thái `Needs authentication` trước lần đăng nhập đầu là bình thường. Tool đọc được allow sẵn, tool ghi vẫn hỏi quyền. Entry `zenify-figma` bạn tự cấu hình với URL hoặc type khác được giữ nguyên; `zenify down` gỡ bản của kit. Xem [Onboard workspace](/guides/onboard-workspace). ([#433](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/433))
+- **Trace một id qua cả server lẫn client:** khi bạn đưa id cuộc gọi, session hay request, agent tra log server và PostHog Logs của client trong cùng một lượt, kể cả khi bạn không nói "mobile", và không kết luận thiết bị đã làm gì chỉ từ log server. Xem [Quan sát và an toàn](/guides/observe-and-safety). ([#430](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/430))
+- **Track: issue GitHub và work item Plane quay lại backlog:** việc lấy chúng kết thúc mà issue hay work item vẫn mở thì mục hiện lại trong tab Backlog và `track start --from` lấy lại được. Thời gian thực của daily plan không còn đếm trùng khi một mục được lấy nhiều lần. Xem [Track pane](/guides/track-pane). ([#432](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/432))
+
 ## v0.84.0
 
 *2026-12-01*
