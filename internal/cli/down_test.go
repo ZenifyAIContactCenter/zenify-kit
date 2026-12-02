@@ -77,6 +77,9 @@ func TestDown_DryRun_NoWritesAndNonGoalsUntouched(t *testing.T) {
 		t.Fatalf("down preview: %v", err)
 	}
 
+	if !strings.Contains(prevOut.String(), "sẽ gỡ 5 MCP server zenify-* (local)") { //znf:allow-lang
+		t.Errorf("preview must count 5 MCP servers: %s", prevOut.String())
+	}
 	for _, step := range []string{"codex-hooks", "codex-skills"} {
 		if !strings.Contains(prevOut.String(), step) {
 			t.Errorf("preview must list step %q: %s", step, prevOut.String())
@@ -200,7 +203,7 @@ func runDown(t *testing.T, ws, repos string, extra ...string) string {
 
 func TestDown_KeepsLocalSettingsFile(t *testing.T) {
 	ws, home, repos := downWorkspace(t)
-	writeF(t, filepath.Join(home, ".claude.json"), `{"projects":{"`+ws+`":{"mcpServers":{`+kitMCPEntries+`,"zenify-zenie":{"type":"http","url":"https://broker.example/mcp/zenie"}}}}}`)
+	writeF(t, filepath.Join(home, ".claude.json"), `{"projects":{"`+ws+`":{"mcpServers":{`+kitMCPEntries+`,"zenify-zenie":{"type":"http","url":"https://broker.example/mcp/zenie"},"zenify-figma":{"type":"http","url":"https://mcp.figma.com/mcp"}}}}}`)
 	local := apply.WorkspaceLocalSettings(ws)
 	writeF(t, local, `{"autoMemoryDirectory":"/m","hooks":{"Stop":[{"hooks":[{"type":"command","command":"zenify hooks-run docs-sync"}]}]}}`)
 	writeF(t, pluginStampPath(ws), "v1")
@@ -222,7 +225,7 @@ func TestDown_KeepsLocalSettingsFile(t *testing.T) {
 	if !slices.Contains(calls, "plugin marketplace remove zenify-kit") {
 		t.Errorf("marketplace remove not run: %v", calls)
 	}
-	for _, n := range []string{"zenify-grafana", "zenify-posthog", "zenify-plane", "zenify-zenie"} {
+	for _, n := range []string{"zenify-grafana", "zenify-posthog", "zenify-plane", "zenify-zenie", "zenify-figma"} {
 		if !slices.Contains(calls, "mcp remove "+n+" -s local") {
 			t.Errorf("mcp remove %s -s local not run: %v", n, calls)
 		}
