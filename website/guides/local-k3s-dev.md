@@ -85,6 +85,7 @@ Trong manifest dùng `image: registry.zenify.internal:5000/<name>:<tag>`. `zenif
 
 - `up` cấu hình split DNS: mọi tên dưới `<domain>` (mặc định `zenify.test`) hỏi DNS của cluster trên interface `cni0`, qua unit `zenify-infra-dns.service`. Kiểm tra bằng `resolvectl query web.zenify.test`; kết quả đúng là IP Traefik `10.43.200.80`.
 - CA nội bộ được tin trong kho hệ thống và NSS (Chrome, Firefox). Bản sao ở `~/.zenify/infra/ca.crt`, dùng cho Node: `export NODE_EXTRA_CA_CERTS=~/.zenify/infra/ca.crt`.
+- Traefik nghe cổng 80/443 trên mọi địa chỉ của devbox (`hostPort`), nên máy khác trong LAN mở được env khi trỏ host về IP devbox và tin CA; `infra up --remote` tự làm việc đó cho laptop Linux (xem [Cài từ laptop](/guides/local-k3s#cai-tu-laptop)).
 - Pod trong env đọc CA từ ConfigMap `local-ca` (key `ca.crt`) của namespace env.
 
 ## File cấu hình và trạng thái

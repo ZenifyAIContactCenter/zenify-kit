@@ -161,6 +161,11 @@ func nssDir(home string) string { return filepath.Join(home, ".pki", "nssdb") }
 
 // installNSS adds the CA to the user's NSS DB, creating the DB when absent.
 func installNSS(ctx context.Context, r Runner, home string, crt []byte) (bool, error) {
+	return installNSSAs(ctx, r, home, crt, caNSSNick)
+}
+
+// installNSSAs is installNSS under nickname nick.
+func installNSSAs(ctx context.Context, r Runner, home string, crt []byte, nick string) (bool, error) {
 	db := "sql:" + nssDir(home)
 	if _, err := os.Stat(filepath.Join(nssDir(home), "cert9.db")); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -173,19 +178,19 @@ func installNSS(ctx context.Context, r Runner, home string, crt []byte) (bool, e
 			return false, certutilErr("create NSS db", err)
 		}
 	}
-	have, err := r.Run(ctx, nil, "certutil", "-L", "-d", db, "-n", caNSSNick, "-a")
+	have, err := r.Run(ctx, nil, "certutil", "-L", "-d", db, "-n", nick, "-a")
 	switch {
 	case err == nil && samePEM(have, crt):
 		return false, nil
 	case err == nil:
 		// a different CA under our nickname (the CA was regenerated): replace it
-		if _, err := r.Run(ctx, nil, "certutil", "-D", "-d", db, "-n", caNSSNick); err != nil {
+		if _, err := r.Run(ctx, nil, "certutil", "-D", "-d", db, "-n", nick); err != nil {
 			return false, certutilErr("delete stale NSS cert", err)
 		}
 	case !nssNotFound(err):
 		return false, certutilErr("list NSS certs", err)
 	}
-	if _, err := r.Run(ctx, bytes.NewReader(crt), "certutil", "-A", "-d", db, "-t", "C,,", "-n", caNSSNick); err != nil {
+	if _, err := r.Run(ctx, bytes.NewReader(crt), "certutil", "-A", "-d", db, "-t", "C,,", "-n", nick); err != nil {
 		return false, certutilErr("add NSS cert", err)
 	}
 	return true, nil

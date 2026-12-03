@@ -30,7 +30,7 @@ Lệnh chỉ nhận trạng thái Synced/Healthy khi Argo đã so sánh với đ
 
 `zenify infra up --remote [<tên>]` dựng devbox mà không cần SSH tay vào. Điều kiện: máy này có `zenify` bản release và `gh` đã đăng nhập; devbox là Ubuntu/Debian (systemd, x86_64 hoặc arm64), nhận SSH bằng key (key có passphrase phải nạp vào ssh-agent; không hỗ trợ đăng nhập bằng mật khẩu), user có quyền sudo, và đã có key SSH GitHub để clone repo. Thông tin devbox (tên, host, user, port, key; không có mật khẩu) lưu ở `~/.zenify/devices.json` (hoặc `$ZENIFY_HOME`), quyền 0600. Chưa có tên hoặc chưa lưu thì lệnh hỏi tương tác (cần terminal); có đúng một devbox đã lưu thì không cần gõ tên, có nhiều thì lệnh dừng và liệt kê tên.
 
-Lệnh chạy 9 bước theo thứ tự, mỗi bước in `<bước> ok|skip|changed`; bước đã đạt thì `skip`, nên chạy lại an toàn:
+Lệnh chạy 10 bước theo thứ tự, mỗi bước in `<bước> ok|skip|changed`; bước đã đạt thì `skip`, nên chạy lại an toàn:
 
 1. `connect`: SSH vào devbox.
 2. `os`: `ID` hoặc `ID_LIKE` chứa `debian`/`ubuntu`, có systemd, kiến trúc x86_64 hoặc arm64.
@@ -41,6 +41,7 @@ Lệnh chạy 9 bước theo thứ tự, mỗi bước in `<bước> ok|skip|cha
 7. `github-ssh`: devbox phải clone được từ GitHub qua SSH; không thì dừng và in cách tạo key: `ssh-keygen -t ed25519`, rồi thêm `~/.ssh/id_ed25519.pub` vào GitHub bằng `gh auth refresh -h github.com -s admin:public_key && gh ssh-key add ~/.ssh/id_ed25519.pub` (token `gh` mặc định thiếu scope `admin:public_key`) hoặc dán vào https://github.com/settings/keys, sau đó chạy lại `zenify infra up --remote <tên>`.
 8. `workspace`: devbox chưa có workspace thì chạy `zenify up --non-interactive --apply --workspace <dir>` (mặc định `~/zenify`). Onboarding thoát khác 0 nhưng workspace và `~/.zenify/knowledge/.config/infra.json` đã có thì chỉ cảnh báo rồi đi tiếp (nguyên nhân thường gặp: devbox không có Claude Code).
 9. `up`: chạy `zenify infra up --local` trên devbox, cùng `--profile`, `--chart-ref`, `--ref`, `--only` đã truyền (bảng chọn image hiện ngay trên terminal của máy này vì SSH có cấp terminal), và in kết quả ngay trên terminal; mã thoát của lệnh này là mã thoát của `--remote`.
+10. `laptop` (cả khi `up` lỗi): đọc URL các app đã deploy và CA bằng `zenify infra show --local --json` trên devbox, ghi block `# BEGIN zenify devbox <tên>` … `# END zenify devbox <tên>` vào `/etc/hosts` (mỗi host trỏ về IPv4 của devbox; chỉ host thuộc domain của env; chạy lại thay block, block thiếu `END` thì dừng) và tin CA của devbox dưới tên `zenify-devbox-<tên>` (`update-ca-trust` khi có, ví dụ Arch/Omarchy/Fedora, không thì `update-ca-certificates`; NSS khi có `certutil`). `sudo -v` trên máy này chỉ chạy khi có gì cần đổi; không đổi gì thì in `laptop skip`. Chỉ Linux; hệ khác in dòng hosts cần thêm tay. Lỗi ở bước này làm `--remote` thoát khác 0 chỉ khi `up` thành công. Traefik nghe `hostPort` 80/443 trên devbox nên laptop trong LAN gọi được env.
 
 Bước nào lỗi thì lệnh dừng, nêu tên bước và in dòng `rerun: zenify infra up --remote <tên> ...` để chạy lại sau khi sửa.
 
