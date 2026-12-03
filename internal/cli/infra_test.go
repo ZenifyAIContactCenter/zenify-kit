@@ -113,7 +113,7 @@ func fakeInfra(t *testing.T, alreadyThere bool) (infraDeps, *[]string, *infraRun
 		scanTargets: func(_ context.Context, _ infra.Runner, w infra.Workspace, _, _, _ string, _ map[string]string) ([]infra.BuildTarget, error) {
 			var ts []infra.BuildTarget
 			for _, b := range w.Builds {
-				ts = append(ts, infra.BuildTarget{Repo: b.Repo, Image: b.Image})
+				ts = append(ts, infra.BuildTarget{Repo: b.Repo, Image: b.Image, Tag: b.Tag})
 			}
 			ts = append(ts, infra.BuildTarget{Repo: "scan-tool", Image: "scan-tool"}) // scanned, not in builds[]
 			return ts, nil
@@ -1194,5 +1194,126 @@ func TestNoDeployLines_ProfileAware(t *testing.T) {
 	}
 	if full := strings.Join(noDeployLines(w.ForProfile(infra.ProfileFull), "full", rows, ts), "\n"); strings.Contains(full, "chat-svc") {
 		t.Errorf("full profile uses chat-svc, got:\n%s", full)
+	}
+}
+
+// --only builds the chosen repos plus the bases and the seed; an app whose repo
+// was not chosen keeps its deployed tag (never pruned), one never deployed is
+// left out, and neither makes the run fail.
+func TestInfraUp_OnlyBuildsChosenAndKeepsOthers(t *testing.T) {
+	d, steps, _ := fakeInfra(t, true)
+	d.deployedTags = func(context.Context, infra.Runner, infra.Workspace, string) (map[string]string, error) {
+		return map[string]string{"shop-gateway": "sha-deployed"}, nil
+	}
+	var phase2 []byte
+	d.apply = func(_ context.Context, _ infra.Runner, m []byte) (bool, error) {
+		if bytes.Contains(m, []byte("sha-shop-api")) {
+			phase2 = m
+		}
+		return true, nil
+	}
+	out, _, err := runInfra(d, "up", "--local", "--only", "shop-api")
+	if err != nil {
+		t.Fatalf("unselected apps must not fail the run: %v", err)
+	}
+	for _, repo := range []string{"ui-base", "shop-api", "demo-seed"} {
+		if indexOf(*steps, "build "+repo) < 0 {
+			t.Errorf("%s was not built: %v", repo, *steps)
+		}
+	}
+	for _, repo := range []string{"shop-gateway", "shop-web", "scan-tool"} {
+		if indexOf(*steps, "build "+repo) >= 0 {
+			t.Errorf("unselected %s was built: %v", repo, *steps)
+		}
+	}
+	for _, want := range []string{"kept shop-gateway at sha-deployed: image shop-gateway not selected",
+		"skipped shop-web: image shop-web not selected"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(string(phase2), "sha-deployed") {
+		t.Errorf("phase 2 must keep shop-gateway at its deployed tag:\n%s", phase2)
+	}
+}
+
+// A typo in --only stops up before any build, naming the valid repos.
+func TestInfraUp_UnknownOnlyRepoIsBadArgs(t *testing.T) {
+	d, steps, _ := fakeInfra(t, true)
+	_, _, err := runInfra(d, "up", "--local", "--only", "shop-apii")
+	if exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "shop-api") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, s := range *steps {
+		if strings.HasPrefix(s, "build ") {
+			t.Errorf("a build ran after a bad --only: %v", *steps)
+		}
+	}
+}
+
+// The picker offers as basic only the repos the active profile's apps use, never
+// the bases or the seed; its answer decides the builds and the rerun hint keeps it.
+func TestInfraUp_PickerBasicIsProfileRepos(t *testing.T) {
+	d, steps, _ := fakeInfra(t, true)
+	withFullOnly(t, &d)
+	failBuilds(&d, "shop-api")
+	var gotBasic, gotAll []string
+	d.pickBuild = func(_ string, basic, all []string) ([]string, error) {
+		gotBasic, gotAll = basic, all
+		return basic, nil
+	}
+	_, _, err := runInfra(d, "up", "--local")
+	if want := []string{"shop-api", "shop-web"}; !slices.Equal(gotBasic, want) {
+		t.Errorf("basic = %v, want %v (core apps only)", gotBasic, want)
+	}
+	if want := []string{"shop-api", "shop-gateway", "shop-web", "scan-tool"}; !slices.Equal(gotAll, want) {
+		t.Errorf("all = %v, want %v (no base, no seed)", gotAll, want)
+	}
+	if indexOf(*steps, "build shop-gateway") >= 0 || indexOf(*steps, "build scan-tool") >= 0 {
+		t.Errorf("unpicked repos were built: %v", *steps)
+	}
+	if err == nil || !strings.Contains(err.Error(), "--only shop-api --only shop-web") {
+		t.Errorf("the rerun hint must keep the picked repos: %v", err)
+	}
+}
+
+// Choosing nothing in the picker builds only the bases and the seed, never
+// every image (nil means "no prompt", an empty answer does not).
+func TestInfraUp_EmptyPickBuildsOnlyBasesAndSeed(t *testing.T) {
+	d, steps, _ := fakeInfra(t, true)
+	d.pickBuild = func(string, []string, []string) ([]string, error) { return []string{}, nil }
+	if _, _, err := runInfra(d, "up", "--local"); err != nil {
+		t.Fatal(err)
+	}
+	var built []string
+	for _, s := range *steps {
+		if strings.HasPrefix(s, "build ") {
+			built = append(built, s)
+		}
+	}
+	if want := []string{"build ui-base", "build demo-seed"}; !slices.Equal(built, want) {
+		t.Errorf("built = %v, want %v", built, want)
+	}
+}
+
+// A base still builds when another, unselected target comes from the same repo.
+func TestInfraUp_BaseBuildsWhenItsRepoIsUnselected(t *testing.T) {
+	d, steps, _ := fakeInfra(t, true)
+	d.spec = func(string) (infra.Workspace, error) {
+		w := testWorkspace(t)
+		w.Builds = append(w.Builds, infra.WorkspaceBuild{Repo: "ui-base", Context: ".", Dockerfile: "Dockerfile", Image: "team/ui-tool"})
+		return w, nil
+	}
+	if _, _, err := runInfra(d, "up", "--local", "--only", "shop-api"); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, s := range *steps {
+		if s == "build ui-base" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("want the ui-base base built once and its unselected tool target skipped, got %d builds: %v", n, *steps)
 	}
 }

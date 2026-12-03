@@ -19,6 +19,7 @@ import (
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/reconcile"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/tui"
 )
 
 // remoteDeps are the boundaries `zenify infra up --remote` touches; tests replace them.
@@ -49,6 +50,15 @@ func runInteractive(ctx context.Context, name string, args ...string) (int, erro
 }
 
 func stdinIsTTY() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+
+// pickBuildOnTTY asks with tui.PickBuild when stdin and stdout are a
+// terminal; otherwise it answers nil, so every repo is built.
+func pickBuildOnTTY(profile string, basic, all []string) ([]string, error) {
+	if !stdinIsTTY() || !term.IsTerminal(int(os.Stdout.Fd())) {
+		return nil, nil
+	}
+	return tui.PickBuild(profile, basic, all)
+}
 
 func badArgs(format string, a ...any) error {
 	return exitcode.New(exitcode.BadArgs, fmt.Errorf(format, a...))
@@ -207,7 +217,7 @@ func remoteDir(dir string) string {
 }
 
 // runRemoteUp prepares the selected devbox over ssh and runs `up --local` there.
-func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, workspace, chartRef, profile string, refs map[string]string, verbose bool) error {
+func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, workspace, chartRef, profile string, refs map[string]string, only []string, verbose bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -221,7 +231,7 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 	}
 
 	// upArgs is upResume without its leading "zenify": the devbox binary goes first
-	upArgs := strings.TrimPrefix(upResume(chartRef, profile, refs), "zenify")
+	upArgs := strings.TrimPrefix(upResume(chartRef, profile, refs, only), "zenify")
 	if verbose {
 		upArgs += " --verbose"
 	}

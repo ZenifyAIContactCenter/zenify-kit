@@ -53,6 +53,8 @@ type infraDeps struct {
 	ensureBuildctl func(ctx context.Context, r infra.Runner, home string) (string, error)
 	scanTargets    func(ctx context.Context, r infra.Runner, w infra.Workspace, ws, domain, slug string, refs map[string]string) ([]infra.BuildTarget, error)
 	build          func(ctx context.Context, br infra.BuildRunner, ws string, t infra.BuildTarget, refs map[string]string) (infra.BuildResult, error)
+	// pickBuild asks which repos to build; nil, or a nil answer, builds every repo.
+	pickBuild      func(profile string, basic, all []string) ([]string, error)
 	apply          func(ctx context.Context, r infra.Runner, manifest []byte) (bool, error)
 	appExists      func(ctx context.Context, r infra.Runner, name string) (bool, error)
 	refreshApps    func(ctx context.Context, r infra.Runner, names []string) error
@@ -112,6 +114,7 @@ func defaultInfraDeps() infraDeps {
 		ensureBuildctl:  infra.EnsureBuildctl,
 		scanTargets:     infra.ScanTargets,
 		build:           infra.BuildFromBase,
+		pickBuild:       pickBuildOnTTY,
 		apply:           infra.Apply,
 		appExists:       infra.AppExists,
 		refreshApps:     infra.RefreshApps,
@@ -285,7 +288,7 @@ func (d infraDeps) upCmd() *cobra.Command {
 		chartRef               string
 		profile                string
 		remoteWorkspace        string
-		refFlags               []string
+		refFlags, onlyFlags    []string
 	)
 	cmd := &cobra.Command{
 		Use:   "up",
@@ -307,14 +310,17 @@ func (d infraDeps) upCmd() *cobra.Command {
 			if cmd.Flags().Changed("profile") && !infra.ValidProfile(profile) {
 				return exitcode.New(exitcode.BadArgs, fmt.Errorf("--profile %q: want %s or %s", profile, infra.ProfileCore, infra.ProfileFull))
 			}
+			if slices.Contains(onlyFlags, "") {
+				return exitcode.New(exitcode.BadArgs, errors.New("--only: want a repo name"))
+			}
 			if remote {
 				name := ""
 				if len(args) > 0 {
 					name = args[0]
 				}
-				return d.runRemoteUp(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), name, remoteWorkspace, chartRef, profile, refs, verbose)
+				return d.runRemoteUp(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), name, remoteWorkspace, chartRef, profile, refs, onlyFlags, verbose)
 			}
-			return d.runUp(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), chartRef, profile, refs, verbose)
+			return d.runUp(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), chartRef, profile, refs, onlyFlags, verbose)
 		},
 	}
 	cmd.Flags().BoolVar(&local, "local", false, "target the local k3s devbox")
@@ -323,13 +329,14 @@ func (d infraDeps) upCmd() *cobra.Command {
 	cmd.Flags().StringVar(&chartRef, "chart-ref", "", "helm repo ref for the platform and env charts (default: config, else the deployed platform's, else main)")
 	cmd.Flags().StringVar(&profile, "profile", "", "app set to deploy: core or full (default: the profile saved by the last up, else core)")
 	cmd.Flags().StringArrayVar(&refFlags, "ref", nil, "build <repo>=<ref> instead of the repo's baseRef (repeatable)")
+	cmd.Flags().StringArrayVar(&onlyFlags, "only", nil, "build only this repo; bases and the seed are always built, other apps keep their deployed image (repeatable; default: ask on a terminal, else build all)")
 	cmd.Flags().BoolVar(&verbose, "verbose", false, "print every build log line (always saved to the run log)")
 	return cmd
 }
 
 // upResume is the command that resumes an interrupted up with the same flags,
-// so a rerun keeps building the chosen refs on the chosen chart ref and profile.
-func upResume(chartRef, profile string, refs map[string]string) string {
+// so a rerun keeps building the chosen refs and repos on the chosen chart ref and profile.
+func upResume(chartRef, profile string, refs map[string]string, only []string) string {
 	cmd := "zenify infra up --local"
 	if profile != "" {
 		cmd += " --profile " + shellQuote(profile)
@@ -340,6 +347,9 @@ func upResume(chartRef, profile string, refs map[string]string) string {
 	repos := slices.Sorted(maps.Keys(refs))
 	for _, repo := range repos {
 		cmd += " --ref " + shellQuote(repo+"="+refs[repo])
+	}
+	for _, repo := range slices.Sorted(slices.Values(only)) {
+		cmd += " --only " + shellQuote(repo)
 	}
 	return cmd
 }
@@ -352,7 +362,7 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, profile string, refs map[string]string, verbose bool) error {
+func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, profile string, refs map[string]string, only []string, verbose bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -400,7 +410,7 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 		steps = append(steps, "build "+b.Image)
 	}
 	steps = append(steps, "env-ca", "env-phase-1", "env-phase-2", "state")
-	v := newStepView(out, "zenify infra up", upResume(chartRef, profile, refs), steps, verbose, logFile, logPath)
+	v := newStepView(out, "zenify infra up", upResume(chartRef, profile, refs, only), steps, verbose, logFile, logPath)
 
 	var unlock func() error
 	defer func() {
@@ -450,6 +460,7 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 	}); err != nil {
 		return err
 	}
+	flagChartRef := chartRef // the rerun hint repeats the flag, not the resolved ref
 	domain, chartRef := tg.domain, tg.chartRef
 	w = w.ForProfile(profile)
 	if err := v.run(ctx, "argocd", func(ctx context.Context) (stepOutcome, error) {
@@ -500,15 +511,18 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 		return err
 	}
 
-	images, failed, failedRepos, err := d.buildImages(ctx, v, w, home, ws, domain, profile, refs)
+	resumeFor := func(only []string) string { return upResume(flagChartRef, profile, refs, only) }
+	b, err := d.buildImages(ctx, v, w, home, ws, domain, profile, refs, only, resumeFor)
 	if err != nil {
 		return err
 	}
+	images, failed := b.images, b.failed
 	slug := infra.BaseSlug
-	// an app whose image failed: if it already runs, it keeps its deployed
-	// tag (leaving it out would prune a healthy app); otherwise it is left out
-	// of phase 2. Either way the run ends non-zero after the state is saved.
-	broken := infra.SkippedApps(w, failedRepos)
+	// an app whose image failed or was not selected: if it already runs, it
+	// keeps its deployed tag (leaving it out would prune a healthy app);
+	// otherwise it is left out of phase 2. A failed image ends the run non-zero
+	// after the state is saved; an unselected one does not.
+	broken := append(infra.SkippedApps(w, b.failedRepos), infra.SkippedApps(w, b.unselected)...)
 	kept := map[string]string{}
 	if len(broken) > 0 {
 		deployed, err := d.deployedTags(ctx, d.runner, w, slug)
@@ -531,7 +545,7 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 			skipped = append(skipped, k)
 		}
 	}
-	v.printLines(skippedLines(w, skipped, keptKeys, kept))
+	v.printLines(skippedLines(w, skipped, keptKeys, kept, b.unselected))
 	configRev, err := d.applyEnv(ctx, v, w, slug, domain, chartRef, images, skip, kept, pem, st.ConfigRev())
 	if err != nil {
 		return err
@@ -547,8 +561,8 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 	}
 	if len(failed) > 0 {
 		v.close("finished with failures")
-		return exitcode.New(exitcode.Fail, fmt.Errorf("%d image(s) failed to build (%s); %d app(s) skipped (%s); %d app(s) kept at their deployed image (%s); the rest is deployed, rerun `zenify infra up --local` to retry the failed images",
-			len(failed), strings.Join(failed, ", "), len(skipped), strings.Join(skipped, ", "), len(keptKeys), strings.Join(keptKeys, ", ")))
+		return exitcode.New(exitcode.Fail, fmt.Errorf("%d image(s) failed to build (%s); %d app(s) skipped (%s); %d app(s) kept at their deployed image (%s); the rest is deployed, rerun `%s` to retry the failed images",
+			len(failed), strings.Join(failed, ", "), len(skipped), strings.Join(skipped, ", "), len(keptKeys), strings.Join(keptKeys, ", "), v.resume))
 	}
 	v.close("ready")
 	fmt.Fprintf(out, "\nready: %s\n", strings.Join(infra.EnvURLs(w, slug, domain), " "))
@@ -612,12 +626,20 @@ func buildReason(err error) string {
 	return pick
 }
 
-// buildImages scans the workspace for images and builds them in order, one
-// step each. A failed build marks its step and the run goes on. It returns
-// repo → tag of the images that exist (built or tag already there) and the
-// failed image names, after printing the summary table. The seed image
-// failing is an error: without data the env is pointless.
-func (d infraDeps) buildImages(ctx context.Context, v *stepView, w infra.Workspace, home, ws, domain, profile string, refs map[string]string) (map[string]string, []string, map[string]bool, error) {
+// builtImages is what buildImages leaves for the deploy.
+type builtImages struct {
+	images      map[string]string // repo → tag of the images that exist (built or tag already there)
+	failed      []string          // failed image names
+	failedRepos map[string]bool
+	unselected  map[string]bool // repos not built because they were not selected
+	only        []string        // the repos selected; nil = every repo
+}
+
+// buildImages scans the workspace for images, asks which repos to build (see
+// chooseRepos) and builds them in order, one step each. A failed build marks
+// its step and the run goes on; the summary table is printed at the end. The
+// seed image failing is an error: without data the env is pointless.
+func (d infraDeps) buildImages(ctx context.Context, v *stepView, w infra.Workspace, home, ws, domain, profile string, refs map[string]string, only []string, resumeFor func(only []string) string) (builtImages, error) {
 	var ts []infra.BuildTarget
 	if err := v.run(ctx, "buildctl", func(ctx context.Context) (stepOutcome, error) {
 		if _, err := d.ensureBuildctl(ctx, d.runner, home); err != nil {
@@ -630,7 +652,7 @@ func (d infraDeps) buildImages(ctx context.Context, v *stepView, w infra.Workspa
 		}
 		return stepOutcome{detail: fmt.Sprintf("ready, %d image(s) to check", len(ts))}, err
 	}); err != nil {
-		return nil, nil, nil, err
+		return builtImages{}, err
 	}
 	// --ref is checked against builds[] and the scanned repos
 	var valid []string
@@ -639,12 +661,21 @@ func (d infraDeps) buildImages(ctx context.Context, v *stepView, w infra.Workspa
 	}
 	for _, repo := range sortedRefRepos(refs) {
 		if !slices.Contains(valid, repo) {
-			return nil, nil, nil, exitcode.New(exitcode.BadArgs, fmt.Errorf("--ref: unknown repo %q (valid: %s)", repo, strings.Join(valid, ", ")))
+			return builtImages{}, exitcode.New(exitcode.BadArgs, fmt.Errorf("--ref: unknown repo %q (valid: %s)", repo, strings.Join(valid, ", ")))
 		}
 	}
+	only, err := d.chooseRepos(w, profile, ts, only)
+	if err != nil {
+		return builtImages{}, err
+	}
+	v.resume = resumeFor(only) // Ctrl-C or a failure from here on reruns the repos picked now
+	unselected := map[string]bool{}
 	names := make([]string, len(ts))
 	for i, t := range ts {
 		names[i] = "build " + t.Image
+		if !buildsAlways(w, t) && only != nil && !slices.Contains(only, t.Repo) {
+			unselected[t.Repo] = true
+		}
 	}
 	v.addSteps("env-ca", names)
 	images := map[string]string{}
@@ -655,6 +686,14 @@ func (d infraDeps) buildImages(ctx context.Context, v *stepView, w infra.Workspa
 	for i, t := range ts {
 		start := time.Now()
 		row := buildRow{image: t.Image}
+		if !buildsAlways(w, t) && unselected[t.Repo] { // a base sharing the repo still builds
+			_ = v.run(ctx, names[i], func(context.Context) (stepOutcome, error) {
+				return stepOutcome{detail: "not selected", skipped: true}, nil
+			})
+			row.status, row.reason = "OFF", "not selected"
+			rows = append(rows, row)
+			continue
+		}
 		// the view prints a failure as a failed step and returns it; the
 		// table and the final error report it, so the run goes on
 		_ = v.run(ctx, names[i], func(ctx context.Context) (stepOutcome, error) {
@@ -673,7 +712,7 @@ func (d infraDeps) buildImages(ctx context.Context, v *stepView, w infra.Workspa
 			return stepOutcome{detail: res.Tag + " built"}, nil
 		})
 		if ctx.Err() != nil {
-			return nil, nil, nil, failStep(names[i], ctx.Err())
+			return builtImages{}, failStep(names[i], ctx.Err())
 		}
 		row.dur = time.Since(start).Round(time.Second)
 		rows = append(rows, row)
@@ -688,10 +727,61 @@ func (d infraDeps) buildImages(ctx context.Context, v *stepView, w infra.Workspa
 	}
 	v.printLines(summaryLines(rows))
 	if seedImage != "" {
-		return nil, nil, nil, failStep("build "+seedImage, errors.New("the seed image failed to build, nothing was deployed"))
+		return builtImages{}, failStep("build "+seedImage, errors.New("the seed image failed to build, nothing was deployed"))
 	}
 	v.printLines(noDeployLines(w, profile, rows, ts))
-	return images, failed, failedRepos, nil
+	return builtImages{images: images, failed: failed, failedRepos: failedRepos, unselected: unselected, only: only}, nil
+}
+
+// buildsAlways reports whether target t is built whatever the selection: a
+// base (fixed tag; app images are built FROM it) or the seed (the env needs its data).
+func buildsAlways(w infra.Workspace, t infra.BuildTarget) bool {
+	return t.Tag != "" || t.Repo == w.Seed.Repo
+}
+
+// chooseRepos returns the repos up builds besides the bases and the seed: the
+// --only repos when given (each must be a target), else the answer of
+// pickBuild, offered the repos the active profile's apps use as basic. nil
+// means every repo: no prompt (pickBuild nil or answering nil), or all of them
+// chosen; an empty non-nil answer builds only the bases and the seed.
+func (d infraDeps) chooseRepos(w infra.Workspace, profile string, ts []infra.BuildTarget, only []string) ([]string, error) {
+	var valid, all, basic []string
+	inProfile := map[string]bool{}
+	for _, a := range w.EnvApps {
+		inProfile[a.Repo] = true
+	}
+	for _, t := range ts {
+		if slices.Contains(valid, t.Repo) {
+			continue
+		}
+		valid = append(valid, t.Repo)
+		if buildsAlways(w, t) {
+			continue
+		}
+		all = append(all, t.Repo)
+		if inProfile[t.Repo] {
+			basic = append(basic, t.Repo)
+		}
+	}
+	if len(only) > 0 {
+		for _, repo := range only {
+			if !slices.Contains(valid, repo) {
+				return nil, exitcode.New(exitcode.BadArgs, fmt.Errorf("--only: unknown repo %q (valid: %s)", repo, strings.Join(valid, ", ")))
+			}
+		}
+		return only, nil
+	}
+	if d.pickBuild == nil {
+		return nil, nil
+	}
+	picked, err := d.pickBuild(profile, basic, all)
+	if err != nil {
+		return nil, failStep("build selection", err)
+	}
+	if picked == nil || len(picked) == len(all) {
+		return nil, nil
+	}
+	return picked, nil
 }
 
 // checkAppRepos fails when an app of w (the active profile) names a repo that
@@ -776,17 +866,20 @@ func savedProfile(st *infra.State) (string, error) {
 
 // skippedLines is one line per app that is left out (`skipped`) or keeps its
 // deployed image (`kept`) because its image failed.
-func skippedLines(w infra.Workspace, skipped, keptKeys []string, tags map[string]string) []string {
-	repo := map[string]string{}
+func skippedLines(w infra.Workspace, skipped, keptKeys []string, tags map[string]string, unselected map[string]bool) []string {
+	why := map[string]string{}
 	for _, a := range w.EnvApps {
-		repo[a.Key] = a.Repo
+		why[a.Key] = "image " + a.Repo + " failed"
+		if unselected[a.Repo] {
+			why[a.Key] = "image " + a.Repo + " not selected"
+		}
 	}
 	var out []string
 	for _, k := range keptKeys {
-		out = append(out, fmt.Sprintf("kept %s at %s: image %s failed", k, tags[k], repo[k]))
+		out = append(out, fmt.Sprintf("kept %s at %s: %s", k, tags[k], why[k]))
 	}
 	for _, k := range skipped {
-		out = append(out, fmt.Sprintf("skipped %s: image %s failed", k, repo[k]))
+		out = append(out, fmt.Sprintf("skipped %s: %s", k, why[k]))
 	}
 	return out
 }
