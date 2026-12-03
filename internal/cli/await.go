@@ -146,11 +146,11 @@ func awaitDir() string {
 	return filepath.Join(zenifyHome(os.Getenv, os.UserHomeDir), "await")
 }
 
-// awaitEndTurnLine is printed instead of exiting 8 when ZNF_AWAIT=end-turn: a
-// session that cannot exit (self-hosted) ends its turn on seeing it.
 // maxCommandFile caps --command-file: a lead command is one short chain.
 const maxCommandFile = 8 * 1024
 
+// awaitEndTurnLine is printed instead of exiting 8 when ZNF_AWAIT=end-turn: a
+// session that cannot exit (self-hosted) ends its turn on seeing it.
 const awaitEndTurnLine = "await recorded: end your turn now and do nothing else"
 
 func newAwaitCmd() *cobra.Command {
