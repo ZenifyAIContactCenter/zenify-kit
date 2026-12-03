@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -92,7 +93,7 @@ func HostsWithDevbox(cur []byte, name, ip string, hosts []string) ([]byte, error
 			continue
 		}
 		for _, h := range hosts {
-			if slices.Contains(f[1:], h) {
+			if slices.ContainsFunc(f[1:], func(n string) bool { return strings.EqualFold(n, h) }) {
 				return nil, fmt.Errorf("%s already maps %s to %s: remove that line (or the other devbox's block), or give this devbox another domain (zenify infra config --domain)", hostsFile, h, f[0])
 			}
 		}
@@ -125,6 +126,12 @@ func SetupLaptop(ctx context.Context, r Runner, home, name, ip, domain string, h
 			return false, fmt.Errorf("laptop hosts: %s is outside the env domain %s", h, domain)
 		}
 	}
+	// every check that can refuse runs before any change: never leave hosts
+	// pointing at a devbox whose CA could not be trusted
+	plan, err := planLaptopCA(caPEM)
+	if err != nil {
+		return false, err
+	}
 	cur, err := laptopReadFile(hostsFile)
 	if err != nil {
 		return false, fmt.Errorf("laptop hosts: %w", err)
@@ -142,8 +149,15 @@ func SetupLaptop(ctx context.Context, r Runner, home, name, ip, domain string, h
 		}
 		changed = true
 	}
-	caChanged, err := InstallLaptopCA(ctx, r, home, name, caPEM, sudo)
+	caChanged, err := plan.install(ctx, r, home, name, sudo)
 	return changed || caChanged, err
+}
+
+// laptopCAPlan is a CA that passed every check, with the store it goes to.
+type laptopCAPlan struct {
+	crt          []byte
+	st           *laptopTrustStore
+	haveCertutil bool
 }
 
 // InstallLaptopCA trusts the CA of device name on this machine, under a file
@@ -151,9 +165,19 @@ func SetupLaptop(ctx context.Context, r Runner, home, name, ip, domain string, h
 // first one's CA. The system store is rewritten when the anchor differs or the
 // CA is missing from the generated bundle (an earlier update failed).
 func InstallLaptopCA(ctx context.Context, r Runner, home, name string, rawPEM []byte, sudo func() error) (bool, error) {
+	plan, err := planLaptopCA(rawPEM)
+	if err != nil {
+		return false, err
+	}
+	return plan.install(ctx, r, home, name, sudo)
+}
+
+// planLaptopCA checks the CA, picks the system store and requires certutil
+// where browsers read only NSS; it changes nothing.
+func planLaptopCA(rawPEM []byte) (laptopCAPlan, error) {
 	crt, err := validateCA(rawPEM)
 	if err != nil {
-		return false, fmt.Errorf("laptop CA: %w", err)
+		return laptopCAPlan{}, fmt.Errorf("laptop CA: %w", err)
 	}
 	var st *laptopTrustStore
 	for i, s := range laptopTrustStores {
@@ -163,18 +187,25 @@ func InstallLaptopCA(ctx context.Context, r Runner, home, name string, rawPEM []
 		}
 	}
 	if st == nil {
-		return false, errors.New("laptop CA: no known system CA store (update-ca-trust with /etc/pki/ca-trust or /etc/ca-certificates, or update-ca-certificates)")
+		return laptopCAPlan{}, errors.New("laptop CA: no known system CA store (update-ca-trust with /etc/pki/ca-trust or /etc/ca-certificates, or update-ca-certificates)")
 	}
 	// checked before any change: without certutil a Debian browser would not
 	// trust the CA while the step reported it trusted
 	_, lookErr := laptopLookPath("certutil")
 	if lookErr != nil && !errors.Is(lookErr, exec.ErrNotFound) {
-		return false, fmt.Errorf("laptop CA: look up certutil: %w", lookErr)
+		return laptopCAPlan{}, fmt.Errorf("laptop CA: look up certutil: %w", lookErr)
 	}
 	haveCertutil := lookErr == nil
 	if !haveCertutil && !st.nssViaSystem {
-		return false, fmt.Errorf("laptop CA: certutil not found: on %s, Chrome and Firefox read their own NSS store, install libnss3-tools and rerun", st.family)
+		return laptopCAPlan{}, fmt.Errorf("laptop CA: certutil not found: on %s, Chrome and Firefox read their own NSS store, install libnss3-tools and rerun", st.family)
 	}
+	return laptopCAPlan{crt: crt, st: st, haveCertutil: haveCertutil}, nil
+}
+
+// install writes the planned CA: the system store, then the shared NSS DB and
+// every Firefox profile DB when certutil exists (Firefox keeps its own store).
+func (p laptopCAPlan) install(ctx context.Context, r Runner, home, name string, sudo func() error) (bool, error) {
+	crt, st := p.crt, p.st
 	nick := "zenify-devbox-" + name
 	anchor := st.dir + "/" + nick + ".crt"
 	cur, err := laptopReadFile(anchor)
@@ -198,11 +229,30 @@ func InstallLaptopCA(ctx context.Context, r Runner, home, name string, rawPEM []
 		}
 		changed = true
 	}
-	if !haveCertutil {
+	if !p.haveCertutil {
 		return changed, nil // NSS reads the system store through p11-kit here
 	}
-	nss, err := installNSSAs(ctx, r, home, crt, nick)
-	return changed || nss, err
+	dirs := []string{nssDir(home)}
+	for _, pat := range []string{
+		filepath.Join(home, ".mozilla", "firefox", "*", "cert9.db"),
+		filepath.Join(home, "snap", "firefox", "common", ".mozilla", "firefox", "*", "cert9.db"),
+	} {
+		dbs, err := filepath.Glob(pat)
+		if err != nil {
+			return changed, fmt.Errorf("laptop CA: find Firefox profiles: %w", err)
+		}
+		for _, db := range dbs {
+			dirs = append(dirs, filepath.Dir(db))
+		}
+	}
+	for _, dir := range dirs {
+		nss, err := installNSSIn(ctx, r, dir, crt, nick)
+		if err != nil {
+			return changed, err
+		}
+		changed = changed || nss
+	}
+	return changed, nil
 }
 
 // writeLaptopFile writes a world-readable root file: /etc/hosts and a CA

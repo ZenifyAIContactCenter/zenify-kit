@@ -166,13 +166,19 @@ func installNSS(ctx context.Context, r Runner, home string, crt []byte) (bool, e
 
 // installNSSAs is installNSS under nickname nick.
 func installNSSAs(ctx context.Context, r Runner, home string, crt []byte, nick string) (bool, error) {
-	db := "sql:" + nssDir(home)
-	if _, err := os.Stat(filepath.Join(nssDir(home), "cert9.db")); err != nil {
+	return installNSSIn(ctx, r, nssDir(home), crt, nick)
+}
+
+// installNSSIn adds the CA under nick to the NSS DB in dir (the user's shared
+// DB or a Firefox profile), creating the DB when absent.
+func installNSSIn(ctx context.Context, r Runner, dir string, crt []byte, nick string) (bool, error) {
+	db := "sql:" + dir
+	if _, err := os.Stat(filepath.Join(dir, "cert9.db")); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return false, fmt.Errorf("install CA: stat NSS db: %w", err)
 		}
-		if err := os.MkdirAll(nssDir(home), 0o700); err != nil {
-			return false, fmt.Errorf("install CA: mkdir %s: %w", nssDir(home), err)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return false, fmt.Errorf("install CA: mkdir %s: %w", dir, err)
 		}
 		if _, err := r.Run(ctx, nil, "certutil", "-N", "-d", db, "--empty-password"); err != nil {
 			return false, certutilErr("create NSS db", err)

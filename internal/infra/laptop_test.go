@@ -61,7 +61,7 @@ type laptopFake struct {
 	files     map[string]string
 	r         *fakeRunner
 	sudoCalls int
-	nss       string
+	nss       map[string]string // NSS DB ("sql:<dir>") → PEM under our nickname
 }
 
 func newLaptopFake(t *testing.T, tools ...string) *laptopFake {
@@ -71,8 +71,8 @@ func newLaptopFake(t *testing.T, tools ...string) *laptopFake {
 		{"Arch", "update-ca-trust", "/arch/anchors", filepath.Join(dir, "arch-bundle.pem"), true},
 		{"Debian", "update-ca-certificates", "/deb/anchors", filepath.Join(dir, "deb-bundle.pem"), false},
 	}
-	f := &laptopFake{files: map[string]string{hostsFile: "127.0.0.1 localhost\n"}}
-	inner := nssFake(f.files, &f.nss)
+	f := &laptopFake{files: map[string]string{hostsFile: "127.0.0.1 localhost\n"}, nss: map[string]string{}}
+	inner := writable(f.files)
 	f.r = &fakeRunner{respond: func(c call) ([]byte, error) {
 		for _, st := range stores {
 			if c.name == "sudo" && c.args[0] == st.tool {
@@ -85,8 +85,18 @@ func newLaptopFake(t *testing.T, tools ...string) *laptopFake {
 				return nil, os.WriteFile(st.bundle, []byte(strings.Join(all, "")), 0o600)
 			}
 		}
-		if c.name == "certutil" && c.args[0] == "-L" && f.nss == "" {
-			return nil, codedErr{"certutil: Could not find cert", 255}
+		if c.name == "certutil" {
+			db := c.args[2]
+			switch c.args[0] {
+			case "-L":
+				if f.nss[db] == "" {
+					return nil, codedErr{"certutil: Could not find cert", 255}
+				}
+				return []byte(f.nss[db]), nil
+			case "-A":
+				f.nss[db] = c.stdin
+			}
+			return nil, nil
 		}
 		return inner(c)
 	}}
@@ -210,8 +220,8 @@ func TestSetupLaptopDebianNeedsCertutil(t *testing.T) {
 	if _, err := InstallLaptopCA(context.Background(), f.r, home, "devbox", []byte(testPEM), func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if f.files["/deb/anchors/zenify-devbox-devbox.crt"] != testPEM || f.nss != testPEM {
-		t.Fatalf("anchor=%q nss=%q", f.files["/deb/anchors/zenify-devbox-devbox.crt"], f.nss)
+	if f.files["/deb/anchors/zenify-devbox-devbox.crt"] != testPEM || f.nss["sql:"+filepath.Join(home, ".pki", "nssdb")] != testPEM {
+		t.Fatalf("anchor=%q nss=%v", f.files["/deb/anchors/zenify-devbox-devbox.crt"], f.nss)
 	}
 }
 
@@ -248,5 +258,47 @@ func TestInstallLaptopCARejectsBadPEM(t *testing.T) {
 	_, err := InstallLaptopCA(context.Background(), f.r, t.TempDir(), "devbox", []byte("not a cert"), func() error { return nil })
 	if err == nil || len(f.r.calls) != 0 {
 		t.Fatalf("err=%v calls=%v", err, f.r.calls)
+	}
+}
+
+// Business rule: Firefox keeps its own NSS store per profile, so on a laptop
+// with certutil every Firefox profile trusts the devbox CA, not only Chrome.
+func TestSetupLaptopTrustsFirefoxProfiles(t *testing.T) {
+	f := newLaptopFake(t, "update-ca-certificates", "certutil")
+	home := t.TempDir()
+	prof := filepath.Join(home, ".mozilla", "firefox", "abc.default-release")
+	if err := os.MkdirAll(prof, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prof, "cert9.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallLaptopCA(context.Background(), f.r, home, "devbox", []byte(testPEM), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !f.r.ran("certutil -A -d sql:"+prof) || !f.r.ran("certutil -A -d sql:"+filepath.Join(home, ".pki", "nssdb")) {
+		t.Fatalf("Firefox profile or shared NSS DB not updated: %v", f.r.calls)
+	}
+}
+
+// Business rule: a laptop whose CA step would be refused (Debian without
+// certutil) is left untouched: /etc/hosts never points at a devbox whose
+// HTTPS the browsers would reject.
+func TestSetupLaptopRefusesBeforeTouchingHosts(t *testing.T) {
+	f := newLaptopFake(t, "update-ca-certificates")
+	before := f.files[hostsFile]
+	asked := false
+	_, err := SetupLaptop(context.Background(), f.r, t.TempDir(), "devbox", "192.168.1.90", "zenify.test", []string{"be.zenify.test"}, []byte(testPEM),
+		func() error { asked = true; return nil })
+	if err == nil || asked || f.files[hostsFile] != before || len(f.r.calls) != 0 {
+		t.Fatalf("err=%v sudo=%v hosts changed=%v calls=%v", err, asked, f.files[hostsFile] != before, f.r.calls)
+	}
+}
+
+// Business rule: host names match case-insensitively, so an upper-case line
+// pointing the same name elsewhere is still caught as a conflict.
+func TestHostsWithDevboxConflictIgnoresCase(t *testing.T) {
+	if _, err := HostsWithDevbox([]byte("192.168.1.91 BE.ZENIFY.TEST\n"), "devbox", "192.168.1.90", []string{"be.zenify.test"}); err == nil {
+		t.Fatal("upper-case conflicting mapping not caught")
 	}
 }
