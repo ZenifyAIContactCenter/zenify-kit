@@ -148,6 +148,9 @@ func awaitDir() string {
 
 // awaitEndTurnLine is printed instead of exiting 8 when ZNF_AWAIT=end-turn: a
 // session that cannot exit (self-hosted) ends its turn on seeing it.
+// maxCommandFile caps --command-file: a lead command is one short chain.
+const maxCommandFile = 8 * 1024
+
 const awaitEndTurnLine = "await recorded: end your turn now and do nothing else"
 
 func newAwaitCmd() *cobra.Command {
@@ -163,9 +166,20 @@ func newAwaitCmd() *cobra.Command {
 				if command != "" {
 					return exitcode.New(exitcode.BadArgs, fmt.Errorf("use --command or --command-file, not both"))
 				}
-				b, err := os.ReadFile(commandFile) //nolint:gosec // G304 -- the agent names its own command file
+				if args[0] != "data-write" {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("--command-file is only for data-write"))
+				}
+				f, err := os.Open(commandFile) //nolint:gosec // G304 -- the agent names its own command file
 				if err != nil {
 					return exitcode.New(exitcode.BadArgs, fmt.Errorf("--command-file %s: %w", commandFile, err))
+				}
+				defer func() { _ = f.Close() }()
+				b, err := io.ReadAll(io.LimitReader(f, maxCommandFile+1))
+				if err != nil {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("--command-file %s: %w", commandFile, err))
+				}
+				if len(b) > maxCommandFile {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("--command-file %s: command file too large (max %d bytes)", commandFile, maxCommandFile))
 				}
 				command = strings.TrimSpace(string(b))
 			}
@@ -239,7 +253,7 @@ func buildAwaitRecord(kind, summary, command, questionsPath, to string, files []
 		return awaitRecord{}, fmt.Errorf("--summary is required: what the person must decide")
 	}
 	if kind == "data-write" && !strings.Contains(command, "zenify data run --prd --write") {
-		return awaitRecord{}, fmt.Errorf("data-write needs --command with the `zenify data run --prd --write` command a lead runs")
+		return awaitRecord{}, fmt.Errorf("data-write needs --command or --command-file with the `zenify data run --prd --write` command a lead runs")
 	}
 	var questions []awaitQuestion
 	switch {
