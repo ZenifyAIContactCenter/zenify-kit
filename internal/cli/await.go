@@ -151,7 +151,7 @@ func awaitDir() string {
 const awaitEndTurnLine = "await recorded: end your turn now and do nothing else"
 
 func newAwaitCmd() *cobra.Command {
-	var summary, command, questions, to string
+	var summary, command, commandFile, questions, to string
 	var files []string
 	cmd := &cobra.Command{
 		Use:   "await <kind>",
@@ -159,6 +159,16 @@ func newAwaitCmd() *cobra.Command {
 		Long:  "Các kind hợp lệ: " + strings.Join(awaitKinds, ", "),            //znf:allow-lang
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if commandFile != "" {
+				if command != "" {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("use --command or --command-file, not both"))
+				}
+				b, err := os.ReadFile(commandFile) //nolint:gosec // G304 -- the agent names its own command file
+				if err != nil {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("--command-file %s: %w", commandFile, err))
+				}
+				command = strings.TrimSpace(string(b))
+			}
 			id, err := awaitNow(args[0], summary, command, questions, to, files)
 			if err != nil {
 				return err
@@ -171,11 +181,12 @@ func newAwaitCmd() *cobra.Command {
 			return exitcode.New(exitcode.Awaiting, fmt.Errorf("awaiting human: %s (%s)", args[0], id))
 		},
 	}
-	cmd.Flags().StringVar(&summary, "summary", "", "tóm tắt điều cần người quyết định")             //znf:allow-lang
-	cmd.Flags().StringArrayVar(&files, "file", nil, "file người cần xem (lặp được)")                //znf:allow-lang
-	cmd.Flags().StringVar(&command, "command", "", "lệnh người cần chạy (data-write)")              //znf:allow-lang
-	cmd.Flags().StringVar(&questions, "questions", "", "file JSON một câu hỏi có khuôn (question)") //znf:allow-lang
-	cmd.Flags().StringVar(&to, "to", "", "tên hoặc @username người nhận việc (handoff)")            //znf:allow-lang
+	cmd.Flags().StringVar(&summary, "summary", "", "tóm tắt điều cần người quyết định")                   //znf:allow-lang
+	cmd.Flags().StringArrayVar(&files, "file", nil, "file người cần xem (lặp được)")                      //znf:allow-lang
+	cmd.Flags().StringVar(&command, "command", "", "lệnh người cần chạy (data-write)")                    //znf:allow-lang
+	cmd.Flags().StringVar(&commandFile, "command-file", "", "file chứa lệnh người cần chạy (data-write)") //znf:allow-lang
+	cmd.Flags().StringVar(&questions, "questions", "", "file JSON một câu hỏi có khuôn (question)")       //znf:allow-lang
+	cmd.Flags().StringVar(&to, "to", "", "tên hoặc @username người nhận việc (handoff)")                  //znf:allow-lang
 	cmd.AddCommand(newAwaitShowCmd())
 	return cmd
 }

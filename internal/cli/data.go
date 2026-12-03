@@ -112,8 +112,8 @@ func (d dataDeps) run(cmd *cobra.Command, env string, write, lumi bool, argv []s
 
 	// GH_TOKEN=ghs_… stops too: the cache may still hold a lead's JWT.
 	if env == "prd" && write && (bc.CachedRole() == api.RoleAgent || brokerclient.AgentGHToken()) {
-		return dataErr(exitcode.Fail, "prd write needs a lead; stop and run: zenify await data-write --summary '<what it changes>' --command %s", //znf:allow-lang
-			shQuote(leadWriteCmd(cwd, env, lumi, argv)))
+		return dataErr(exitcode.Fail, "prd write needs a lead; write this command into a file with your Write tool, then run: zenify await data-write --summary '<what it changes>' --command-file <that file>\n%s", //znf:allow-lang
+			leadWriteCmd(cwd, env, lumi, argv))
 	}
 
 	mode := api.CredsModeRead
