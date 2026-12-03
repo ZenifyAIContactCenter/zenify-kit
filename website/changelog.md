@@ -8,6 +8,14 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.86.0
+
+*2026-12-03*
+
+- **Chọn image cần build khi dựng devbox:** `zenify infra up` quét xong thì hỏi build `Basic` (repo mà app của profile đang chạy dùng, ví dụ `core` là be, hub, web), `Full` (mọi image, như trước) hoặc `Custom` (tick từng repo, `Basic` tick sẵn). `--only <repo>` (lặp được) bỏ qua câu hỏi; không có terminal thì build hết như trước. Base image và seed luôn được build. App không được chọn mà đang chạy thì giữ image cũ, chưa chạy thì không bật, và không làm lệnh thoát lỗi. Lệnh chạy lại mà `up` in ra kèm `--only` theo lựa chọn vừa dùng. `infra.json` giờ cho nhiều base dùng chung một repo (ví dụ `base-spa` và `base-node` cùng từ `zenify-ci`), miễn repo đó không được app hay seed deploy. Xem [Devbox k3s cục bộ](/guides/local-k3s). ([#439](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/439))
+- **`/cook` đọc design Figma:** việc có link Figma thì Step 1 đọc nhẹ design (cấu trúc node, ảnh chụp) qua `zenify-figma`. Spec ghi dòng `**Design:**`, plan gắn node cho task giao diện, implementer đọc chi tiết đúng node đó. Chưa có server, chưa đăng nhập hoặc hết lượt gọi thì agent báo cách bật rồi đi tiếp, không đoán giao diện. Xem [cook](/workflows/cook). ([#436](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/436))
+- **`/scout` chỉ quét repo cần quét:** thay đổi chỉ nằm trong một repo (một màn hình mobile, một component web) thì scout chỉ pin repo đó, không quét cả danh sách repo backend của `/gate` nữa. Thứ dùng chung giữa các service vẫn quét đủ. Xem [cook](/workflows/cook). ([#437](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/437))
+
 ## v0.85.0
 
 *2026-12-02*
