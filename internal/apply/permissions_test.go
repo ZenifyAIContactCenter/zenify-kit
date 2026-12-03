@@ -428,6 +428,7 @@ func TestKitAskRules_MatchProdWritesOnly(t *testing.T) {
 		"zenify data run --stg --write -- node x.js",
 		"zenify data run --prd -- node x.js --dry-run",
 		"zenify db-read --prd collections",
+		"zenify await data-write --summary x --command-file /out/data-write-cmd.txt",
 	} {
 		if hit(c) {
 			t.Errorf("%q prompts, want no ask", c)

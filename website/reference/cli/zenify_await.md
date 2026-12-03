@@ -41,6 +41,7 @@ zenify await data-write --summary "Backfill field y" --command 'cd /abs/repo && 
 | Cờ | Ý nghĩa |
 |---|---|
 | `--command` | lệnh người cần chạy (data-write) |
+| `--command-file` | file chứa lệnh người cần chạy (data-write) |
 | `--file` | file người cần xem (lặp được) |
 | `--questions` | file JSON một câu hỏi có khuôn (question) |
 | `--summary` | tóm tắt điều cần người quyết định |

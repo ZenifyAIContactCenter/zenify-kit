@@ -126,6 +126,59 @@ func TestAwaitDataWriteCommand(t *testing.T) {
 	}
 }
 
+func writeCmdFile(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "data-write-cmd.txt")
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestAwaitDataWriteCommandFile(t *testing.T) {
+	home := awaitEnv(t)
+	chdir(t, t.TempDir())
+	p := writeCmdFile(t, "cd /w && zenify data run --prd --write -- node x.js\n")
+	out, err := runAwait(t, "await", "data-write", "--summary", "s", "--command-file", p)
+	if exitcode.Code(err) != exitcode.Awaiting {
+		t.Fatalf("code = %d (%v)", exitcode.Code(err), err)
+	}
+	r, _ := readRecord(t, home, strings.TrimSpace(out))
+	if want := "cd /w && zenify data run --prd --write -- node x.js"; r.Command != want {
+		t.Errorf("command = %q, want %q", r.Command, want)
+	}
+}
+
+func TestAwaitCommandFileRejectsStg(t *testing.T) {
+	awaitEnv(t)
+	chdir(t, t.TempDir())
+	p := writeCmdFile(t, "zenify data run --stg --write -- x")
+	_, err := runAwait(t, "await", "data-write", "--summary", "s", "--command-file", p)
+	if exitcode.Code(err) != exitcode.BadArgs || err == nil || !strings.Contains(err.Error(), "data-write needs --command") {
+		t.Fatalf("err = %v (exit %d), want BadArgs data-write needs --command", err, exitcode.Code(err))
+	}
+}
+
+func TestAwaitCommandAndFileBoth(t *testing.T) {
+	awaitEnv(t)
+	chdir(t, t.TempDir())
+	p := writeCmdFile(t, "zenify data run --prd --write -- x")
+	_, err := runAwait(t, "await", "data-write", "--summary", "s", "--command", "zenify data run --prd --write -- x", "--command-file", p)
+	if exitcode.Code(err) != exitcode.BadArgs || err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Fatalf("err = %v (exit %d), want BadArgs not both", err, exitcode.Code(err))
+	}
+}
+
+func TestAwaitCommandFileMissing(t *testing.T) {
+	awaitEnv(t)
+	chdir(t, t.TempDir())
+	p := filepath.Join(t.TempDir(), "nope.txt")
+	_, err := runAwait(t, "await", "data-write", "--summary", "s", "--command-file", p)
+	if exitcode.Code(err) != exitcode.BadArgs || err == nil || !strings.Contains(err.Error(), p) {
+		t.Fatalf("err = %v (exit %d), want BadArgs naming %s", err, exitcode.Code(err), p)
+	}
+}
+
 // The record is renamed into place from .<id>.json.tmp: nothing else is left
 // in the await dir for the host to pick up.
 func TestAwaitWritesOnlyTheRecord(t *testing.T) {
@@ -536,5 +589,28 @@ func TestAwaitHandoffCLI(t *testing.T) {
 	r, _ := readRecord(t, home, strings.TrimSpace(out))
 	if r.To != "@tan" {
 		t.Errorf("to = %q", r.To)
+	}
+}
+
+func TestAwaitCommandFileOnlyForDataWrite(t *testing.T) {
+	home := awaitEnv(t)
+	chdir(t, t.TempDir())
+	p := writeCmdFile(t, "anything the agent can read")
+	_, err := runAwait(t, "await", "needs-human", "--summary", "s", "--command-file", p)
+	if exitcode.Code(err) != exitcode.BadArgs || err == nil || !strings.Contains(err.Error(), "data-write") {
+		t.Fatalf("err = %v (exit %d), want BadArgs naming data-write", err, exitcode.Code(err))
+	}
+	if ents, _ := os.ReadDir(filepath.Join(home, "await")); len(ents) != 0 {
+		t.Errorf("a record was written for a rejected --command-file: %v", ents)
+	}
+}
+
+func TestAwaitCommandFileTooLarge(t *testing.T) {
+	awaitEnv(t)
+	chdir(t, t.TempDir())
+	p := writeCmdFile(t, "zenify data run --prd --write -- x "+strings.Repeat("a", 9*1024))
+	_, err := runAwait(t, "await", "data-write", "--summary", "s", "--command-file", p)
+	if exitcode.Code(err) != exitcode.BadArgs || err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("err = %v (exit %d), want BadArgs command file too large", err, exitcode.Code(err))
 	}
 }

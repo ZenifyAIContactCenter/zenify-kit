@@ -138,3 +138,38 @@ func TestAutonomousHotfixStep9NotIrreversible(t *testing.T) {
 		"the PR body's risk section names the file count, what `/gate` reported, and that revert is recommended",
 	})
 }
+
+// hotfix step 4 choosing fix forward opens a PR into $REF, which deploys nothing: not an irreversible
+// await. Revert or disable (and step 2) stay gates. data-write takes the lead's command from a file.
+func TestAutonomousHotfixFixForwardNotIrreversible(t *testing.T) {
+	s := syncedAsset(t, "skills/_shared/autonomous.md")
+	for _, line := range strings.Split(s, "\n") {
+		if strings.HasPrefix(line, "- A gate whose subject is a merge") {
+			if strings.Contains(line, "fix forward") {
+				t.Errorf("the irreversible bullet must not name fix forward: %s", line)
+			}
+			if !strings.Contains(line, "`hotfix` step 2") || !strings.Contains(line, "revert or disable") {
+				t.Errorf("the irreversible bullet must still name hotfix step 2 and revert or disable: %s", line)
+			}
+		}
+		if strings.Contains(line, "fix forward") && strings.Contains(line, "zenify await") {
+			t.Errorf("fix forward must never appear with an await: %s", line)
+		}
+	}
+	marker := "Not a stop: when `hotfix` step 4 chooses fix forward"
+	if n, g := strings.Index(s, marker), strings.Index(s, "## Gate map"); n < 0 || n > g || n < strings.Index(s, "## Precedence") {
+		t.Errorf("the step 4 fix forward paragraph must sit after the Precedence list and before ## Gate map")
+	}
+	assertContainsAll(t, "autonomous.md", s, []string{
+		marker,
+		"opens a PR into `$REF`",
+		"the PR body names fix forward and recommends revert",
+		"--command-file",
+		"Write tool",
+	})
+	for _, line := range strings.Split(s, "\n") {
+		if strings.Contains(line, "--command '") && strings.Contains(line, "--prd --write") {
+			t.Errorf("no --command ' instruction may put `--prd --write` on a Bash line: %s", line)
+		}
+	}
+}

@@ -146,12 +146,15 @@ func awaitDir() string {
 	return filepath.Join(zenifyHome(os.Getenv, os.UserHomeDir), "await")
 }
 
+// maxCommandFile caps --command-file: a lead command is one short chain.
+const maxCommandFile = 8 * 1024
+
 // awaitEndTurnLine is printed instead of exiting 8 when ZNF_AWAIT=end-turn: a
 // session that cannot exit (self-hosted) ends its turn on seeing it.
 const awaitEndTurnLine = "await recorded: end your turn now and do nothing else"
 
 func newAwaitCmd() *cobra.Command {
-	var summary, command, questions, to string
+	var summary, command, commandFile, questions, to string
 	var files []string
 	cmd := &cobra.Command{
 		Use:   "await <kind>",
@@ -159,6 +162,27 @@ func newAwaitCmd() *cobra.Command {
 		Long:  "Các kind hợp lệ: " + strings.Join(awaitKinds, ", "),            //znf:allow-lang
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if commandFile != "" {
+				if command != "" {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("use --command or --command-file, not both"))
+				}
+				if args[0] != "data-write" {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("--command-file is only for data-write"))
+				}
+				f, err := os.Open(commandFile) //nolint:gosec // G304 -- the agent names its own command file
+				if err != nil {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("--command-file %s: %w", commandFile, err))
+				}
+				defer func() { _ = f.Close() }()
+				b, err := io.ReadAll(io.LimitReader(f, maxCommandFile+1))
+				if err != nil {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("--command-file %s: %w", commandFile, err))
+				}
+				if len(b) > maxCommandFile {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("--command-file %s: command file too large (max %d bytes)", commandFile, maxCommandFile))
+				}
+				command = strings.TrimSpace(string(b))
+			}
 			id, err := awaitNow(args[0], summary, command, questions, to, files)
 			if err != nil {
 				return err
@@ -171,11 +195,12 @@ func newAwaitCmd() *cobra.Command {
 			return exitcode.New(exitcode.Awaiting, fmt.Errorf("awaiting human: %s (%s)", args[0], id))
 		},
 	}
-	cmd.Flags().StringVar(&summary, "summary", "", "tóm tắt điều cần người quyết định")             //znf:allow-lang
-	cmd.Flags().StringArrayVar(&files, "file", nil, "file người cần xem (lặp được)")                //znf:allow-lang
-	cmd.Flags().StringVar(&command, "command", "", "lệnh người cần chạy (data-write)")              //znf:allow-lang
-	cmd.Flags().StringVar(&questions, "questions", "", "file JSON một câu hỏi có khuôn (question)") //znf:allow-lang
-	cmd.Flags().StringVar(&to, "to", "", "tên hoặc @username người nhận việc (handoff)")            //znf:allow-lang
+	cmd.Flags().StringVar(&summary, "summary", "", "tóm tắt điều cần người quyết định")                   //znf:allow-lang
+	cmd.Flags().StringArrayVar(&files, "file", nil, "file người cần xem (lặp được)")                      //znf:allow-lang
+	cmd.Flags().StringVar(&command, "command", "", "lệnh người cần chạy (data-write)")                    //znf:allow-lang
+	cmd.Flags().StringVar(&commandFile, "command-file", "", "file chứa lệnh người cần chạy (data-write)") //znf:allow-lang
+	cmd.Flags().StringVar(&questions, "questions", "", "file JSON một câu hỏi có khuôn (question)")       //znf:allow-lang
+	cmd.Flags().StringVar(&to, "to", "", "tên hoặc @username người nhận việc (handoff)")                  //znf:allow-lang
 	cmd.AddCommand(newAwaitShowCmd())
 	return cmd
 }
@@ -228,7 +253,7 @@ func buildAwaitRecord(kind, summary, command, questionsPath, to string, files []
 		return awaitRecord{}, fmt.Errorf("--summary is required: what the person must decide")
 	}
 	if kind == "data-write" && !strings.Contains(command, "zenify data run --prd --write") {
-		return awaitRecord{}, fmt.Errorf("data-write needs --command with the `zenify data run --prd --write` command a lead runs")
+		return awaitRecord{}, fmt.Errorf("data-write needs --command or --command-file with the `zenify data run --prd --write` command a lead runs")
 	}
 	var questions []awaitQuestion
 	switch {

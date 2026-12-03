@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -450,6 +449,13 @@ func TestDataRun_AgentPrdWriteStopsBeforeCreds(t *testing.T) {
 	if exitcode.Code(err) != exitcode.Fail || err == nil || !strings.Contains(err.Error(), "zenify await data-write") {
 		t.Fatalf("err = %v (exit %d), want Fail naming zenify await data-write", err, exitcode.Code(err))
 	}
+	if !strings.Contains(err.Error(), "--command-file") {
+		t.Errorf("hint %q lacks --command-file", err)
+	}
+	cwd, _ := os.Getwd()
+	if line := leadWriteCmd(cwd, "prd", false, []string{"sh", "-c", "true"}); !strings.Contains(err.Error(), "\n"+line) {
+		t.Errorf("hint %q lacks the verbatim command line %q", err, line)
+	}
 	if len(*f.reqs) != before {
 		t.Errorf("broker got %d /creds requests after the stop, want 0", len(*f.reqs)-before)
 	}
@@ -489,18 +495,14 @@ func TestDataRun_AgentStopCommandRunsForLead(t *testing.T) {
 		t.Fatal("want the stop")
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "--summary '<what it changes>' --command ") {
-		t.Fatalf("summary placeholder not quoted: %s", msg)
+	if !strings.Contains(msg, "--summary '<what it changes>' --command-file <that file>\n") {
+		t.Fatalf("summary placeholder not quoted or command-file missing: %s", msg)
 	}
-	quoted := msg[strings.Index(msg, "--command ")+len("--command "):]
-	out, xerr := exec.Command("sh", "-c", "printf %s "+quoted).Output()
-	if xerr != nil {
-		t.Fatalf("sh cannot unquote %s: %v", quoted, xerr)
-	}
-	const script = `'true '\''a b'\'''` // "true 'a b'" quoted for sh
+	out := msg[strings.Index(msg, "\n")+1:] // the command line, written verbatim into the file
+	const script = `'true '\''a b'\'''`     // "true 'a b'" quoted for sh
 	want := "cd " + f.ws + " && zenify data run --prd -- sh -c " + script + " --dry-run" +
 		" && zenify data run --prd --write -- sh -c " + script
-	if string(out) != want {
+	if out != want {
 		t.Fatalf("command =\n%s\nwant\n%s", out, want)
 	}
 }
