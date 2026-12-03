@@ -1317,3 +1317,46 @@ func TestInfraUp_BaseBuildsWhenItsRepoIsUnselected(t *testing.T) {
 		t.Errorf("want the ui-base base built once and its unselected tool target skipped, got %d builds: %v", n, *steps)
 	}
 }
+
+// An app left out because its repo was not selected gets no "ready" URL: it
+// has no ingress. An app kept at its deployed tag still does.
+func TestInfraUp_ReadyListsOnlyRunningApps(t *testing.T) {
+	d, _, _ := fakeInfra(t, true)
+	d.deployedTags = func(context.Context, infra.Runner, infra.Workspace, string) (map[string]string, error) {
+		return map[string]string{"shop-gateway": "sha-deployed"}, nil
+	}
+	out, _, err := runInfra(d, "up", "--local", "--only", "shop-api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ready string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "ready: ") {
+			ready = l
+		}
+	}
+	if !strings.Contains(ready, "https://be.") || !strings.Contains(ready, "https://hub.") || strings.Contains(ready, "https://web.") {
+		t.Errorf("ready = %q, want be and hub (kept) but not the never-deployed web", ready)
+	}
+}
+
+// A repo holding both a base and another image is offered for the other one,
+// and Full keeps the full list so the rerun hint repeats it.
+func TestInfraUp_PickerOffersSharedRepoAndKeepsFull(t *testing.T) {
+	d, _, _ := fakeInfra(t, true)
+	failBuilds(&d, "shop-api")
+	d.spec = func(string) (infra.Workspace, error) {
+		w := testWorkspace(t)
+		w.Builds = append(w.Builds, infra.WorkspaceBuild{Repo: "ui-base", Context: ".", Dockerfile: "Dockerfile", Image: "team/ui-tool"})
+		return w, nil
+	}
+	var gotAll []string
+	d.pickBuild = func(_ string, _, all []string) ([]string, error) { gotAll = all; return all, nil }
+	_, _, err := runInfra(d, "up", "--local")
+	if !slices.Contains(gotAll, "ui-base") {
+		t.Errorf("all = %v, want ui-base offered for its non-base image", gotAll)
+	}
+	if err == nil || !strings.Contains(err.Error(), "--only scan-tool --only shop-api --only shop-gateway --only shop-web --only ui-base") {
+		t.Errorf("the rerun hint must repeat the Full pick: %v", err)
+	}
+}

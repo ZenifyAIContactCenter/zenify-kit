@@ -565,7 +565,9 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 			len(failed), strings.Join(failed, ", "), len(skipped), strings.Join(skipped, ", "), len(keptKeys), strings.Join(keptKeys, ", "), v.resume))
 	}
 	v.close("ready")
-	fmt.Fprintf(out, "\nready: %s\n", strings.Join(infra.EnvURLs(w, slug, domain), " "))
+	running := w // an app left out (skip) has no ingress: no URL for it
+	running.EnvApps = slices.DeleteFunc(slices.Clone(w.EnvApps), func(a infra.WorkspaceApp) bool { return skip[a.Key] })
+	fmt.Fprintf(out, "\nready: %s\n", strings.Join(infra.EnvURLs(running, slug, domain), " "))
 	pw := w.Seed.Password
 	if pw == "" {
 		pw = w.Seed.PasswordHint
@@ -742,8 +744,8 @@ func buildsAlways(w infra.Workspace, t infra.BuildTarget) bool {
 // chooseRepos returns the repos up builds besides the bases and the seed: the
 // --only repos when given (each must be a target), else the answer of
 // pickBuild, offered the repos the active profile's apps use as basic. nil
-// means every repo: no prompt (pickBuild nil or answering nil), or all of them
-// chosen; an empty non-nil answer builds only the bases and the seed.
+// means every repo and no prompt (pickBuild nil or answering nil); an empty
+// non-nil answer builds only the bases and the seed.
 func (d infraDeps) chooseRepos(w infra.Workspace, profile string, ts []infra.BuildTarget, only []string) ([]string, error) {
 	var valid, all, basic []string
 	inProfile := map[string]bool{}
@@ -751,11 +753,11 @@ func (d infraDeps) chooseRepos(w infra.Workspace, profile string, ts []infra.Bui
 		inProfile[a.Repo] = true
 	}
 	for _, t := range ts {
-		if slices.Contains(valid, t.Repo) {
-			continue
+		if !slices.Contains(valid, t.Repo) {
+			valid = append(valid, t.Repo)
 		}
-		valid = append(valid, t.Repo)
-		if buildsAlways(w, t) {
+		// a repo may hold a base and another image: offer it for the other one
+		if buildsAlways(w, t) || slices.Contains(all, t.Repo) {
 			continue
 		}
 		all = append(all, t.Repo)
@@ -778,10 +780,7 @@ func (d infraDeps) chooseRepos(w infra.Workspace, profile string, ts []infra.Bui
 	if err != nil {
 		return nil, failStep("build selection", err)
 	}
-	if picked == nil || len(picked) == len(all) {
-		return nil, nil
-	}
-	return picked, nil
+	return picked, nil // Full stays a full list, so the rerun hint repeats it
 }
 
 // checkAppRepos fails when an app of w (the active profile) names a repo that
