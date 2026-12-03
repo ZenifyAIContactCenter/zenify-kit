@@ -150,15 +150,15 @@ func TestOpenRunLogNeverTruncatesASameSecondLog(t *testing.T) {
 }
 
 // Business rule: the resume hint after Ctrl-C must rerun the same build: a hint
-// without --ref rebuilt from the base ref, and down without --purge left the CA,
+// without --ref rebuilt from the base ref, one without --only rebuilt every repo, and down without --purge left the CA,
 // DNS and k3s behind.
 func TestResumeHintsKeepTheFlags(t *testing.T) {
-	got := upResume("feat/x", "full", map[string]string{"web": "origin/feat/a b", "api": "origin/main"})
-	want := "zenify infra up --local --profile full --chart-ref feat/x --ref api=origin/main --ref 'web=origin/feat/a b'"
+	got := upResume("feat/x", "full", map[string]string{"web": "origin/feat/a b", "api": "origin/main"}, []string{"web", "api"})
+	want := "zenify infra up --local --profile full --chart-ref feat/x --ref api=origin/main --ref 'web=origin/feat/a b' --only api --only web"
 	if got != want {
 		t.Errorf("upResume = %q, want %q", got, want)
 	}
-	if got := upResume("", "", nil); got != "zenify infra up --local" {
+	if got := upResume("", "", nil, nil); got != "zenify infra up --local" {
 		t.Errorf("plain upResume = %q", got)
 	}
 	if q := shellQuote("it's"); q != `'it'\''s'` {

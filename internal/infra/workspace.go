@@ -196,11 +196,17 @@ func (w Workspace) validate() error {
 	need(w.Seed.Tenant != "", "seed.tenant")
 	need(w.Seed.Password != "" || w.Seed.PasswordHint != "", "seed.password or seed.passwordHint")
 	need(len(w.Seed.Accounts) > 0, "seed.accounts")
+	// a repo built more than once (zenify-ci: one image per base) is fine
+	// unless something deploys it: the deploy picks the image of a repo by name
+	deployed := map[string]bool{w.Seed.Repo: true}
+	for _, a := range w.EnvApps {
+		deployed[a.Repo] = true
+	}
 	builds, images := map[string]bool{}, map[string]bool{}
 	for i, b := range w.Builds {
 		p := fmt.Sprintf("builds[%d].", i)
 		need(repoNameRe.MatchString(b.Repo) && !strings.Contains(b.Repo, ".."), p+"repo (^[a-z0-9][a-z0-9._-]*$, no ..)")
-		need(!builds[b.Repo], p+"repo (duplicate)")
+		need(!builds[b.Repo] || !deployed[b.Repo], p+"repo (duplicate: an env app or the seed deploys it, so its image would be ambiguous)")
 		need(b.Context != "" && filepath.IsLocal(b.Context), p+"context (a relative path inside the repo)")
 		need(b.Dockerfile != "" && filepath.IsLocal(b.Dockerfile), p+"dockerfile (a relative path inside the context)")
 		need(imagePathRe.MatchString(b.Image), p+"image (registry path: lower-case [a-z0-9] parts joined by . _ - /)")

@@ -35,7 +35,14 @@ func TestWorkspaceValidateRejectsUnsafeValues(t *testing.T) {
 		{"repo dotdot", func(w *Workspace) { w.Builds[1].Repo = "a..b" }, "builds[1].repo"},
 		{"repo slash", func(w *Workspace) { w.Builds[1].Repo = "a/b" }, "builds[1].repo"},
 		{"repo upper", func(w *Workspace) { w.Builds[1].Repo = "Shop" }, "builds[1].repo"},
-		{"repo duplicate", func(w *Workspace) { w.Builds[2].Repo = w.Builds[1].Repo }, "builds[2].repo (duplicate)"},
+		{"repo duplicate", func(w *Workspace) { w.Builds[2].Repo = w.Builds[1].Repo }, "builds[2].repo (duplicate"},
+		// bases share one repo (one image per stack); only a deployed repo must be unique
+		{"base repo twice is valid", func(w *Workspace) {
+			w.Builds = append(w.Builds, WorkspaceBuild{Repo: w.Builds[0].Repo, Context: "stacks/node", Dockerfile: "base.Dockerfile", Image: "team/base-node", Tag: "24"})
+		}, ""},
+		{"seed repo twice", func(w *Workspace) {
+			w.Builds = append(w.Builds, WorkspaceBuild{Repo: w.Seed.Repo, Context: ".", Dockerfile: "Dockerfile", Image: "demo-seed-2"})
+		}, "repo (duplicate"},
 		{"context absolute", func(w *Workspace) { w.Builds[0].Context = "/etc" }, "builds[0].context (a relative path inside the repo)"},
 		{"context escapes", func(w *Workspace) { w.Builds[0].Context = "../other" }, "builds[0].context"},
 		{"dockerfile escapes", func(w *Workspace) { w.Builds[0].Dockerfile = "../Dockerfile" }, "builds[0].dockerfile"},

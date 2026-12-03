@@ -236,7 +236,7 @@ func newRemoteRun(t *testing.T, user, input string, overrides ...remoteRule) *re
 
 func (rr *remoteRun) up(name, workspace, chartRef, profile string, refs map[string]string, verbose bool) (string, string, error) {
 	var out, errW bytes.Buffer
-	err := rr.d.runRemoteUp(context.Background(), &out, &errW, name, workspace, chartRef, profile, refs, verbose)
+	err := rr.d.runRemoteUp(context.Background(), &out, &errW, name, workspace, chartRef, profile, refs, nil, verbose)
 	return out.String(), errW.String(), err
 }
 
