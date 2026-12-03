@@ -167,4 +167,9 @@ func TestAutonomousHotfixFixForwardNotIrreversible(t *testing.T) {
 		"--command-file",
 		"Write tool",
 	})
+	for _, line := range strings.Split(s, "\n") {
+		if strings.Contains(line, "--command '") && strings.Contains(line, "--prd --write") {
+			t.Errorf("no --command ' instruction may put `--prd --write` on a Bash line: %s", line)
+		}
+	}
 }
