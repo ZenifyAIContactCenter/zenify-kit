@@ -8,6 +8,13 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.87.0
+
+*2026-12-03*
+
+- **`zenify await data-write --command-file`:** agent chạy tự động giờ ghi lệnh mà lead cần chạy vào một file rồi truyền `--command-file <đường dẫn>`, thay cho `--command` trên dòng Bash, vì dòng Bash chứa `data run --prd --write` bị chặn trên worker. Cờ này chỉ dùng với `data-write`, đúng một trong `--command` hoặc `--command-file`, file tối đa 8 KiB. `--command` vẫn dùng được như cũ. Lần chạy `--prd --write` dưới role agent bị từ chối thì in gợi ý ghi lệnh vào file. Xem [Chạy tự động](/guides/autonomous). ([#442](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/442))
+- **Hotfix tự động: fix forward không còn là điểm dừng:** khi bước 4 của `hotfix` chọn fix forward, agent mở PR vào base hotfix (chưa deploy gì) và ghi `Ruling:`, thân PR nêu rõ là fix forward và khuyến nghị revert. Revert hoặc tắt vẫn dừng chờ người duyệt. Xem [Chạy tự động](/guides/autonomous). ([#442](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/442))
+
 ## v0.86.0
 
 *2026-12-03*
