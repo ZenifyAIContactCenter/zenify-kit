@@ -343,10 +343,13 @@ var (
 )
 
 // bundleHas reports whether the system CA bundle holds crt (whitespace ignored).
-func bundleHas(crt []byte) (bool, error) {
-	b, err := os.ReadFile(caBundlePath)
+func bundleHas(crt []byte) (bool, error) { return bundleHasAt(caBundlePath, crt) }
+
+// bundleHasAt reports whether the CA bundle at path holds crt (whitespace ignored).
+func bundleHasAt(path string, crt []byte) (bool, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // G304 -- path is one of the fixed system bundle paths
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", caBundlePath, err)
+		return false, fmt.Errorf("read %s: %w", path, err)
 	}
 	block, _ := pem.Decode(crt)
 	if block == nil {

@@ -8,23 +8,49 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
 const hostsFile = "/etc/hosts"
 
-// laptopTrustStores are the CA tools a laptop may have, first match wins:
-// update-ca-trust (Arch, Omarchy, Fedora) reads anchors, update-ca-certificates (Debian, Ubuntu).
-var laptopTrustStores = []struct{ tool, dir string }{
-	{"update-ca-trust", "/etc/ca-certificates/trust-source/anchors"},
-	{"update-ca-certificates", "/usr/local/share/ca-certificates"},
+// laptopTrustStore is one distro family's system CA store: the tool that
+// rebuilds it, the anchors directory it reads and the bundle it writes.
+// nssViaSystem: NSS reads the system store through p11-kit, so browsers
+// trust the CA without certutil; otherwise certutil is required.
+type laptopTrustStore struct {
+	family, tool, dir, bundle string
+	nssViaSystem              bool
 }
 
-// laptopLookPath and laptopReadFile reach the laptop; tests replace them.
+// laptopTrustStores, first match wins: the tool is installed and its anchors
+// directory exists (Fedora and Arch share update-ca-trust, not the directory).
+var laptopTrustStores = []laptopTrustStore{
+	{"Fedora", "update-ca-trust", "/etc/pki/ca-trust/source/anchors", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", true},
+	{"Arch", "update-ca-trust", "/etc/ca-certificates/trust-source/anchors", "/etc/ca-certificates/extracted/tls-ca-bundle.pem", true},
+	{"Debian", "update-ca-certificates", "/usr/local/share/ca-certificates", "/etc/ssl/certs/ca-certificates.crt", false},
+}
+
+// laptopLookPath, laptopReadFile and laptopIsDir reach the laptop; tests replace them.
 var (
 	laptopLookPath = exec.LookPath
 	laptopReadFile = os.ReadFile
+	laptopIsDir    = func(p string) bool { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
 )
+
+// validHostName accepts a full lower-case DNS name of at most 253 bytes and
+// 63-byte labels (validDomainName keeps room for a prefix; a host needs none).
+func validHostName(h string) bool {
+	if len(h) == 0 || len(h) > 253 || !domainRe.MatchString(h) {
+		return false
+	}
+	for _, l := range strings.Split(h, ".") {
+		if len(l) > 63 {
+			return false
+		}
+	}
+	return true
+}
 
 // HostsWithDevbox returns cur with the managed block of device name mapping
 // every host to ip: a block of that name is replaced, every other line kept.
@@ -34,8 +60,8 @@ func HostsWithDevbox(cur []byte, name, ip string, hosts []string) ([]byte, error
 		return nil, fmt.Errorf("hosts: %q is not an IP address", ip)
 	}
 	for _, h := range hosts {
-		if err := validDomainName(h); err != nil {
-			return nil, fmt.Errorf("hosts: %w", err)
+		if !validHostName(h) {
+			return nil, fmt.Errorf("hosts: %q is not a DNS name", h)
 		}
 	}
 	begin, end := "# BEGIN zenify devbox "+name, "# END zenify devbox "+name
@@ -56,6 +82,19 @@ func HostsWithDevbox(cur []byte, name, ip string, hosts []string) ([]byte, error
 	}
 	if in {
 		return nil, fmt.Errorf("%s has %q without %q: fix the file by hand", hostsFile, begin, end)
+	}
+	// a host another line already points elsewhere (another devbox on the same
+	// domain) would resolve to two addresses: the first one wins, silently
+	for _, l := range out {
+		f := strings.Fields(l)
+		if len(f) < 2 || strings.HasPrefix(f[0], "#") || f[0] == ip {
+			continue
+		}
+		for _, h := range hosts {
+			if slices.Contains(f[1:], h) {
+				return nil, fmt.Errorf("%s already maps %s to %s: remove that line (or the other devbox's block), or give this devbox another domain (zenify infra config --domain)", hostsFile, h, f[0])
+			}
+		}
 	}
 	if len(hosts) > 0 {
 		out = append(out, begin)
@@ -115,24 +154,34 @@ func InstallLaptopCA(ctx context.Context, r Runner, home, name string, rawPEM []
 	if err != nil {
 		return false, fmt.Errorf("laptop CA: %w", err)
 	}
-	tool, dir := "", ""
-	for _, s := range laptopTrustStores {
-		if _, err := laptopLookPath(s.tool); err == nil {
-			tool, dir = s.tool, s.dir
+	var st *laptopTrustStore
+	for i, s := range laptopTrustStores {
+		if _, err := laptopLookPath(s.tool); err == nil && laptopIsDir(s.dir) {
+			st = &laptopTrustStores[i]
 			break
 		}
 	}
-	if tool == "" {
-		return false, errors.New("laptop CA: neither update-ca-trust nor update-ca-certificates is installed")
+	if st == nil {
+		return false, errors.New("laptop CA: no known system CA store (update-ca-trust with /etc/pki/ca-trust or /etc/ca-certificates, or update-ca-certificates)")
+	}
+	// checked before any change: without certutil a Debian browser would not
+	// trust the CA while the step reported it trusted
+	_, lookErr := laptopLookPath("certutil")
+	if lookErr != nil && !errors.Is(lookErr, exec.ErrNotFound) {
+		return false, fmt.Errorf("laptop CA: look up certutil: %w", lookErr)
+	}
+	haveCertutil := lookErr == nil
+	if !haveCertutil && !st.nssViaSystem {
+		return false, fmt.Errorf("laptop CA: certutil not found: on %s, Chrome and Firefox read their own NSS store, install libnss3-tools and rerun", st.family)
 	}
 	nick := "zenify-devbox-" + name
-	anchor := dir + "/" + nick + ".crt"
+	anchor := st.dir + "/" + nick + ".crt"
 	cur, err := laptopReadFile(anchor)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, fmt.Errorf("laptop CA: %w", err)
 	}
-	inBundle, err := bundleHas(crt)
-	if err != nil {
+	inBundle, err := bundleHasAt(st.bundle, crt)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, fmt.Errorf("laptop CA: %w", err)
 	}
 	changed := false
@@ -143,16 +192,13 @@ func InstallLaptopCA(ctx context.Context, r Runner, home, name string, rawPEM []
 		if err := writeLaptopFile(ctx, r, anchor, crt); err != nil {
 			return false, fmt.Errorf("laptop CA: %w", err)
 		}
-		if _, err := r.Run(ctx, nil, "sudo", tool); err != nil {
-			return true, fmt.Errorf("laptop CA: %s: %w", tool, err)
+		if _, err := r.Run(ctx, nil, "sudo", st.tool); err != nil {
+			return true, fmt.Errorf("laptop CA: %s: %w", st.tool, err)
 		}
 		changed = true
 	}
-	if _, err := laptopLookPath("certutil"); err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return changed, nil // no NSS tools: browsers on p11-kit read the system store
-		}
-		return changed, fmt.Errorf("laptop CA: look up certutil: %w", err)
+	if !haveCertutil {
+		return changed, nil // NSS reads the system store through p11-kit here
 	}
 	nss, err := installNSSAs(ctx, r, home, crt, nick)
 	return changed || nss, err

@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -49,40 +51,50 @@ func TestHostsWithDevboxRefusesBadInput(t *testing.T) {
 }
 
 // laptopFake runs SetupLaptop against fake files: tee/mv/chmod land in files,
-// update-ca-trust regenerates the fake bundle from the anchors, sudoCalls
-// counts the password prompts.
+// the store tool regenerates that store's fake bundle from its anchors,
+// sudoCalls counts the password prompts. tools are the commands installed.
 type laptopFake struct {
 	files     map[string]string
 	r         *fakeRunner
 	sudoCalls int
+	nss       string
 }
 
 func newLaptopFake(t *testing.T, tools ...string) *laptopFake {
 	t.Helper()
+	dir := t.TempDir()
+	stores := []laptopTrustStore{
+		{"Arch", "update-ca-trust", "/arch/anchors", filepath.Join(dir, "arch-bundle.pem"), true},
+		{"Debian", "update-ca-certificates", "/deb/anchors", filepath.Join(dir, "deb-bundle.pem"), false},
+	}
 	f := &laptopFake{files: map[string]string{hostsFile: "127.0.0.1 localhost\n"}}
-	hf := writable(f.files)
+	inner := nssFake(f.files, &f.nss)
 	f.r = &fakeRunner{respond: func(c call) ([]byte, error) {
-		if c.name == "sudo" && (c.args[0] == "update-ca-trust" || c.args[0] == "update-ca-certificates") {
-			var all []string
-			for p, v := range f.files {
-				if strings.HasSuffix(p, ".crt") {
-					all = append(all, v)
+		for _, st := range stores {
+			if c.name == "sudo" && c.args[0] == st.tool {
+				var all []string
+				for p, v := range f.files {
+					if strings.HasPrefix(p, st.dir+"/") {
+						all = append(all, v)
+					}
 				}
+				return nil, os.WriteFile(st.bundle, []byte(strings.Join(all, "")), 0o600)
 			}
-			return nil, os.WriteFile(caBundlePath, []byte(strings.Join(all, "")), 0o600)
 		}
-		return hf(c)
+		if c.name == "certutil" && c.args[0] == "-L" && f.nss == "" {
+			return nil, codedErr{"certutil: Could not find cert", 255}
+		}
+		return inner(c)
 	}}
-	oldLook, oldRead := laptopLookPath, laptopReadFile
+	oldStores, oldLook, oldRead, oldIsDir := laptopTrustStores, laptopLookPath, laptopReadFile, laptopIsDir
 	t.Cleanup(func() {
-		laptopLookPath, laptopReadFile = oldLook, oldRead
-		_ = os.WriteFile(caBundlePath, nil, 0o600)
+		laptopTrustStores, laptopLookPath, laptopReadFile, laptopIsDir = oldStores, oldLook, oldRead, oldIsDir
 	})
+	laptopTrustStores = stores
+	laptopIsDir = func(string) bool { return true }
 	laptopLookPath = func(name string) (string, error) {
-		for _, tool := range tools {
-			if tool == name {
-				return "/usr/bin/" + name, nil
-			}
+		if slices.Contains(tools, name) {
+			return "/usr/bin/" + name, nil
 		}
 		return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 	}
@@ -114,7 +126,7 @@ func TestSetupLaptopArch(t *testing.T) {
 	if !f.setup(t, "devbox", []string{"be.zenify.test"}) {
 		t.Fatal("first run reported no change")
 	}
-	anchor := "/etc/ca-certificates/trust-source/anchors/zenify-devbox-devbox.crt"
+	anchor := "/arch/anchors/zenify-devbox-devbox.crt"
 	if f.files[anchor] != testPEM || !f.r.ran("sudo update-ca-trust") || f.r.ran("sudo update-ca-certificates") {
 		t.Fatalf("files=%v calls=%v", f.files, f.r.calls)
 	}
@@ -135,7 +147,7 @@ func TestSetupLaptopArch(t *testing.T) {
 func TestSetupLaptopRetriesStaleBundle(t *testing.T) {
 	f := newLaptopFake(t, "update-ca-trust")
 	f.setup(t, "devbox", []string{"be.zenify.test"})
-	if err := os.WriteFile(caBundlePath, nil, 0o600); err != nil { // the update failed
+	if err := os.WriteFile(laptopTrustStores[0].bundle, nil, 0o600); err != nil { // the update failed
 		t.Fatal(err)
 	}
 	f.r.calls = nil
@@ -147,16 +159,64 @@ func TestSetupLaptopRetriesStaleBundle(t *testing.T) {
 // Business rule: each devbox keeps its own CA on the laptop, so setting up a
 // second devbox never stops the first one's HTTPS from being trusted.
 func TestSetupLaptopPerDeviceCA(t *testing.T) {
-	f := newLaptopFake(t, "update-ca-certificates")
-	f.setup(t, "a", []string{"be.zenify.test"})
-	f.setup(t, "b", []string{"web.zenify.test"})
+	f := newLaptopFake(t, "update-ca-trust")
+	if _, err := SetupLaptop(context.Background(), f.r, t.TempDir(), "a", "192.168.1.90", "a.test", []string{"be.a.test"}, []byte(testPEM), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetupLaptop(context.Background(), f.r, t.TempDir(), "b", "192.168.1.91", "b.test", []string{"be.b.test"}, []byte(testPEM), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	for _, n := range []string{"a", "b"} {
-		if f.files["/usr/local/share/ca-certificates/zenify-devbox-"+n+".crt"] != testPEM {
-			t.Errorf("CA of devbox %s missing: %v", n, f.files)
+		if f.files["/arch/anchors/zenify-devbox-"+n+".crt"] != testPEM || !strings.Contains(f.files[hostsFile], "# BEGIN zenify devbox "+n) {
+			t.Errorf("devbox %s lost its CA or hosts block: %v", n, f.files)
 		}
 	}
-	if !strings.Contains(f.files[hostsFile], "# BEGIN zenify devbox a") || !strings.Contains(f.files[hostsFile], "# BEGIN zenify devbox b") {
-		t.Errorf("hosts lost a block:\n%s", f.files[hostsFile])
+}
+
+// Business rule: two devboxes on the same domain never leave one host name
+// pointing at two addresses (the first would win and the second devbox would
+// look broken): the second setup stops and says how to fix it.
+func TestSetupLaptopRefusesHostOfAnotherDevbox(t *testing.T) {
+	f := newLaptopFake(t, "update-ca-trust")
+	f.setup(t, "a", []string{"be.zenify.test"})
+	before := f.files[hostsFile]
+	_, err := SetupLaptop(context.Background(), f.r, t.TempDir(), "b", "192.168.1.91", "zenify.test", []string{"be.zenify.test"}, []byte(testPEM), func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "--domain") || f.files[hostsFile] != before {
+		t.Fatalf("err=%v hosts changed=%v", err, f.files[hostsFile] != before)
+	}
+}
+
+// Business rule: on Debian/Ubuntu, Chrome and Firefox read only their NSS
+// store, so without certutil the step fails before changing anything instead
+// of reporting the CA trusted; with certutil the CA lands in NSS too.
+func TestSetupLaptopDebianNeedsCertutil(t *testing.T) {
+	f := newLaptopFake(t, "update-ca-certificates")
+	_, err := InstallLaptopCA(context.Background(), f.r, t.TempDir(), "devbox", []byte(testPEM), func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "libnss3-tools") || len(f.r.calls) != 0 {
+		t.Fatalf("err=%v calls=%v", err, f.r.calls)
+	}
+	f = newLaptopFake(t, "update-ca-certificates", "certutil")
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".pki", "nssdb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".pki", "nssdb", "cert9.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallLaptopCA(context.Background(), f.r, home, "devbox", []byte(testPEM), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if f.files["/deb/anchors/zenify-devbox-devbox.crt"] != testPEM || f.nss != testPEM {
+		t.Fatalf("anchor=%q nss=%q", f.files["/deb/anchors/zenify-devbox-devbox.crt"], f.nss)
+	}
+}
+
+// Business rule: a long but valid env domain still gets its hosts: the
+// prefix room kept for domains does not apply to a full host name.
+func TestHostsWithDevboxAcceptsLongHost(t *testing.T) {
+	domain := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 55) + ".test"
+	if _, err := HostsWithDevbox(nil, "devbox", "192.168.1.90", []string{"be." + domain}); err != nil {
+		t.Fatal(err)
 	}
 }
 
