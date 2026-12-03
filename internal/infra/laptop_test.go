@@ -48,6 +48,10 @@ func TestHostsWithDevboxRefusesBadInput(t *testing.T) {
 	if _, err := HostsWithDevbox(nil, "devbox", "devbox.lan", []string{"be.zenify.test"}); err == nil {
 		t.Error("non-IP address accepted")
 	}
+	// a host named only in a comment is no conflicting mapping
+	if _, err := HostsWithDevbox([]byte("127.0.0.1 localhost # be.zenify.test\n# 10.0.0.1 be.zenify.test\n"), "devbox", "192.168.1.90", []string{"be.zenify.test"}); err != nil {
+		t.Errorf("comment read as a mapping: %v", err)
+	}
 }
 
 // laptopFake runs SetupLaptop against fake files: tee/mv/chmod land in files,

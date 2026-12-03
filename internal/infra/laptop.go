@@ -86,8 +86,9 @@ func HostsWithDevbox(cur []byte, name, ip string, hosts []string) ([]byte, error
 	// a host another line already points elsewhere (another devbox on the same
 	// domain) would resolve to two addresses: the first one wins, silently
 	for _, l := range out {
-		f := strings.Fields(l)
-		if len(f) < 2 || strings.HasPrefix(f[0], "#") || f[0] == ip {
+		mapping, _, _ := strings.Cut(l, "#") // a trailing comment maps nothing
+		f := strings.Fields(mapping)
+		if len(f) < 2 || f[0] == ip {
 			continue
 		}
 		for _, h := range hosts {
