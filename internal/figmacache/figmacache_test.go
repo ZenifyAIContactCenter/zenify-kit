@@ -1,0 +1,199 @@
+package figmacache
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const pngSig = "\x89PNG\r\n\x1a\n"
+
+func TestParseLink(t *testing.T) {
+	ok := []struct{ link, key, node string }{
+		{"https://www.figma.com/design/NrdaarYfZ9ZwXqLEempVlI/Zenify_Pro?node-id=25674-15992&t=x", "NrdaarYfZ9ZwXqLEempVlI", "25674:15992"},
+		{"https://www.figma.com/design/AAAAAAAAAAAAAAAAAAAAAA/branch/BBBBBBBBBBBBBBBBBBBBBB/X?node-id=1-2", "BBBBBBBBBBBBBBBBBBBBBB", "1:2"},
+		{"https://www.figma.com/design/KEY/X?node-id=I12-34;5-6", "KEY", "I12:34;5:6"},
+		{"https://www.figma.com/design/KEY/X?node-id=I12-34%3B5-6", "KEY", "I12:34;5:6"},
+	}
+	for _, c := range ok {
+		n, err := ParseLink(c.link)
+		if err != nil {
+			t.Errorf("ParseLink(%q) err = %v", c.link, err)
+			continue
+		}
+		if n.FileKey != c.key || n.NodeID != c.node || n.Link != c.link {
+			t.Errorf("ParseLink(%q) = %+v, want key %q node %q", c.link, n, c.key, c.node)
+		}
+	}
+	for _, l := range []string{
+		"https://www.figma.com/board/KEY/X?node-id=1-2",
+		"https://www.figma.com/make/KEY/X?node-id=1-2",
+		"https://www.figma.com/slides/KEY/X?node-id=1-2",
+		"https://www.figma.com/spec/KEY/X?node-id=1-2",
+		"https://example.com/x",
+	} {
+		if _, err := ParseLink(l); !errors.Is(err, ErrUnsupported) {
+			t.Errorf("ParseLink(%q) err = %v, want ErrUnsupported", l, err)
+		} else if !strings.Contains(err.Error(), l) {
+			t.Errorf("error %q does not carry link", err)
+		}
+	}
+	if _, err := ParseLink("https://www.figma.com/design/KEY/X"); !errors.Is(err, ErrNoNodeID) {
+		t.Errorf("no node-id err = %v, want ErrNoNodeID", err)
+	}
+}
+
+func TestRoot(t *testing.T) {
+	t.Setenv("ZENIFY_FIGMA_CACHE", "/tmp/x")
+	if got := Root(); got != "/tmp/x" {
+		t.Errorf("Root() = %q", got)
+	}
+	t.Setenv("ZENIFY_FIGMA_CACHE", "")
+	if got := Root(); !strings.HasSuffix(got, filepath.Join(".zenify", "cache", "figma")) {
+		t.Errorf("Root() = %q", got)
+	}
+}
+
+func TestNodeDirName(t *testing.T) {
+	for in, want := range map[string]string{"12:34": "12-34", "I12:34;5:6": "I12-34_5-6"} {
+		if got := NodeDirName(in); got != want {
+			t.Errorf("NodeDirName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestParsePart(t *testing.T) {
+	for in, want := range map[string]string{
+		"metadata": "metadata.xml", "screenshot": "screenshot.png",
+		"variables": "variables.json", "design-context": "design-context.md",
+	} {
+		p, err := ParsePart(in)
+		if err != nil || p.FileName() != want {
+			t.Errorf("ParsePart(%q) = %q, %v; file want %q", in, p, err, want)
+		}
+	}
+	if _, err := ParsePart("bogus"); err == nil {
+		t.Error("ParsePart(bogus) want error")
+	}
+}
+
+func src(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "src")
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+var testNode = Node{Link: "https://www.figma.com/design/KEY/X?node-id=1-2", FileKey: "KEY", NodeID: "1:2"}
+
+func TestStat(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+	st, err := Stat(root, testNode)
+	if err != nil || st.State != "miss" {
+		t.Fatalf("miss: %+v, %v", st, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "KEY")); !os.IsNotExist(err) {
+		t.Fatalf("Stat created directory: %v", err)
+	}
+	if st.Dir != filepath.Join(root, "KEY", "1-2") {
+		t.Errorf("Dir = %q", st.Dir)
+	}
+
+	if _, err := Record(root, testNode, PartMetadata, src(t, "<x/>"), "", now); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = Stat(root, testNode); st.State != "partial" {
+		t.Errorf("metadata only: state %q", st.State)
+	}
+
+	if _, err := Record(root, testNode, PartScreenshot, src(t, pngSig+"data"), "", now); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = Stat(root, testNode); st.State != "hit" || st.Deep {
+		t.Errorf("metadata+screenshot: %+v", st)
+	}
+
+	Record(root, testNode, PartVariables, src(t, "{}"), "", now)
+	Record(root, testNode, PartDesignContext, src(t, "ctx"), "", now)
+	if st, _ = Stat(root, testNode); st.State != "hit" || !st.Deep || len(st.Parts) != 4 {
+		t.Errorf("all parts: %+v", st)
+	}
+
+	if err := os.Remove(filepath.Join(st.Dir, "screenshot.png")); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = Stat(root, testNode)
+	if _, has := st.Parts[PartScreenshot]; st.State != "partial" || has {
+		t.Errorf("after delete: %+v", st)
+	}
+}
+
+func TestRecord_Rejects(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	dir := Dir(root, testNode)
+	cases := map[string]struct {
+		part Part
+		from string
+	}{
+		"missing":   {PartMetadata, filepath.Join(t.TempDir(), "nope")},
+		"empty":     {PartMetadata, src(t, "")},
+		"html shot": {PartScreenshot, src(t, "<html>")},
+	}
+	for name, c := range cases {
+		if _, err := Record(root, testNode, c.part, c.from, "", now); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "manifest.json")); !os.IsNotExist(err) {
+			t.Errorf("%s: manifest exists (%v)", name, err)
+		}
+	}
+}
+
+func TestRecord_ScreenshotAndUpdate(t *testing.T) {
+	root := t.TempDir()
+	t1 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.FixedZone("x", 7*3600))
+	t2 := t1.Add(time.Hour)
+	shot := pngSig + "pixels"
+
+	m, err := Record(root, testNode, PartScreenshot, src(t, shot), "acct@example.com", t1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(Dir(root, testNode), "screenshot.png"))
+	if string(got) != shot {
+		t.Errorf("file content mismatch")
+	}
+	pi := m.Parts[PartScreenshot]
+	if pi.Bytes != int64(len(shot)) || pi.FetchedAt != "2026-12-03T03:00:00Z" {
+		t.Errorf("part info %+v", pi)
+	}
+
+	m, err = Record(root, testNode, PartMetadata, src(t, "<new/>"), "", t2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Parts[PartScreenshot] != pi {
+		t.Errorf("screenshot changed: %+v", m.Parts[PartScreenshot])
+	}
+	if m.Parts[PartMetadata].FetchedAt != "2026-12-03T04:00:00Z" || m.Parts[PartMetadata].Bytes != 6 {
+		t.Errorf("metadata info %+v", m.Parts[PartMetadata])
+	}
+	if m.Account != "acct@example.com" {
+		t.Errorf("account = %q", m.Account)
+	}
+	if m.FileKey != "KEY" || m.NodeID != "1:2" || m.Link != testNode.Link {
+		t.Errorf("manifest ids %+v", m)
+	}
+	st, _ := Stat(root, testNode)
+	if st.Account != "acct@example.com" {
+		t.Errorf("Stat account = %q", st.Account)
+	}
+}
