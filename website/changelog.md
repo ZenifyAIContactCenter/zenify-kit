@@ -13,6 +13,7 @@ Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIConta
 *2026-12-04*
 
 - **Mở env devbox từ laptop:** Traefik trên devbox giờ nghe cổng 80/443 của mọi địa chỉ, nên máy trong LAN gọi được env qua IP devbox. `zenify infra up --remote` có thêm bước cuối `laptop` (chạy cả khi `up` lỗi một phần): ghi một block `# BEGIN/END zenify devbox <tên>` vào `/etc/hosts` của laptop, trỏ các host của env (`web.zenify.test`, ...) về IP devbox, và cho laptop tin CA của devbox dưới tên riêng từng devbox. Kho CA chọn theo distro: Arch/Omarchy, Fedora, Debian/Ubuntu. Chrome và mọi profile Firefox được thêm CA khi có `certutil`; trên Debian/Ubuntu bắt buộc có `certutil`. Mật khẩu sudo chỉ hỏi khi có gì cần đổi. Host đã trỏ về devbox khác thì bước dừng và nhắc đặt domain riêng. Chỉ laptop Linux được cấu hình, hệ khác chỉ in các dòng hosts cần thêm tay. Laptop cũng cần cập nhật lên bản này. Xem [Devbox k3s cục bộ](/guides/local-k3s#cai-tu-laptop). ([#444](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/444))
+- **Cache design Figma trên máy:** skill mới `/znf:figma-pull <link…> [--refresh] [--deep]` lấy dữ liệu một node Figma một lần rồi lưu ở `~/.zenify/cache/figma/`; `/cook` và implementer đọc cache trước, chỉ gọi `zenify-figma` cho phần còn thiếu, nên chạy lại không tốn lượt gọi Figma. `zenify figma status` cho biết node đã có trong cache chưa (`hit`, `partial`, `miss`). Xem [cook](/workflows/cook). ([#449](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/449))
 
 ## v0.87.0
 
