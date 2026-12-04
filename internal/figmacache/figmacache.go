@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/lock"
 )
 
 // ErrUnsupported marks a link that is not a figma.com design link.
@@ -245,10 +247,8 @@ var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 const MaxRecordBytes = 20 << 20
 
 const (
-	lockName     = ".lock"
 	lockWait     = 5 * time.Second
 	lockRetry    = 50 * time.Millisecond
-	lockStale    = 30 * time.Second
 	tmpStaleAge  = 10 * time.Minute
 	assetURLMark = "<figma-asset-url-removed>"
 )
@@ -256,76 +256,81 @@ const (
 // assetURLRe matches the short-lived asset URLs get_design_context returns.
 var assetURLRe = regexp.MustCompile("https?://[^\\s\"'`()<>\\[\\],;]*figma\\.com/api/mcp/asset/[^\\s\"'`()<>\\[\\],;]*")
 
-// tempRoots are the symlink-resolved directories --from may live under:
-// os.TempDir() and, outside Windows, /tmp.
-func tempRoots() []string {
+// tempRoots are the directories --from may live under: os.TempDir() and,
+// outside Windows, /tmp. Each comes in its given and its symlink-resolved
+// form (on macOS /tmp is /private/tmp and $TMPDIR is under /private/var).
+func tempRoots() [][2]string {
 	cands := []string{os.TempDir()}
 	if runtime.GOOS != "windows" {
 		cands = append(cands, "/tmp")
 	}
-	var roots []string
+	var roots [][2]string
 	for _, c := range cands {
 		if r, err := filepath.EvalSymlinks(c); err == nil {
-			roots = append(roots, r)
+			roots = append(roots, [2]string{filepath.Clean(c), r})
 		}
 	}
 	return roots
 }
 
-// underRoots reports whether dir is one of roots or inside one. Both sides
-// must already be absolute and symlink-resolved.
-func underRoots(dir string, roots []string) bool {
-	for _, r := range roots {
-		rel, err := filepath.Rel(r, dir)
-		if err != nil {
-			continue
-		}
-		if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
-			return true
-		}
+// relUnder returns path relative to root when path is inside root (not root
+// itself). Both must be absolute and clean.
+func relUnder(path, root string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
 	}
-	return false
+	return rel, true
 }
 
-// readSource reads the --from file: a regular file (not a symlink) whose
-// fully resolved path is under a temp directory, at most MaxRecordBytes. The
-// resolved path is the one checked, stat'ed and opened, so a directory symlink
-// swapped in after the check cannot redirect the read.
+// readSource reads the --from file: a regular file (not a symlink) inside a
+// temp directory, at most MaxRecordBytes. The file is opened through an
+// os.Root on the temp directory, so no symlink or ".." along the path can
+// lead the read outside it, even if a directory is swapped after a check.
 func readSource(from string) ([]byte, error) {
 	abs, err := filepath.Abs(from)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", from, err)
 	}
-	if li, err := os.Lstat(abs); err != nil {
-		return nil, fmt.Errorf("read %s: %w", from, err)
-	} else if li.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%s is a symlink: --from must be a regular file", from)
+	rootDir, rel := "", ""
+	for _, r := range tempRoots() {
+		if x, ok := relUnder(abs, r[0]); ok {
+			rootDir, rel = r[1], x
+			break
+		}
+		if x, ok := relUnder(abs, r[1]); ok {
+			rootDir, rel = r[1], x
+			break
+		}
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", from, err)
-	}
-	if !underRoots(filepath.Dir(resolved), tempRoots()) {
+	if rootDir == "" {
 		return nil, fmt.Errorf("%s is outside the temp directory: --from must be a file under $TMPDIR or /tmp", from)
 	}
-	li, err := os.Lstat(resolved)
+	root, err := os.OpenRoot(rootDir)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", from, err)
 	}
-	if !li.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", from)
+	defer root.Close()
+	if li, err := root.Lstat(rel); err == nil && li.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%s is a symlink: --from must be a regular file", from)
 	}
-	if li.Size() > MaxRecordBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes", from, MaxRecordBytes)
-	}
-	f, err := os.Open(resolved)
-	if err != nil {
+	f, err := root.Open(rel)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read %s: %w", from, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s is outside the temp directory or unreadable: %w", from, err)
 	}
 	defer f.Close()
 	fi, err := f.Stat()
-	if err != nil || !os.SameFile(li, fi) {
-		return nil, fmt.Errorf("%s changed while reading", from)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", from, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", from)
+	}
+	if fi.Size() > MaxRecordBytes {
+		return nil, fmt.Errorf("%s is larger than %d bytes", from, MaxRecordBytes)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxRecordBytes+1))
 	if err != nil {
@@ -360,44 +365,21 @@ func checkContent(p Part, from string, data []byte) error {
 	return nil
 }
 
-// lock takes <dir>/.lock, waiting up to lockWait and breaking a lock older
-// than lockStale. The returned func releases it.
-func lock(dir string) (func(), error) {
-	path := filepath.Join(dir, lockName)
+// lockNode takes the node directory lock (internal/lock, .zenify.lock),
+// retrying every lockRetry while another process holds it, up to lockWait.
+func lockNode(dir string, now time.Time) (*lock.Handle, error) {
+	host, _ := os.Hostname()
 	deadline := time.Now().Add(lockWait)
 	for {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		h, err := lock.Acquire(dir, os.Getpid(), host, now.Unix())
 		if err == nil {
-			f.Close()
-			return func() { os.Remove(path) }, nil
+			return h, nil
 		}
-		if !errors.Is(err, os.ErrExist) {
+		if !errors.Is(err, lock.ErrHeld) || time.Now().After(deadline) {
 			return nil, fmt.Errorf("lock %s: %w", dir, err)
-		}
-		if fi, serr := os.Lstat(path); serr == nil && time.Since(fi.ModTime()) > lockStale {
-			breakStaleLock(path, fi)
-			continue
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("cache %s is locked by another record (stale lock: remove %s)", dir, path)
 		}
 		time.Sleep(lockRetry)
 	}
-}
-
-// breakStaleLock moves the stale lock seen as fi to a unique name and removes
-// it there. Rename is atomic, so only one waiter takes a given lock file; if
-// the file it took is not the stale one (another process locked in between),
-// it is linked back to path when path is still free and left alone otherwise.
-func breakStaleLock(path string, fi os.FileInfo) {
-	stale := fmt.Sprintf("%s.stale-%d-%d", path, os.Getpid(), time.Now().UnixNano())
-	if err := os.Rename(path, stale); err != nil {
-		return
-	}
-	if got, err := os.Lstat(stale); err == nil && !os.SameFile(fi, got) {
-		_ = os.Link(stale, path)
-	}
-	os.Remove(stale)
 }
 
 // removeStaleTemps deletes .tmp-* files a crashed writeAtomic left behind.
@@ -435,11 +417,11 @@ func Record(root string, n Node, p Part, from, account string, now time.Time) (M
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Manifest{}, fmt.Errorf("create %s: %w", dir, err)
 	}
-	unlock, err := lock(dir)
+	h, err := lockNode(dir, now)
 	if err != nil {
 		return Manifest{}, err
 	}
-	defer unlock()
+	defer h.Release()
 	removeStaleTemps(dir)
 	m, err := readManifest(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

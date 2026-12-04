@@ -149,30 +149,30 @@ func TestStat(t *testing.T) {
 }
 
 func TestRecord_Rejects(t *testing.T) {
-	root := t.TempDir()
-	now := time.Now()
-	dir := Dir(root, testNode)
 	cases := map[string]struct {
 		part Part
-		from string
+		from func(t *testing.T) string
 	}{
-		"missing":        {PartMetadata, filepath.Join(t.TempDir(), "nope")},
-		"empty":          {PartMetadata, src(t, "")},
-		"html shot":      {PartScreenshot, src(t, "<html>")},
-		"json metadata":  {PartMetadata, src(t, `{"a":1}`)},
-		"bad variables":  {PartVariables, src(t, "not json")},
-		"binary context": {PartDesignContext, src(t, "\xff\xfe\x00bad")},
-		"directory":      {PartMetadata, t.TempDir()},
-		"outside temp":   {PartMetadata, outsideFile(t)},
-		"symlink":        {PartMetadata, symlinkTo(t, src(t, "<x/>"))},
+		"missing":        {PartMetadata, func(t *testing.T) string { return filepath.Join(t.TempDir(), "nope") }},
+		"empty":          {PartMetadata, func(t *testing.T) string { return src(t, "") }},
+		"html shot":      {PartScreenshot, func(t *testing.T) string { return src(t, "<html>") }},
+		"json metadata":  {PartMetadata, func(t *testing.T) string { return src(t, `{"a":1}`) }},
+		"bad variables":  {PartVariables, func(t *testing.T) string { return src(t, "not json") }},
+		"binary context": {PartDesignContext, func(t *testing.T) string { return src(t, "\xff\xfe\x00bad") }},
+		"directory":      {PartMetadata, func(t *testing.T) string { return t.TempDir() }},
+		"outside temp":   {PartMetadata, outsideFile},
+		"symlink":        {PartMetadata, func(t *testing.T) string { return symlinkTo(t, src(t, "<x/>")) }},
 	}
 	for name, c := range cases {
-		if _, err := Record(root, testNode, c.part, c.from, "", now); err == nil {
-			t.Errorf("%s: want error", name)
-		}
-		if _, err := os.Stat(filepath.Join(dir, "manifest.json")); !os.IsNotExist(err) {
-			t.Errorf("%s: manifest exists (%v)", name, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			if _, err := Record(root, testNode, c.part, c.from(t), "", time.Now()); err == nil {
+				t.Error("want error")
+			}
+			if _, err := os.Stat(filepath.Join(Dir(root, testNode), "manifest.json")); !os.IsNotExist(err) {
+				t.Errorf("manifest exists (%v)", err)
+			}
+		})
 	}
 }
 
@@ -273,8 +273,13 @@ func outsideFile(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir, _ := filepath.EvalSymlinks(filepath.Dir(p)); underRoots(dir, tempRoots()) {
-		t.Skip("package directory is under the temp directory")
+	for _, r := range tempRoots() {
+		if _, in := relUnder(p, r[0]); in {
+			t.Skip("package directory is under the temp directory")
+		}
+		if _, in := relUnder(p, r[1]); in {
+			t.Skip("package directory is under the temp directory")
+		}
 	}
 	return p
 }
@@ -288,20 +293,18 @@ func symlinkTo(t *testing.T, target string) string {
 	return link
 }
 
-func TestUnderRoots(t *testing.T) {
+func TestRelUnder(t *testing.T) {
 	sep := string(filepath.Separator)
-	roots := []string{sep + filepath.Join("private", "tmp"), sep + filepath.Join("var", "folders", "x")}
-	for dir, want := range map[string]bool{
-		sep + filepath.Join("private", "tmp"):              true,
-		sep + filepath.Join("private", "tmp", "a", "b"):    true,
-		sep + filepath.Join("var", "folders", "x", "T"):    true,
-		sep + filepath.Join("private", "tmpx"):             false,
-		sep + filepath.Join("Users", "me", ".ssh"):         false,
-		sep + filepath.Join("Users", "me", ".zenify"):      false,
-		sep + filepath.Join("private", "tmp", "..", "etc"): false,
+	root := sep + filepath.Join("private", "tmp")
+	for path, want := range map[string]bool{
+		root:                                   false,
+		filepath.Join(root, "a", "b"):          true,
+		sep + filepath.Join("private", "tmpx"): false,
+		sep + filepath.Join("Users", "me", ".ssh"): false,
+		filepath.Join(root, "..", "etc"):           false,
 	} {
-		if got := underRoots(filepath.Clean(dir), roots); got != want {
-			t.Errorf("underRoots(%q) = %v, want %v", dir, got, want)
+		if _, got := relUnder(filepath.Clean(path), root); got != want {
+			t.Errorf("relUnder(%q) = %v, want %v", path, got, want)
 		}
 	}
 }
@@ -320,9 +323,6 @@ func TestRecord_FileModes(t *testing.T) {
 		if err != nil || fi.Mode().Perm() != want {
 			t.Errorf("%q mode = %v, %v; want %v", name, fi.Mode().Perm(), err, want)
 		}
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".lock")); !os.IsNotExist(err) {
-		t.Errorf("lock not released: %v", err)
 	}
 }
 
@@ -396,26 +396,6 @@ func TestRecord_Concurrent(t *testing.T) {
 	}
 }
 
-func TestLock_StaleRemoved(t *testing.T) {
-	dir := t.TempDir()
-	lp := filepath.Join(dir, ".lock")
-	if err := os.WriteFile(lp, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-time.Minute)
-	if err := os.Chtimes(lp, old, old); err != nil {
-		t.Fatal(err)
-	}
-	unlock, err := lock(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlock()
-	if _, err := os.Stat(lp); !os.IsNotExist(err) {
-		t.Errorf("lock not released: %v", err)
-	}
-}
-
 func TestRecord_RemovesStaleTemps(t *testing.T) {
 	root := t.TempDir()
 	dir := Dir(root, testNode)
@@ -451,31 +431,5 @@ func TestRecord_RejectsSymlinkedDirOutsideTemp(t *testing.T) {
 	}
 	if _, err := Record(t.TempDir(), testNode, PartMetadata, filepath.Join(link, "figmacache_test.go"), "", time.Now()); err == nil || !strings.Contains(err.Error(), "outside the temp directory") {
 		t.Errorf("symlinked dir err = %v, want outside the temp directory", err)
-	}
-}
-
-func TestLock_FreshLockKept(t *testing.T) {
-	dir := t.TempDir()
-	lp := filepath.Join(dir, ".lock")
-	if err := os.WriteFile(lp, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-time.Minute)
-	if err := os.Chtimes(lp, old, old); err != nil {
-		t.Fatal(err)
-	}
-	staleInfo, _ := os.Lstat(lp)
-	// Another process breaks the stale lock and takes a fresh one before this
-	// waiter acts on the stale info it saw.
-	os.Remove(lp)
-	if err := os.WriteFile(lp, []byte("fresh"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	breakStaleLock(lp, staleInfo)
-	if b, err := os.ReadFile(lp); err != nil || string(b) != "fresh" {
-		t.Errorf("fresh lock lost: %q, %v", b, err)
-	}
-	if m, _ := filepath.Glob(lp + ".stale-*"); len(m) != 0 {
-		t.Errorf("stale files left: %v", m)
 	}
 }
