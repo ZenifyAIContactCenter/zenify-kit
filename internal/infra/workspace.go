@@ -139,16 +139,33 @@ func LoadWorkspace(path string) (Workspace, error) {
 	if err != nil {
 		return Workspace{}, fmt.Errorf("infra: read %s: %w", path, err)
 	}
+	return ParseWorkspace(b, path)
+}
+
+// ParseWorkspace decodes and validates infra.json content; name labels errors.
+func ParseWorkspace(b []byte, name string) (Workspace, error) {
 	var w Workspace
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&w); err != nil {
-		return Workspace{}, fmt.Errorf("infra: parse %s: %w", path, err)
+		return Workspace{}, fmt.Errorf("infra: parse %s: %w", name, err)
 	}
 	if err := w.validate(); err != nil {
-		return Workspace{}, fmt.Errorf("infra: %s: %w", path, err)
+		return Workspace{}, fmt.Errorf("infra: %s: %w", name, err)
 	}
 	return w, nil
+}
+
+// SecretIDs lists every build secret id the workspace declares, required or
+// optional, sorted and without duplicates.
+func (w Workspace) SecretIDs() []string {
+	var ids []string
+	for _, b := range w.Builds {
+		ids = append(append(ids, b.Secrets...), b.OptionalSecrets...)
+	}
+	ids = append(ids, w.Scan.OptionalSecrets...)
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 // infra.json lives in a team-shared store: every value is validated before it
