@@ -196,7 +196,7 @@ const manifestName = "manifest.json"
 // empty one: Stat reports a miss and Record replaces it with a fresh manifest.
 func readManifest(dir string) (Manifest, error) {
 	var m Manifest
-	data, err := os.ReadFile(filepath.Join(dir, manifestName))
+	data, err := os.ReadFile(filepath.Join(dir, manifestName)) //nolint:gosec // G304 -- dir is Dir(root, n): fileKey and nodeId pass ParseLink's allowlist, so the path stays inside the cache root
 	if err != nil {
 		return m, err
 	}
