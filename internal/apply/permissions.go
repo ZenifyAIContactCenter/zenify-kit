@@ -29,7 +29,8 @@ import (
 //
 // `zenify figma *` (status|record) only reads and writes the local Figma node
 // cache under ~/.zenify/cache/figma and never touches the network, so it is
-// pre-allowed.
+// pre-allowed. `record --from` only accepts a regular, non-symlink file under
+// the temp directory whose content matches the part.
 //
 // zenify-figma does NOT get a wildcard: the official Figma MCP has write tools
 // (use_figma, upload_assets, send_code_to_figma, generate_*, create_new_file, ...),

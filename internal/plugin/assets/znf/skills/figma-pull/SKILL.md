@@ -2,7 +2,7 @@
 name: figma-pull
 description: Pull Figma nodes into the local design cache so later reads skip the Figma server. Use when the user runs /znf:figma-pull, asks to cache, pre-fetch or refresh a Figma design, or wants the deep parts (variables, design context) stored before implementing.
 argument-hint: "<figma-link…> [--refresh] [--deep]"
-allowed-tools: Read Bash(zenify figma *) Bash(curl -f -L -o *)
+allowed-tools: Read Bash(zenify figma *)
 ---
 
 Fills the cache described in `_shared/figma-design.md` (section Cache): read that file first; it defines the
@@ -15,8 +15,9 @@ parts, the cache directory and the server rules this skill follows.
   stale is left behind.
 - `--deep`: also fetch the deep parts (`variables`, `design-context`).
 
-Only `figma.com/design` links with a `node-id` can be cached. Any other link (board, make, slides, spec, no
-`node-id`): report it as "not cacheable" and drop it from the run.
+Only `figma.com/design` links with a plain `node-id` (`<n>-<n>`) can be cached. Any other link (board, make,
+slides, spec, no `node-id`, an instance or text node whose `node-id` starts with `I` or `T` or carries `;`):
+report it as "not cacheable" and drop it from the run; such links are read from the server as before.
 
 ## Step 2: Status and plan
 
@@ -46,9 +47,12 @@ Find the `zenify-figma` tools (`harness-tools.md`). Then, per fileKey with somet
 | `metadata` | `get_metadata` | `<node>.metadata.xml` |
 | `screenshot` | `get_screenshot`, then `curl -f -L -o <scratchpad>/<node>.png '<url>'` (URL single-quoted) | `<node>.png` |
 | `variables` | `get_variable_defs` | `<node>.variables.json` |
-| `design-context` | read the `figma-design-to-code` guide (Deep read step 2), then `get_design_context` with `skillNames: "resource:figma-design-to-code"` | `<node>.design-context.md` |
+| `design-context` | `get_design_context` with `skillNames: "resource:figma-design-to-code"` | `<node>.design-context.md` |
 
 `<node>` is the nodeId with `:` changed to `-`.
+
+- Read the `figma-design-to-code` guide (Deep read step 2) once per run, before the first
+  `get_design_context`, and reuse it for every node.
 
 - A large node (section/page) makes `get_metadata` exceed the output limit and the output is saved to a file:
   keep only the level-1 children (opening tags indented exactly 2 spaces) and write those to the scratchpad

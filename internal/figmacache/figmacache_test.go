@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -14,10 +16,8 @@ const pngSig = "\x89PNG\r\n\x1a\n"
 
 func TestParseLink(t *testing.T) {
 	ok := []struct{ link, key, node string }{
-		{"https://www.figma.com/design/NrdaarYfZ9ZwXqLEempVlI/Zenify_Pro?node-id=25674-15992&t=x", "NrdaarYfZ9ZwXqLEempVlI", "25674:15992"},
+		{"https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Design?node-id=25674-15992&t=x", "AbCdEfGhIjKlMnOpQrStUv", "25674:15992"},
 		{"https://www.figma.com/design/AAAAAAAAAAAAAAAAAAAAAA/branch/BBBBBBBBBBBBBBBBBBBBBB/X?node-id=1-2", "BBBBBBBBBBBBBBBBBBBBBB", "1:2"},
-		{"https://www.figma.com/design/KEY/X?node-id=I12-34;5-6", "KEY", "I12:34;5:6"},
-		{"https://www.figma.com/design/KEY/X?node-id=I12-34%3B5-6", "KEY", "I12:34;5:6"},
 	}
 	for _, c := range ok {
 		n, err := ParseLink(c.link)
@@ -35,12 +35,20 @@ func TestParseLink(t *testing.T) {
 		"https://www.figma.com/slides/KEY/X?node-id=1-2",
 		"https://www.figma.com/spec/KEY/X?node-id=1-2",
 		"https://example.com/x",
+		"https://www.figma.com/design/KEY/X?node-id=I12-34;5-6",
+		"https://www.figma.com/design/KEY/X?node-id=I12-34%3B5-6",
+		"https://www.figma.com/design/KEY/X?node-id=I12-34",
+		"https://www.figma.com/design/KEY/X?node-id=T12-34",
+		"https://www.figma.com/design/KEY/X?node-id=12-34;5-6",
 	} {
 		if _, err := ParseLink(l); !errors.Is(err, ErrUnsupported) {
 			t.Errorf("ParseLink(%q) err = %v, want ErrUnsupported", l, err)
 		} else if !strings.Contains(err.Error(), l) {
 			t.Errorf("error %q does not carry link", err)
 		}
+	}
+	if _, err := ParseLink("https://www.figma.com/design/KEY/X?node-id=I12-34"); err == nil || !strings.Contains(err.Error(), "instance or text node, not cacheable") {
+		t.Errorf("instance node err = %v", err)
 	}
 	if _, err := ParseLink("https://www.figma.com/design/KEY/X"); !errors.Is(err, ErrNoNodeID) {
 		t.Errorf("no node-id err = %v, want ErrNoNodeID", err)
@@ -148,9 +156,15 @@ func TestRecord_Rejects(t *testing.T) {
 		part Part
 		from string
 	}{
-		"missing":   {PartMetadata, filepath.Join(t.TempDir(), "nope")},
-		"empty":     {PartMetadata, src(t, "")},
-		"html shot": {PartScreenshot, src(t, "<html>")},
+		"missing":        {PartMetadata, filepath.Join(t.TempDir(), "nope")},
+		"empty":          {PartMetadata, src(t, "")},
+		"html shot":      {PartScreenshot, src(t, "<html>")},
+		"json metadata":  {PartMetadata, src(t, `{"a":1}`)},
+		"bad variables":  {PartVariables, src(t, "not json")},
+		"binary context": {PartDesignContext, src(t, "\xff\xfe\x00bad")},
+		"directory":      {PartMetadata, t.TempDir()},
+		"outside temp":   {PartMetadata, outsideFile(t)},
+		"symlink":        {PartMetadata, symlinkTo(t, src(t, "<x/>"))},
 	}
 	for name, c := range cases {
 		if _, err := Record(root, testNode, c.part, c.from, "", now); err == nil {
@@ -239,7 +253,7 @@ func TestPartUnknown(t *testing.T) {
 	if _, err := Record(root, testNode, Part("../evil"), src(t, "x"), "", time.Now()); err == nil {
 		t.Error("Record unknown part want error")
 	}
-	if _, err := Record(root, testNode, PartMetadata, src(t, "x"), "", time.Now()); err != nil {
+	if _, err := Record(root, testNode, PartMetadata, src(t, "<x/>"), "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	mp := filepath.Join(Dir(root, testNode), "manifest.json")
@@ -249,5 +263,173 @@ func TestPartUnknown(t *testing.T) {
 	st, err := Stat(root, testNode)
 	if err != nil || len(st.Parts) != 1 {
 		t.Errorf("Stat = %+v, %v; want bogus part skipped", st, err)
+	}
+}
+
+// outsideFile is a regular file outside every temp directory: this test file.
+func outsideFile(t *testing.T) string {
+	t.Helper()
+	p, err := filepath.Abs("figmacache_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, _ := filepath.EvalSymlinks(filepath.Dir(p)); underRoots(dir, tempRoots()) {
+		t.Skip("package directory is under the temp directory")
+	}
+	return p
+}
+
+func symlinkTo(t *testing.T, target string) string {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	return link
+}
+
+func TestUnderRoots(t *testing.T) {
+	sep := string(filepath.Separator)
+	roots := []string{sep + filepath.Join("private", "tmp"), sep + filepath.Join("var", "folders", "x")}
+	for dir, want := range map[string]bool{
+		sep + filepath.Join("private", "tmp"):              true,
+		sep + filepath.Join("private", "tmp", "a", "b"):    true,
+		sep + filepath.Join("var", "folders", "x", "T"):    true,
+		sep + filepath.Join("private", "tmpx"):             false,
+		sep + filepath.Join("Users", "me", ".ssh"):         false,
+		sep + filepath.Join("Users", "me", ".zenify"):      false,
+		sep + filepath.Join("private", "tmp", "..", "etc"): false,
+	} {
+		if got := underRoots(filepath.Clean(dir), roots); got != want {
+			t.Errorf("underRoots(%q) = %v, want %v", dir, got, want)
+		}
+	}
+}
+
+func TestRecord_FileModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix modes")
+	}
+	root := t.TempDir()
+	if _, err := Record(root, testNode, PartMetadata, src(t, "<x/>"), "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	dir := Dir(root, testNode)
+	for name, want := range map[string]os.FileMode{"": 0o700, "metadata.xml": 0o600, "manifest.json": 0o600} {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%q mode = %v, %v; want %v", name, fi.Mode().Perm(), err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".lock")); !os.IsNotExist(err) {
+		t.Errorf("lock not released: %v", err)
+	}
+}
+
+func TestRecord_StripsAssetURLs(t *testing.T) {
+	root := t.TempDir()
+	in := "img src=\"https://www.figma.com/api/mcp/asset/abc-123\" and (http://figma.com/api/mcp/asset/x?y=1) keep https://example.com/a"
+	if _, err := Record(root, testNode, PartDesignContext, src(t, in), "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(Dir(root, testNode), "design-context.md"))
+	want := "img src=\"<figma-asset-url-removed>\" and (<figma-asset-url-removed>) keep https://example.com/a"
+	if string(got) != want {
+		t.Errorf("design-context = %q, want %q", got, want)
+	}
+}
+
+func TestCorruptManifest(t *testing.T) {
+	root := t.TempDir()
+	dir := Dir(root, testNode)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Stat(root, testNode)
+	if err != nil || st.State != "miss" {
+		t.Fatalf("Stat corrupt = %+v, %v; want miss", st, err)
+	}
+	m, err := Record(root, testNode, PartMetadata, src(t, "<x/>"), "", time.Now())
+	if err != nil || len(m.Parts) != 1 {
+		t.Fatalf("Record over corrupt = %+v, %v", m, err)
+	}
+	if st, _ = Stat(root, testNode); st.State != "partial" {
+		t.Errorf("after record state = %q", st.State)
+	}
+}
+
+func TestRecord_Concurrent(t *testing.T) {
+	root := t.TempDir()
+	meta, shot := src(t, "<x/>"), src(t, pngSig+"p")
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, c := range []struct {
+		p    Part
+		from string
+	}{{PartMetadata, meta}, {PartScreenshot, shot}} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = Record(root, testNode, c.p, c.from, "", time.Now())
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st, _ := Stat(root, testNode); st.State != "hit" {
+		t.Errorf("concurrent parts lost: %+v", st)
+	}
+}
+
+func TestLock_StaleRemoved(t *testing.T) {
+	dir := t.TempDir()
+	lp := filepath.Join(dir, ".lock")
+	if err := os.WriteFile(lp, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(lp, old, old); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if _, err := os.Stat(lp); !os.IsNotExist(err) {
+		t.Errorf("lock not released: %v", err)
+	}
+}
+
+func TestRecord_RemovesStaleTemps(t *testing.T) {
+	root := t.TempDir()
+	dir := Dir(root, testNode)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oldTmp, newTmp := filepath.Join(dir, ".tmp-old"), filepath.Join(dir, ".tmp-new")
+	for _, p := range []string{oldTmp, newTmp} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(oldTmp, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Record(root, testNode, PartMetadata, src(t, "<x/>"), "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(oldTmp); !os.IsNotExist(err) {
+		t.Errorf("stale temp kept: %v", err)
+	}
+	if _, err := os.Stat(newTmp); err != nil {
+		t.Errorf("fresh temp removed: %v", err)
 	}
 }
