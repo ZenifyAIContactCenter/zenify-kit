@@ -503,11 +503,11 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 		upScript = "set -a; . " + f + "; rm -f " + f + "; set +a; " + upScript
 	}
 	code, err := interactive(upScript)
+	if secretsFile != "" && (err != nil || code != 0) {
+		// ssh may have failed before the script that removes it ran (exit 255 is a code, not an error)
+		_, _ = remote(nil, "rm -f "+shellQuote(secretsFile))
+	}
 	if err != nil {
-		if secretsFile != "" {
-			// ssh never ran the script that removes it
-			_, _ = remote(nil, "rm -f "+shellQuote(secretsFile))
-		}
 		return fail("up", err)
 	}
 	// laptop: also after a partial up, whose deployed apps are worth reaching
@@ -653,15 +653,25 @@ func (d infraDeps) forwardBuildSecrets(out io.Writer, remote func(io.Reader, str
 		fmt.Fprintf(out, "build-secrets skip (%v)\n", err)
 		return "", nil
 	}
+	// the local store is read only for a key the env lacks, as `up --local` does
 	var store *devenv.File
-	if d.workspace != nil {
-		if local, ok, werr := d.workspace(); werr == nil && ok {
-			if store, err = devenv.Load(devenv.Path(local)); err != nil {
-				return "", fmt.Errorf("read the local kit env store: %w", err)
+	storeRead := false
+	lookup := func(key string) (string, error) {
+		if v := os.Getenv(key); v != "" {
+			return v, nil
+		}
+		if !storeRead && d.workspace != nil {
+			storeRead = true
+			if local, ok, werr := d.workspace(); werr == nil && ok {
+				f, lerr := devenv.Load(devenv.Path(local))
+				if lerr != nil {
+					return "", fmt.Errorf("read the local kit env store: %w", lerr)
+				}
+				store = f
 			}
 		}
+		return devenv.Lookup(func(string) string { return "" }, store)(key), nil
 	}
-	lookup := devenv.Lookup(os.Getenv, store)
 	var lines, sent, missing []string
 	for _, id := range spec.SecretIDs() {
 		if id == "npm_token" {
@@ -672,7 +682,10 @@ func (d infraDeps) forwardBuildSecrets(out io.Writer, remote func(io.Reader, str
 			missing = append(missing, key)
 			continue
 		}
-		v := lookup(key)
+		v, err := lookup(key)
+		if err != nil {
+			return "", err
+		}
 		// a sourced KEY='value' file holds one line per key
 		if v == "" || strings.ContainsAny(v, "\r\n") {
 			missing = append(missing, key)
@@ -688,7 +701,7 @@ func (d infraDeps) forwardBuildSecrets(out io.Writer, remote func(io.Reader, str
 		fmt.Fprintln(out, "build-secrets skip")
 		return "", nil
 	}
-	p, err := remote(strings.NewReader(strings.Join(lines, "\n")+"\n"), `umask 077 && f=$(mktemp) && cat > "$f" && printf '%s\n' "$f"`)
+	p, err := remote(strings.NewReader(strings.Join(lines, "\n")+"\n"), `umask 077 && f=$(mktemp) && { cat > "$f" && printf '%s\n' "$f" || { rm -f "$f"; exit 1; }; }`)
 	if err != nil {
 		return "", fmt.Errorf("upload: %w", err)
 	}

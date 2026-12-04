@@ -379,15 +379,22 @@ func TestRemoteUp_BuildSecretsRemovedWhenUpCannotStart(t *testing.T) {
 		remoteRule{match: `cat "$s/.config/infra.json"`, out: devboxInfraJSON},
 		remoteRule{match: "mktemp", out: "/tmp/tmp.abc\n"},
 	)
-	rr.d.remote.interactive = func(context.Context, string, ...string) (int, error) {
-		return -1, errors.New("ssh: connection reset")
-	}
-	if _, _, err := rr.up("box", "", "", "", nil, false); err == nil {
-		t.Fatal("want the up error")
-	}
-	calls := rr.runner.joined()
-	if last := calls[len(calls)-1]; !strings.HasSuffix(last, "rm -f /tmp/tmp.abc") {
-		t.Errorf("last remote call = %s, want the secrets file removed", last)
+	for _, fail := range []struct {
+		code int
+		err  error
+	}{{-1, errors.New("ssh: connection reset")}, {255, nil}} {
+		rr.d.remote.interactive = func(context.Context, string, ...string) (int, error) { return fail.code, fail.err }
+		rr.runner.calls = nil
+		if _, _, err := rr.up("box", "", "", "", nil, false); err == nil {
+			t.Fatalf("%d/%v: want the up error", fail.code, fail.err)
+		}
+		var removed bool
+		for _, c := range rr.runner.joined() {
+			removed = removed || strings.HasSuffix(c, "rm -f /tmp/tmp.abc")
+		}
+		if !removed {
+			t.Errorf("%d/%v: secrets file not removed", fail.code, fail.err)
+		}
 	}
 }
 
