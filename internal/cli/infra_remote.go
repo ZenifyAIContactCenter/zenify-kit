@@ -11,12 +11,14 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"golang.org/x/term"
 
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/devenv"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/device"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
@@ -481,9 +483,31 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 		done("workspace", "changed")
 	}
 
-	// up
-	code, err := interactive(shellQuote(zen) + upArgs)
+	// build-secrets: the devbox store may hold a stale value (2026-12-03, npm 401)
+	if ws, flagDir, err = probeWorkspace(); err != nil {
+		return fail("build-secrets", err)
+	}
+	if ws == "" {
+		ws = flagDir // the workspace onboarding just created
+	}
+	secretsFile, err := d.forwardBuildSecrets(out, remote, ws)
 	if err != nil {
+		return fail("build-secrets", err)
+	}
+
+	// up
+	upScript := shellQuote(zen) + upArgs
+	if secretsFile != "" {
+		// process env wins over the devbox store in `up --local`; the file goes before up runs
+		f := shellQuote(secretsFile)
+		upScript = "set -a; . " + f + "; rm -f " + f + "; set +a; " + upScript
+	}
+	code, err := interactive(upScript)
+	if err != nil {
+		if secretsFile != "" {
+			// ssh never ran the script that removes it
+			_, _ = remote(nil, "rm -f "+shellQuote(secretsFile))
+		}
 		return fail("up", err)
 	}
 	// laptop: also after a partial up, whose deployed apps are worth reaching
@@ -604,6 +628,76 @@ func devboxIP(host string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s has no IPv4 address for /etc/hosts: save the devbox by IP", host)
+}
+
+// envNameRe is a shell variable name; a sourced line with any other key runs as a command.
+var envNameRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+
+// forwardBuildSecrets copies the build secrets the devbox infra.json declares,
+// as set on this machine (env, then this workspace's kit env store), into a
+// 0600 file on the devbox through ssh stdin, never argv, and returns its path;
+// "" when none is set here. npm_token is left out: the devbox falls back to its
+// own gh. A secret not set here (or not one line) is named and the devbox keeps
+// its own value; an unreadable devbox infra.json skips the step the same way.
+func (d infraDeps) forwardBuildSecrets(out io.Writer, remote func(io.Reader, string) ([]byte, error), ws string) (string, error) {
+	if ws == "" {
+		return "", errors.New("the devbox has no workspace to read infra.json from")
+	}
+	b, err := remote(nil, infraJSONProbe(ws)+` && cat "$s/.config/infra.json"`)
+	if err != nil {
+		return "", fmt.Errorf("read the devbox infra.json: %w", err)
+	}
+	// a devbox on another kit version may hold fields this one rejects: its own secrets still work
+	spec, err := infra.ParseWorkspace(b, "the devbox infra.json")
+	if err != nil {
+		fmt.Fprintf(out, "build-secrets skip (%v)\n", err)
+		return "", nil
+	}
+	var store *devenv.File
+	if d.workspace != nil {
+		if local, ok, werr := d.workspace(); werr == nil && ok {
+			if store, err = devenv.Load(devenv.Path(local)); err != nil {
+				return "", fmt.Errorf("read the local kit env store: %w", err)
+			}
+		}
+	}
+	lookup := devenv.Lookup(os.Getenv, store)
+	var lines, sent, missing []string
+	for _, id := range spec.SecretIDs() {
+		if id == "npm_token" {
+			continue
+		}
+		key := strings.ToUpper(id)
+		if !envNameRe.MatchString(key) {
+			missing = append(missing, key)
+			continue
+		}
+		v := lookup(key)
+		// a sourced KEY='value' file holds one line per key
+		if v == "" || strings.ContainsAny(v, "\r\n") {
+			missing = append(missing, key)
+			continue
+		}
+		lines = append(lines, key+"="+shellQuote(v))
+		sent = append(sent, key)
+	}
+	if len(missing) > 0 {
+		fmt.Fprintf(out, "build-secrets: not set here (or not one line), the devbox uses its own: %s\n", strings.Join(missing, ", "))
+	}
+	if len(lines) == 0 {
+		fmt.Fprintln(out, "build-secrets skip")
+		return "", nil
+	}
+	p, err := remote(strings.NewReader(strings.Join(lines, "\n")+"\n"), `umask 077 && f=$(mktemp) && cat > "$f" && printf '%s\n' "$f"`)
+	if err != nil {
+		return "", fmt.Errorf("upload: %w", err)
+	}
+	path := strings.TrimSpace(string(p))
+	if path == "" {
+		return "", errors.New("upload: the devbox printed no file path")
+	}
+	fmt.Fprintf(out, "build-secrets forwarded %s\n", strings.Join(sent, ", "))
+	return path, nil
 }
 
 // checkRemoteOS checks the os step output: /etc/os-release plus the

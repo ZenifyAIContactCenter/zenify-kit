@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/devenv"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/device"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
@@ -193,8 +194,15 @@ func satisfiedDevbox() []remoteRule {
 		{match: "gh auth status"},
 		{match: "git@github.com", out: "Hi dev! You've successfully authenticated, but GitHub does not provide shell access.\n"},
 		{match: wsProbeMatch, out: "/home/dev/zenify\n/home/dev/zenify\n"},
+		{match: `cat "$s/.config/infra.json"`, out: noSecretsInfraJSON},
 	}
 }
+
+// noSecretsInfraJSON is a devbox infra.json that declares no build secret.
+const noSecretsInfraJSON = `{"helmRepoURL":"https://github.com/o/helm.git",
+"builds":[{"repo":"seed","context":".","dockerfile":"Dockerfile","image":"seed"},{"repo":"hub","context":".","dockerfile":"Dockerfile","image":"hub"}],
+"envApps":[{"key":"local-env","phase":1,"seed":true},{"key":"hub","phase":2,"repo":"hub","svc":"hub"}],
+"seed":{"repo":"seed","tenant":"b","passwordHint":"seed README","accounts":[{"role":"admin","email":"a@b.c"}]}}`
 
 // wsProbeMatch identifies the workspace probe; its output is the pointer's
 // workspace (empty when none) then the devbox-expanded --remote-workspace.
@@ -269,6 +277,130 @@ func TestRemoteUp_AllSatisfiedSkips(t *testing.T) {
 		if strings.Contains(c, "apt-get") || strings.Contains(c, "install.sh") || strings.Contains(c, "--with-token") || strings.Contains(c, "--apply") {
 			t.Errorf("a satisfied devbox got a change: %s", c)
 		}
+	}
+}
+
+// devboxInfraJSON declares a required secret, two optional ones and npm_token.
+const devboxInfraJSON = `{"helmRepoURL":"https://github.com/o/helm.git",
+"builds":[{"repo":"seed","context":".","dockerfile":"Dockerfile","image":"seed"},{"repo":"hub","context":".","dockerfile":"Dockerfile","image":"hub","secrets":["npm_token","api_key"],"optionalSecrets":["npm_taskforcesh_token"]}],
+"envApps":[{"key":"local-env","phase":1,"seed":true},{"key":"hub","phase":2,"repo":"hub","svc":"hub"}],
+"seed":{"repo":"seed","tenant":"b","passwordHint":"seed README","accounts":[{"role":"admin","email":"a@b.c"}]},
+"scan":{"optionalSecrets":["npm_taskforcesh_token","sentry_token"]}}`
+
+// The devbox store held a stale taskforce token and builds failed with 401
+// (2026-12-03): the value set where `--remote` runs must reach the devbox up.
+func TestRemoteUp_ForwardsBuildSecretsOffArgv(t *testing.T) {
+	t.Setenv("NPM_TASKFORCESH_TOKEN", "tf_SECRET")
+	t.Setenv("API_KEY", "it's_SECRET")
+	t.Setenv("SENTRY_TOKEN", "")
+	t.Setenv("NPM_TOKEN", "npm_LOCAL")
+	rr := newRemoteRun(t, "dev", "",
+		remoteRule{match: `cat "$s/.config/infra.json"`, out: devboxInfraJSON},
+		remoteRule{match: "mktemp", out: "/tmp/tmp.abc\n"},
+	)
+	out, errOut, err := rr.up("box", "", "", "", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var upload *remoteCall
+	for i, c := range rr.runner.calls {
+		j := strings.Join(c.argv, " ")
+		if strings.Contains(j, "SECRET") || strings.Contains(j, "npm_LOCAL") {
+			t.Errorf("secret in argv: %s", j)
+		}
+		if strings.Contains(j, "mktemp") {
+			upload = &rr.runner.calls[i]
+		}
+	}
+	if upload == nil {
+		t.Fatalf("no upload call:\n%s", strings.Join(rr.runner.joined(), "\n"))
+	}
+	if !strings.Contains(upload.argv[len(upload.argv)-1], "umask 077") {
+		t.Errorf("upload file not private: %s", upload.argv[len(upload.argv)-1])
+	}
+	want := "API_KEY='it'\\''s_SECRET'\nNPM_TASKFORCESH_TOKEN=tf_SECRET\n"
+	if upload.stdin != want {
+		t.Errorf("upload stdin = %q, want %q (npm_token stays with the devbox gh)", upload.stdin, want)
+	}
+	up := rr.upCommand(t)
+	if strings.Contains(up, "SECRET") {
+		t.Errorf("secret in up argv: %s", up)
+	}
+	if !strings.Contains(up, ". /tmp/tmp.abc; rm -f /tmp/tmp.abc; set +a; ") || !strings.HasSuffix(up, "/home/dev/.local/bin/zenify infra up --local") {
+		t.Errorf("up does not source then remove the secrets file: %s", up)
+	}
+	if strings.Contains(out+errOut, "SECRET") {
+		t.Fatal("secret printed")
+	}
+	if !strings.Contains(out, "SENTRY_TOKEN") || !strings.Contains(out, "build-secrets forwarded API_KEY, NPM_TASKFORCESH_TOKEN\n") {
+		t.Errorf("out does not name forwarded and missing keys:\n%s", out)
+	}
+}
+
+// A multi-line value is not forwarded (a sourced file holds one line per key)
+// and the store of this machine's workspace fills a key its env lacks.
+func TestRemoteUp_BuildSecretsFromStoreSkipMultiline(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, ".zenify"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(devenv.Path(ws), []byte("NPM_TASKFORCESH_TOKEN=store_SECRET\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NPM_TASKFORCESH_TOKEN", "")
+	t.Setenv("API_KEY", "line1\nline2")
+	rr := newRemoteRun(t, "dev", "",
+		remoteRule{match: `cat "$s/.config/infra.json"`, out: devboxInfraJSON},
+		remoteRule{match: "mktemp", out: "/tmp/tmp.abc\n"},
+	)
+	rr.d.workspace = func() (string, bool, error) { return ws, true, nil }
+	out, _, err := rr.up("box", "", "", "", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdin string
+	for _, c := range rr.runner.calls {
+		if strings.Contains(strings.Join(c.argv, " "), "mktemp") {
+			stdin = c.stdin
+		}
+	}
+	if stdin != "NPM_TASKFORCESH_TOKEN=store_SECRET\n" {
+		t.Errorf("upload stdin = %q", stdin)
+	}
+	if !strings.Contains(out, "API_KEY") || strings.Contains(out, "line1") {
+		t.Errorf("multi-line key not named, or its value printed:\n%s", out)
+	}
+}
+
+// A secrets file the up script never ran on must not stay on the devbox.
+func TestRemoteUp_BuildSecretsRemovedWhenUpCannotStart(t *testing.T) {
+	t.Setenv("NPM_TASKFORCESH_TOKEN", "tf_SECRET")
+	rr := newRemoteRun(t, "dev", "",
+		remoteRule{match: `cat "$s/.config/infra.json"`, out: devboxInfraJSON},
+		remoteRule{match: "mktemp", out: "/tmp/tmp.abc\n"},
+	)
+	rr.d.remote.interactive = func(context.Context, string, ...string) (int, error) {
+		return -1, errors.New("ssh: connection reset")
+	}
+	if _, _, err := rr.up("box", "", "", "", nil, false); err == nil {
+		t.Fatal("want the up error")
+	}
+	calls := rr.runner.joined()
+	if last := calls[len(calls)-1]; !strings.HasSuffix(last, "rm -f /tmp/tmp.abc") {
+		t.Errorf("last remote call = %s, want the secrets file removed", last)
+	}
+}
+
+// A devbox infra.json this kit version cannot parse leaves the devbox its own secrets.
+func TestRemoteUp_BuildSecretsSkipUnparsableSpec(t *testing.T) {
+	t.Setenv("NPM_TASKFORCESH_TOKEN", "tf_SECRET")
+	rr := newRemoteRun(t, "dev", "", remoteRule{match: `cat "$s/.config/infra.json"`, out: `{"newField":1}`})
+	out, _, err := rr.up("box", "", "", "", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "build-secrets skip (") || strings.Contains(rr.upCommand(t), ". ") {
+		t.Errorf("out = %s, up = %s", out, rr.upCommand(t))
 	}
 }
 
@@ -682,7 +814,7 @@ func onboardFailingRun(t *testing.T, found bool, infraJSON error, planState stri
 				return []byte("\n/home/dev/zenify\n"), nil
 			}
 			return []byte("/home/dev/zenify\n/home/dev/zenify\n"), nil
-		case strings.Contains(joined, "infra.json"):
+		case strings.Contains(joined, "infra.json") && !strings.Contains(joined, `cat "$s/.config/infra.json"`):
 			_, _ = inner.Run(ctx, stdin, name, args...)
 			return nil, infraJSON
 		}
