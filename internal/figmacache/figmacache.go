@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -25,7 +26,27 @@ var ErrNoNodeID = errors.New("figma link has no node-id")
 
 // Node identifies one Figma node: the original link, the file (or branch) key
 // and the node id in colon form.
-type Node struct{ Link, FileKey, NodeID string }
+type Node struct {
+	Link    string `json:"link"`
+	FileKey string `json:"file_key"`
+	NodeID  string `json:"node_id"`
+}
+
+var (
+	fileKeyRe = regexp.MustCompile(`^[A-Za-z0-9]{1,128}$`)
+	nodeSegRe = regexp.MustCompile(`^[IT]?[0-9]+:[0-9]+$`)
+)
+
+// validNodeID reports whether every ';'-separated segment looks like a Figma
+// node id, so the id is safe to use as a directory name.
+func validNodeID(id string) bool {
+	for _, seg := range strings.Split(id, ";") {
+		if !nodeSegRe.MatchString(seg) {
+			return false
+		}
+	}
+	return true
+}
 
 // ParseLink extracts the file key and node id from a figma.com/design link.
 // A branch link (/design/<file>/branch/<branch>/...) resolves to the branch key.
@@ -50,8 +71,11 @@ func ParseLink(link string) (Node, error) {
 	if len(segs) >= 4 && segs[2] == "branch" && segs[3] != "" {
 		key = segs[3]
 	}
+	if !fileKeyRe.MatchString(key) {
+		return Node{}, fmt.Errorf("%w: %s", ErrUnsupported, link)
+	}
 	id := nodeIDParam(u.RawQuery)
-	if id == "" {
+	if id == "" || !validNodeID(id) {
 		return Node{}, fmt.Errorf("%w: %s", ErrNoNodeID, link)
 	}
 	return Node{Link: link, FileKey: key, NodeID: id}, nil
@@ -119,6 +143,11 @@ func ParsePart(s string) (Part, error) {
 		return p, nil
 	}
 	return "", fmt.Errorf("unknown figma part %q (want metadata|screenshot|variables|design-context)", s)
+}
+
+func (p Part) known() bool {
+	_, err := ParsePart(string(p))
+	return err == nil
 }
 
 // FileName is the file a part is stored as inside the node directory.
@@ -191,6 +220,9 @@ func Stat(root string, n Node) (Status, error) {
 	}
 	st.Account = m.Account
 	for p, info := range m.Parts {
+		if !p.known() {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(dir, p.FileName())); err == nil {
 			st.Parts[p] = info
 		}
@@ -214,6 +246,9 @@ var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 // Record stores the file at from as the given part of a node and updates the
 // manifest. A non-empty account replaces the recorded one; an empty one keeps it.
 func Record(root string, n Node, p Part, from, account string, now time.Time) (Manifest, error) {
+	if !p.known() {
+		return Manifest{}, fmt.Errorf("unknown figma part %q", string(p))
+	}
 	data, err := os.ReadFile(from)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("read %s: %w", from, err)

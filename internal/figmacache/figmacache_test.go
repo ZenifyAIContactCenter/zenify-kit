@@ -1,6 +1,7 @@
 package figmacache
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -120,8 +121,12 @@ func TestStat(t *testing.T) {
 		t.Errorf("metadata+screenshot: %+v", st)
 	}
 
-	Record(root, testNode, PartVariables, src(t, "{}"), "", now)
-	Record(root, testNode, PartDesignContext, src(t, "ctx"), "", now)
+	if _, err := Record(root, testNode, PartVariables, src(t, "{}"), "", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Record(root, testNode, PartDesignContext, src(t, "ctx"), "", now); err != nil {
+		t.Fatal(err)
+	}
 	if st, _ = Stat(root, testNode); st.State != "hit" || !st.Deep || len(st.Parts) != 4 {
 		t.Errorf("all parts: %+v", st)
 	}
@@ -195,5 +200,54 @@ func TestRecord_ScreenshotAndUpdate(t *testing.T) {
 	st, _ := Stat(root, testNode)
 	if st.Account != "acct@example.com" {
 		t.Errorf("Stat account = %q", st.Account)
+	}
+}
+
+func TestParseLink_RejectsTraversal(t *testing.T) {
+	for _, l := range []string{
+		"https://figma.com/design/../x?node-id=1-2",
+		"https://figma.com/design/%2e%2e/x?node-id=1-2",
+	} {
+		if _, err := ParseLink(l); !errors.Is(err, ErrUnsupported) {
+			t.Errorf("ParseLink(%q) err = %v, want ErrUnsupported", l, err)
+		}
+	}
+	for _, l := range []string{
+		"https://figma.com/design/KEY/x?node-id=..%2F..%2Fx",
+		"https://figma.com/design/KEY/x?node-id=..",
+	} {
+		if _, err := ParseLink(l); !errors.Is(err, ErrNoNodeID) {
+			t.Errorf("ParseLink(%q) err = %v, want ErrNoNodeID", l, err)
+		}
+	}
+}
+
+func TestStatusJSONSnakeCase(t *testing.T) {
+	b, err := json.Marshal(Status{Node: testNode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"file_key":"KEY"`, `"node_id":"1:2"`, `"link":`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s missing %s", b, want)
+		}
+	}
+}
+
+func TestPartUnknown(t *testing.T) {
+	root := t.TempDir()
+	if _, err := Record(root, testNode, Part("../evil"), src(t, "x"), "", time.Now()); err == nil {
+		t.Error("Record unknown part want error")
+	}
+	if _, err := Record(root, testNode, PartMetadata, src(t, "x"), "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	mp := filepath.Join(Dir(root, testNode), "manifest.json")
+	data, _ := os.ReadFile(mp)
+	data = []byte(strings.Replace(string(data), `"metadata": {`, `"bogus": {"fetched_at":"x","bytes":1},"metadata": {`, 1))
+	os.WriteFile(mp, data, 0o644)
+	st, err := Stat(root, testNode)
+	if err != nil || len(st.Parts) != 1 {
+		t.Errorf("Stat = %+v, %v; want bogus part skipped", st, err)
 	}
 }
