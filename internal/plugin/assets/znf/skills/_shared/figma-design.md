@@ -51,7 +51,7 @@ no-`node-id` links are always read from the server.
   one. Do not call `get_design_context` at this step.
 - A large node (section/page) makes `get_metadata` exceed the output limit and the output is saved to a file:
   take only the level-1 children from that file (opening tags indented exactly 2 spaces: id, name, size). Do
-  not read the whole tree.
+  not read the whole tree. Write those level-1 lines to a scratchpad file and record that file as `metadata`.
 - `get_screenshot` returns a short-lived PNG URL, not an image. Download it into the scratchpad with
   `curl -f -L -o <scratchpad>/<node>.png '<url>'` (URL single-quoted), then view the image (`harness-tools.md`). Never copy that URL into a spec or
   plan: Figma treats it as a secret.

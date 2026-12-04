@@ -11,7 +11,8 @@ parts, the cache directory and the server rules this skill follows.
 ## Step 1: Arguments
 
 - One or more figma.com links (required). No link → ask for one and stop.
-- `--refresh`: fetch every part again, even the cached ones.
+- `--refresh`: fetch again both light parts plus every deep part already cached for the node, so nothing
+  stale is left behind.
 - `--deep`: also fetch the deep parts (`variables`, `design-context`).
 
 Only `figma.com/design` links with a `node-id` can be cached. Any other link (board, make, slides, spec, no
@@ -22,10 +23,13 @@ Only `figma.com/design` links with a `node-id` can be cached. Any other link (bo
 Run `zenify figma status --json <link>...`. Not a known command (older kit) → report one line that this kit
 cannot cache Figma data, point at `_shared/figma-design.md` Light read, and stop. An entry with `error` →
 report the link as invalid and drop it.
+Exit code 2 with JSON output means some links were invalid: read the JSON anyway and keep the valid entries.
+Every later step, Step 5 included, runs on the kept links only.
 
 For each remaining node, the parts to fetch:
 
-- `--refresh`: `metadata`, `screenshot`, plus `variables` and `design-context` with `--deep`.
+- `--refresh`: `metadata`, `screenshot`, plus each of `variables`, `design-context` present in `parts`; with
+  `--deep`, both deep parts.
 - Otherwise: each of `metadata`, `screenshot` absent from `parts`; with `--deep`, also `variables`,
   `design-context` absent from `parts`.
 
@@ -35,7 +39,7 @@ case call no `zenify-figma` tool at all, not even `create_session`.
 ## Step 3: Fetch
 
 Find the `zenify-figma` tools (`harness-tools.md`). Then, per fileKey with something to fetch, call
-`create_session` once and reuse its `sessionId` for every call on that file. Per node, only the planned parts:
+`create_session` once with a concise task description (e.g. "cache Figma design for <repo/feature>") and reuse its `sessionId` for every call on that file. Per node, only the planned parts:
 
 | Part | Call | Scratchpad file |
 |---|---|---|
