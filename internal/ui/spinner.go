@@ -72,10 +72,14 @@ func (s *Spinner) fit(label string) string {
 	}
 	// 4 columns of prefix, and the last column left empty so the cursor never
 	// sits in a pending wrap
-	if c := s.cols(); c > 5 {
-		return ansi.Truncate(label, c-5, "…")
+	c := s.cols()
+	switch {
+	case c <= 0: // unknown width: draw as is
+		return label
+	case c <= 5: // no room beside the prefix: the frame only spins
+		return ""
 	}
-	return label
+	return ansi.Truncate(label, c-5, "…")
 }
 
 // Start begins animation (no-op when not styled, or when already running).

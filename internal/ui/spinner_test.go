@@ -155,3 +155,16 @@ func TestSpinnerFunc_FrameFitsTerminalWidth(t *testing.T) {
 		t.Fatalf("label start or ellipsis missing: %q", buf.String())
 	}
 }
+
+// Business rule: a pane narrowed below the prefix width still shows one row,
+// not the whole label wrapping on every frame.
+func TestSpinnerFunc_TinyTerminalDropsLabel(t *testing.T) {
+	var buf safeBuffer
+	s := &Spinner{w: &buf, styled: true, cols: func() int { return 5 }, labelFn: func() string { return "planning onboarding" }}
+	s.Start()
+	time.Sleep(200 * time.Millisecond)
+	s.Stop()
+	if strings.Contains(buf.String(), "planning") {
+		t.Fatalf("label drawn on a 5-column terminal: %q", buf.String())
+	}
+}
