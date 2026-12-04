@@ -8,6 +8,12 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.88.0
+
+*2026-12-04*
+
+- **Mở env devbox từ laptop:** Traefik trên devbox giờ nghe cổng 80/443 của mọi địa chỉ, nên máy trong LAN gọi được env qua IP devbox. `zenify infra up --remote` có thêm bước cuối `laptop` (chạy cả khi `up` lỗi một phần): ghi một block `# BEGIN/END zenify devbox <tên>` vào `/etc/hosts` của laptop, trỏ các host của env (`web.zenify.test`, ...) về IP devbox, và cho laptop tin CA của devbox dưới tên riêng từng devbox. Kho CA chọn theo distro: Arch/Omarchy, Fedora, Debian/Ubuntu. Chrome và mọi profile Firefox được thêm CA khi có `certutil`; trên Debian/Ubuntu bắt buộc có `certutil`. Mật khẩu sudo chỉ hỏi khi có gì cần đổi. Host đã trỏ về devbox khác thì bước dừng và nhắc đặt domain riêng. Chỉ laptop Linux được cấu hình, hệ khác chỉ in các dòng hosts cần thêm tay. Laptop cũng cần cập nhật lên bản này. Xem [Devbox k3s cục bộ](/guides/local-k3s#cai-tu-laptop). ([#444](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/444))
+
 ## v0.87.0
 
 *2026-12-03*
