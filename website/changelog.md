@@ -8,6 +8,12 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.88.1
+
+*2026-12-04*
+
+- **Spinner không còn tràn màn hình:** dòng trạng thái của `zenify infra up` (và mọi lệnh có spinner) dài hơn chiều rộng terminal, ví dụ cảnh báo `scan: skipping ...` kèm đuôi log, trước đây bị xuống dòng và in lại hàng trăm bản sao. Giờ dòng luôn nằm trên một hàng, phần dư cắt thành `…`; log đầy đủ vẫn ở `~/.zenify/infra/logs/`. ([#455](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/455))
+
 ## v0.88.0
 
 *2026-12-04*
