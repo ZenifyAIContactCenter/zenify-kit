@@ -3,8 +3,13 @@ package ui
 import (
 	"fmt"
 	"io"
+	"os"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
+	"golang.org/x/term"
 )
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -22,6 +27,7 @@ type Spinner struct {
 	label   string
 	labelFn func() string // re-read every frame when set (NewSpinnerFunc)
 	styled  bool
+	cols    func() int // terminal width in columns, 0 when unknown; tests replace it
 
 	mu      sync.Mutex
 	stop    chan struct{}
@@ -31,13 +37,49 @@ type Spinner struct {
 
 // NewSpinner builds a spinner targeting w (pass os.Stderr in production).
 func NewSpinner(w io.Writer, label string) *Spinner {
-	return &Spinner{w: w, label: label, styled: decideStyled(w)}
+	return &Spinner{w: w, label: label, styled: decideStyled(w), cols: termCols(w)}
 }
 
 // NewSpinnerFunc builds a spinner whose label is re-read on every frame, for a
 // label that changes while it runs (a sub-action, an elapsed time).
 func NewSpinnerFunc(w io.Writer, label func() string) *Spinner {
-	return &Spinner{w: w, labelFn: label, styled: decideStyled(w)}
+	return &Spinner{w: w, labelFn: label, styled: decideStyled(w), cols: termCols(w)}
+}
+
+// termCols reads the width of w's terminal on every call (it can be resized).
+func termCols(w io.Writer) func() int {
+	return func() int {
+		f, ok := w.(*os.File)
+		if !ok {
+			return 0
+		}
+		c, _, err := term.GetSize(int(f.Fd()))
+		if err != nil {
+			return 0
+		}
+		return c
+	}
+}
+
+// fit cuts label so the frame "  ⠋ <label>" stays on one terminal row: a
+// frame that wraps leaves its first rows behind, and every redraw (\r goes
+// back to the last row only) prints a new copy below them.
+func (s *Spinner) fit(label string) string {
+	// a line break inside the label (a log tail) would start a row of its own
+	label = strings.NewReplacer("\r", " ", "\n", " ").Replace(label)
+	if s.cols == nil {
+		return label
+	}
+	// 4 columns of prefix, and the last column left empty so the cursor never
+	// sits in a pending wrap
+	c := s.cols()
+	switch {
+	case c <= 0: // unknown width: draw as is
+		return label
+	case c <= 5: // no room beside the prefix: the frame only spins
+		return ""
+	}
+	return ansi.Truncate(label, c-5, "…")
 }
 
 // Start begins animation (no-op when not styled, or when already running).
@@ -69,7 +111,11 @@ func (s *Spinner) Start() {
 			case <-t.C:
 				label := s.label
 				if s.labelFn != nil {
-					label = s.labelFn() + "\033[K" // a shorter label must not leave the old tail
+					label = s.labelFn()
+				}
+				label = s.fit(label)
+				if s.labelFn != nil {
+					label += "\033[K" // a shorter label must not leave the old tail
 				}
 				fmt.Fprintf(s.w, "\r  %s %s", spinnerFrames[i%len(spinnerFrames)], label)
 				i++

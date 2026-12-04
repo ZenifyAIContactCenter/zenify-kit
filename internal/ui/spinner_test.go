@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestSpinner_NonTTY_NoStdoutFrames(t *testing.T) {
@@ -128,4 +130,41 @@ func (s *safeBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+// Business rule: the spinner stays one line however long the label is (a
+// long scan warning or log tail): a frame wider than the terminal wraps and
+// every redraw prints a new row, flooding the screen.
+func TestSpinnerFunc_FrameFitsTerminalWidth(t *testing.T) {
+	var buf safeBuffer
+	long := "9/19 buildctl  scan: skipping cicd: " + strings.Repeat("no .claude/worktree.json baseRef ", 10) + "\n* branch x"
+	s := &Spinner{w: &buf, styled: true, cols: func() int { return 80 }, labelFn: func() string { return long }}
+	s.Start()
+	time.Sleep(200 * time.Millisecond)
+	s.Stop()
+	if strings.Contains(buf.String(), "\n") {
+		t.Fatalf("a line break in the label reached the terminal: %q", buf.String())
+	}
+	for _, frame := range strings.Split(buf.String(), "\r") {
+		frame = strings.TrimSuffix(frame, "\033[K")
+		if w := ansi.StringWidth(frame); w >= 80 {
+			t.Fatalf("frame is %d columns wide on an 80-column terminal: %q", w, frame)
+		}
+	}
+	if !strings.Contains(buf.String(), "9/19 buildctl  scan: skipping cicd") || !strings.Contains(buf.String(), "…") {
+		t.Fatalf("label start or ellipsis missing: %q", buf.String())
+	}
+}
+
+// Business rule: a pane narrowed below the prefix width still shows one row,
+// not the whole label wrapping on every frame.
+func TestSpinnerFunc_TinyTerminalDropsLabel(t *testing.T) {
+	var buf safeBuffer
+	s := &Spinner{w: &buf, styled: true, cols: func() int { return 5 }, labelFn: func() string { return "planning onboarding" }}
+	s.Start()
+	time.Sleep(200 * time.Millisecond)
+	s.Stop()
+	if strings.Contains(buf.String(), "planning") {
+		t.Fatalf("label drawn on a 5-column terminal: %q", buf.String())
+	}
 }
