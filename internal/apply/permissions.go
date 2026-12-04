@@ -27,6 +27,10 @@ import (
 // reserved for kit-registered servers, but the rule matches by name only: a
 // user's own server registered under one of these names is auto-approved too.
 //
+// `zenify figma *` (status|record) only reads and writes the local Figma node
+// cache under ~/.zenify/cache/figma and never touches the network, so it is
+// pre-allowed.
+//
 // zenify-figma does NOT get a wildcard: the official Figma MCP has write tools
 // (use_figma, upload_assets, send_code_to_figma, generate_*, create_new_file, ...),
 // so only the read tools are listed and writes keep prompting. create_session
@@ -63,6 +67,7 @@ var KitAllowRules = []string{
 	"mcp__zenify-figma__get_libraries",
 	"mcp__zenify-figma__search_design_system",
 	"mcp__zenify-figma__whoami",
+	"Bash(zenify figma *)",
 }
 
 // KitSandboxExcluded are the commands the kit unions into
@@ -76,7 +81,8 @@ var KitAllowRules = []string{
 // permission rule. `zenify db-read` / `redis-read` / `data run` reach the
 // broker, and `data run`'s child dials the DB directly; the child is still
 // checked by git-guard, and prd writes stay gated by the broker role and the
-// dry-run key. `zenify browser *` is listed because the playwright-cli daemon
+// dry-run key. `zenify figma *` writes the node cache ~/.zenify/cache/figma,
+// which the sandbox denies. `zenify browser *` is listed because the playwright-cli daemon
 // writes ~/.zenify/playwright and reaches the local dev app. Inert when the
 // sandbox is off.
 var KitSandboxExcluded = []string{
@@ -92,6 +98,7 @@ var KitSandboxExcluded = []string{
 	"gh stack push *",
 	"gh stack submit *",
 	"gh stack view *",
+	"zenify figma *",
 }
 
 // KitAskRules are the rules the kit unions into permissions.ask: a production

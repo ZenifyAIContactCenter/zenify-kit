@@ -551,3 +551,14 @@ func TestKitAllowRules_NoPlaneWildcard(t *testing.T) {
 		}
 	}
 }
+
+// `zenify figma status|record` writes ~/.zenify/cache/figma, which the Bash
+// sandbox denies, so it is both pre-allowed and sandbox-excluded.
+func TestKitFigmaCacheEntries(t *testing.T) {
+	if !slices.Contains(KitAllowRules, "Bash(zenify figma *)") {
+		t.Error("KitAllowRules missing Bash(zenify figma *)")
+	}
+	if !slices.Contains(KitSandboxExcluded, "zenify figma *") {
+		t.Error("KitSandboxExcluded missing zenify figma *")
+	}
+}
