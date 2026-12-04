@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"slices"
@@ -31,6 +33,9 @@ type remoteDeps struct {
 	in          io.Reader
 	isTTY       func() bool
 	version     string
+	// laptop sets up this machine to reach the devbox env (hosts + CA); nil skips it.
+	laptop func(ctx context.Context, r infra.Runner, home, name, ip, domain string, hosts []string, caPEM []byte, sudo func() error) (bool, error)
+	goos   string
 }
 
 // runInteractive runs name with the terminal attached. A non-zero exit is
@@ -481,10 +486,124 @@ func (d infraDeps) runRemoteUp(ctx context.Context, out, errW io.Writer, name, w
 	if err != nil {
 		return fail("up", err)
 	}
+	// laptop: also after a partial up, whose deployed apps are worth reaching
+	lerr := d.setupLaptop(ctx, out, dev, zen, remote)
 	if code != 0 {
+		if lerr != nil {
+			fmt.Fprintf(errW, "warning: laptop: %v\n", lerr)
+		}
 		return exitcode.New(code, fmt.Errorf("up: zenify infra up --local on %s exited %d\nrerun: %s", dev.Name, code, rerun))
 	}
+	if lerr != nil {
+		return fail("laptop", lerr)
+	}
 	return nil
+}
+
+// setupLaptop points this machine's /etc/hosts at the devbox env and trusts
+// the devbox CA, from what `zenify infra show --local --json` reports there.
+// Only Linux is set up; elsewhere it prints what to do by hand.
+func (d infraDeps) setupLaptop(ctx context.Context, out io.Writer, dev device.Device, zen string, remote func(io.Reader, string) ([]byte, error)) error {
+	if d.remote.laptop == nil {
+		return nil
+	}
+	showOut, err := remote(nil, shellQuote(zen)+" infra show --local --json")
+	if err != nil {
+		return fmt.Errorf("read the env on %s: %w", dev.Name, err)
+	}
+	var rep infra.ShowReport
+	if err := json.Unmarshal(showOut, &rep); err != nil {
+		return fmt.Errorf("parse the env on %s: %w", dev.Name, err)
+	}
+	var hosts []string
+	for _, e := range rep.Envs {
+		for _, a := range e.Apps {
+			if a.Tag == "" { // no child Application yet (never deployed): no ingress to reach
+				continue
+			}
+			u, err := url.Parse(a.URL)
+			if err != nil || u.Hostname() == "" {
+				return fmt.Errorf("app %s: bad url %q", a.Svc, a.URL)
+			}
+			if !slices.Contains(hosts, u.Hostname()) {
+				hosts = append(hosts, u.Hostname())
+			}
+		}
+	}
+	if len(hosts) == 0 {
+		fmt.Fprintln(out, "laptop skip (no app URL yet)")
+		return nil
+	}
+	ip, err := devboxIP(dev.Host)
+	if err != nil {
+		return err
+	}
+	if d.remote.goos != "linux" {
+		fmt.Fprintf(out, "laptop skip (%s): add to /etc/hosts and trust the CA at %s on %s by hand:\n", d.remote.goos, rep.CA, dev.Name)
+		for _, h := range hosts {
+			fmt.Fprintf(out, "  %s %s\n", ip, h)
+		}
+		return nil
+	}
+	if !strings.HasPrefix(rep.CA, "/") {
+		return fmt.Errorf("the env on %s reports CA path %q, want an absolute path", dev.Name, rep.CA)
+	}
+	caPEM, err := remote(nil, "cat -- "+shellQuote(rep.CA))
+	if err != nil {
+		return fmt.Errorf("read the CA on %s: %w", dev.Name, err)
+	}
+	// /etc/hosts and the CA need root here: the password is asked once, and
+	// only when something has to change
+	asked := false
+	sudo := func() error {
+		if asked {
+			return nil
+		}
+		code, err := d.remote.interactive(ctx, "sudo", "-v")
+		if err != nil {
+			return fmt.Errorf("sudo on this machine: %w", err)
+		}
+		if code != 0 {
+			return fmt.Errorf("sudo on this machine exited %d", code)
+		}
+		asked = true
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("home: %w", err)
+	}
+	changed, err := d.remote.laptop(ctx, d.remote.run, home, dev.Name, ip, rep.Domain, hosts, caPEM, sudo)
+	if err != nil {
+		return err
+	}
+	word := "skip"
+	if changed {
+		word = "changed"
+	}
+	fmt.Fprintf(out, "laptop %s (%s → %s, CA trusted)\n", word, strings.Join(hosts, " "), ip)
+	return nil
+}
+
+// devboxIP is host itself when it is an IP, else its first IPv4 address here:
+// Traefik's host ports listen on IPv4.
+func devboxIP(host string) (string, error) {
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.To4() == nil {
+			return "", fmt.Errorf("%s is IPv6; Traefik's host ports are reached over IPv4: save the devbox by its IPv4 address", host)
+		}
+		return host, nil
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s for /etc/hosts (an ssh config alias does not resolve: save the devbox by IP): %w", host, err)
+	}
+	for _, ip := range ips {
+		if ip.To4() != nil {
+			return ip.String(), nil
+		}
+	}
+	return "", fmt.Errorf("%s has no IPv4 address for /etc/hosts: save the devbox by IP", host)
 }
 
 // checkRemoteOS checks the os step output: /etc/os-release plus the

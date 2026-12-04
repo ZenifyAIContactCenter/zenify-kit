@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -139,6 +140,8 @@ func defaultInfraDeps() infraDeps {
 			in:          os.Stdin,
 			isTTY:       stdinIsTTY,
 			version:     version.Current(),
+			laptop:      infra.SetupLaptop,
+			goos:        runtime.GOOS,
 		},
 	}
 }

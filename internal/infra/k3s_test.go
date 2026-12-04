@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 type call struct {
@@ -448,5 +450,38 @@ func TestTraefikConfigPublishesFixedIngressIP(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("traefik-config missing %q:\n%s", want, s)
 		}
+	}
+}
+
+// A laptop on the LAN opens the env at the devbox IP only when Traefik listens
+// on the host's 80/443; the ClusterIP must stay for DNS inside the devbox.
+func TestTraefikConfigPublishesHostPorts(t *testing.T) {
+	out, err := hostFile{asset: "traefik-config.yaml.tmpl"}.render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Spec struct {
+			ValuesContent string `yaml:"valuesContent"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(out, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Service struct {
+			Spec struct {
+				ClusterIP string `yaml:"clusterIP"`
+			} `yaml:"spec"`
+		} `yaml:"service"`
+		Ports map[string]struct {
+			HostPort int `yaml:"hostPort"`
+		} `yaml:"ports"`
+	}
+	if err := yaml.Unmarshal([]byte(cfg.Spec.ValuesContent), &v); err != nil {
+		t.Fatalf("values: %v\n%s", err, cfg.Spec.ValuesContent)
+	}
+	if v.Ports["web"].HostPort != 80 || v.Ports["websecure"].HostPort != 443 || v.Service.Spec.ClusterIP != TraefikClusterIP {
+		t.Fatalf("ports=%+v clusterIP=%q", v.Ports, v.Service.Spec.ClusterIP)
 	}
 }

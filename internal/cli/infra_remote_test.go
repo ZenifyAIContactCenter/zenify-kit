@@ -15,6 +15,7 @@ import (
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/device"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
 )
 
 func TestInfraUp_NeedsLocalOrRemote(t *testing.T) {
@@ -956,5 +957,81 @@ func TestInfraJSONProbe_FollowsDocsStoreRule(t *testing.T) {
 				t.Fatalf("found = %v, want %v (err %v, out %s)", got, tc.want, err, out)
 			}
 		})
+	}
+}
+
+// Business rule: after up, the laptop maps every app host of the devbox env to
+// the devbox IP and trusts its CA, so a browser on the laptop opens the env;
+// it runs after a partial up too, and the up's exit code still wins.
+func TestRemoteUp_SetsUpLaptop(t *testing.T) {
+	show := `{"domain":"zenify.test","ca":"/home/dev/.zenify/infra/ca.crt","envs":[{"slug":"base","apps":[` +
+		`{"svc":"be","url":"https://be.zenify.test","tag":"sha-1"},{"svc":"web","url":"https://web.zenify.test","tag":"sha-2"},` +
+		`{"svc":"auth","url":"https://be.zenify.test","tag":"sha-1"},{"svc":"hub","url":"https://hub.zenify.test"}]}]}`
+	for _, code := range []int{0, 1} {
+		rr := newRemoteRun(t, "dev", "",
+			remoteRule{match: "infra show --local --json", out: show},
+			remoteRule{match: "cat -- /home/dev/.zenify/infra/ca.crt", out: "PEM"})
+		rr.code = code
+		var gotIP, gotCA string
+		var gotHosts []string
+		rr.d.remote.goos = "linux"
+		upCode := rr.d.remote.interactive
+		rr.d.remote.interactive = func(ctx context.Context, name string, args ...string) (int, error) {
+			if name == "sudo" { // the laptop's sudo -v succeeds whatever the up exits
+				rr.interactive = append(rr.interactive, append([]string{name}, args...))
+				return 0, nil
+			}
+			return upCode(ctx, name, args...)
+		}
+		rr.d.remote.laptop = func(_ context.Context, _ infra.Runner, _, _, ip, domain string, hosts []string, ca []byte, sudo func() error) (bool, error) {
+			gotIP, gotHosts, gotCA = ip, hosts, string(ca)
+			if domain != "zenify.test" {
+				t.Errorf("domain = %q", domain)
+			}
+			if err := sudo(); err != nil { // hosts write
+				return false, err
+			}
+			return true, sudo() // CA write: the password was already asked
+		}
+		out, _, err := rr.up("box", "", "", "", nil, false)
+		if exitcode.Code(err) != code {
+			t.Fatalf("code %d: err = %v", code, err)
+		}
+		// hub has no tag (never deployed): no ingress, so no hosts line
+		if gotIP != "10.0.0.5" || gotCA != "PEM" || strings.Join(gotHosts, ",") != "be.zenify.test,web.zenify.test" {
+			t.Fatalf("code %d: ip=%q hosts=%v ca=%q", code, gotIP, gotHosts, gotCA)
+		}
+		n := 0
+		for _, c := range rr.interactive {
+			if strings.Join(c, " ") == "sudo -v" {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("code %d: sudo -v ran %d times, want once: %v", code, n, rr.interactive)
+		}
+		if code == 0 && !strings.Contains(out, "laptop changed") {
+			t.Errorf("out lacks the laptop step:\n%s", out)
+		}
+	}
+}
+
+// Business rule: off Linux the laptop is not touched; the hosts lines to add
+// by hand are printed instead.
+func TestRemoteUp_LaptopNonLinuxPrintsHosts(t *testing.T) {
+	rr := newRemoteRun(t, "dev", "",
+		remoteRule{match: "infra show --local --json", out: `{"ca":"/c.crt","envs":[{"apps":[{"svc":"web","url":"https://web.zenify.test","tag":"t"}]}]}`})
+	rr.d.remote.goos = "darwin"
+	called := false
+	rr.d.remote.laptop = func(context.Context, infra.Runner, string, string, string, string, []string, []byte, func() error) (bool, error) {
+		called = true
+		return true, nil
+	}
+	out, _, err := rr.up("box", "", "", "", nil, false)
+	if err != nil || called {
+		t.Fatalf("err=%v laptop called=%v", err, called)
+	}
+	if !strings.Contains(out, "10.0.0.5 web.zenify.test") {
+		t.Errorf("out lacks the hosts line:\n%s", out)
 	}
 }

@@ -17,8 +17,20 @@ spec:
           enabled: false
     additionalArguments:
       - "--providers.kubernetesingress.ingressendpoint.ip={{ .TraefikClusterIP }}"
+    # one node and host ports: a surge pod could never bind 80/443 while the old
+    # pod holds them, so the old pod goes first
+    updateStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 1
+        maxSurge: 0
+    # hostPort publishes 80/443 on every host address (0.0.0.0), so a laptop on
+    # the LAN reaches *.<domain> at the devbox IP; the ClusterIP stays for the devbox
     ports:
+      websecure:
+        hostPort: 443
       web:
+        hostPort: 80
         http:
           redirections:
             entryPoint:
