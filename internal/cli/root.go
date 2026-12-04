@@ -49,6 +49,7 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(newSkillsCmd())
 	root.AddCommand(newGateCmd())
 	root.AddCommand(newUIVerifyCmd())
+	root.AddCommand(newFigmaCmd())
 	root.AddCommand(newHotfixCmd())
 	root.AddCommand(newObserveCmd())
 	root.AddCommand(newCostCmd())
