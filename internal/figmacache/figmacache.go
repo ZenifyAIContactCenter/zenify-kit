@@ -310,9 +310,20 @@ func readSource(from string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", from, err)
 	}
-	defer root.Close()
-	if li, err := root.Lstat(rel); err == nil && li.Mode()&os.ModeSymlink != 0 {
+	defer func() { _ = root.Close() }()
+	// Check the type before opening: opening a FIFO with no writer blocks forever.
+	li, err := root.Lstat(rel)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read %s: %w", from, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s is outside the temp directory or unreadable: %w", from, err)
+	}
+	if li.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("%s is a symlink: --from must be a regular file", from)
+	}
+	if !li.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", from)
 	}
 	f, err := root.Open(rel)
 	if errors.Is(err, os.ErrNotExist) {
@@ -321,7 +332,7 @@ func readSource(from string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s is outside the temp directory or unreadable: %w", from, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", from, err)
@@ -387,7 +398,7 @@ func removeStaleTemps(dir string) {
 	matches, _ := filepath.Glob(filepath.Join(dir, ".tmp-*"))
 	for _, m := range matches {
 		if fi, err := os.Lstat(m); err == nil && time.Since(fi.ModTime()) > tmpStaleAge {
-			os.Remove(m)
+			_ = os.Remove(m)
 		}
 	}
 }
@@ -421,7 +432,7 @@ func Record(root string, n Node, p Part, from, account string, now time.Time) (M
 	if err != nil {
 		return Manifest{}, err
 	}
-	defer h.Release()
+	defer func() { _ = h.Release() }()
 	removeStaleTemps(dir)
 	m, err := readManifest(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -458,15 +469,15 @@ func writeAtomic(path string, data []byte) error {
 	_, werr := tmp.Write(data)
 	cerr := tmp.Close()
 	if werr != nil || cerr != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return fmt.Errorf("write %s: %w", path, errors.Join(werr, cerr))
 	}
 	if err := os.Chmod(name, 0o600); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	if err := os.Rename(name, path); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
