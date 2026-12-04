@@ -254,7 +254,7 @@ const (
 )
 
 // assetURLRe matches the short-lived asset URLs get_design_context returns.
-var assetURLRe = regexp.MustCompile(`https?://[^\s"')]*figma\.com/api/mcp/asset/[^\s"')]*`)
+var assetURLRe = regexp.MustCompile("https?://[^\\s\"'`()<>\\[\\],;]*figma\\.com/api/mcp/asset/[^\\s\"'`()<>\\[\\],;]*")
 
 // tempRoots are the symlink-resolved directories --from may live under:
 // os.TempDir() and, outside Windows, /tmp.
@@ -288,33 +288,37 @@ func underRoots(dir string, roots []string) bool {
 }
 
 // readSource reads the --from file: a regular file (not a symlink) whose
-// resolved parent directory is under a temp directory, at most MaxRecordBytes.
+// fully resolved path is under a temp directory, at most MaxRecordBytes. The
+// resolved path is the one checked, stat'ed and opened, so a directory symlink
+// swapped in after the check cannot redirect the read.
 func readSource(from string) ([]byte, error) {
 	abs, err := filepath.Abs(from)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", from, err)
 	}
-	li, err := os.Lstat(abs)
+	if li, err := os.Lstat(abs); err != nil {
+		return nil, fmt.Errorf("read %s: %w", from, err)
+	} else if li.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%s is a symlink: --from must be a regular file", from)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", from, err)
 	}
-	if li.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%s is a symlink: --from must be a regular file", from)
+	if !underRoots(filepath.Dir(resolved), tempRoots()) {
+		return nil, fmt.Errorf("%s is outside the temp directory: --from must be a file under $TMPDIR or /tmp", from)
+	}
+	li, err := os.Lstat(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", from, err)
 	}
 	if !li.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file", from)
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", from, err)
-	}
-	if !underRoots(parent, tempRoots()) {
-		return nil, fmt.Errorf("%s is outside the temp directory: --from must be a file under $TMPDIR or /tmp", from)
-	}
 	if li.Size() > MaxRecordBytes {
 		return nil, fmt.Errorf("%s is larger than %d bytes", from, MaxRecordBytes)
 	}
-	f, err := os.Open(abs)
+	f, err := os.Open(resolved)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", from, err)
 	}
@@ -356,7 +360,7 @@ func checkContent(p Part, from string, data []byte) error {
 	return nil
 }
 
-// lock takes <dir>/.lock, waiting up to lockWait and removing a lock older
+// lock takes <dir>/.lock, waiting up to lockWait and breaking a lock older
 // than lockStale. The returned func releases it.
 func lock(dir string) (func(), error) {
 	path := filepath.Join(dir, lockName)
@@ -370,8 +374,8 @@ func lock(dir string) (func(), error) {
 		if !errors.Is(err, os.ErrExist) {
 			return nil, fmt.Errorf("lock %s: %w", dir, err)
 		}
-		if fi, serr := os.Stat(path); serr == nil && time.Since(fi.ModTime()) > lockStale {
-			os.Remove(path)
+		if fi, serr := os.Lstat(path); serr == nil && time.Since(fi.ModTime()) > lockStale {
+			breakStaleLock(path, fi)
 			continue
 		}
 		if time.Now().After(deadline) {
@@ -379,6 +383,21 @@ func lock(dir string) (func(), error) {
 		}
 		time.Sleep(lockRetry)
 	}
+}
+
+// breakStaleLock moves the stale lock seen as fi to a unique name and removes
+// it there. Rename is atomic, so only one waiter takes a given lock file; if
+// the file it took is not the stale one (another process locked in between),
+// it is linked back to path when path is still free and left alone otherwise.
+func breakStaleLock(path string, fi os.FileInfo) {
+	stale := fmt.Sprintf("%s.stale-%d-%d", path, os.Getpid(), time.Now().UnixNano())
+	if err := os.Rename(path, stale); err != nil {
+		return
+	}
+	if got, err := os.Lstat(stale); err == nil && !os.SameFile(fi, got) {
+		_ = os.Link(stale, path)
+	}
+	os.Remove(stale)
 }
 
 // removeStaleTemps deletes .tmp-* files a crashed writeAtomic left behind.

@@ -69,7 +69,9 @@ After each part is saved, run:
 zenify figma record <link> --part <part> --from <scratchpad file>
 ```
 
-Add `--account <email>` when `whoami` was called this run. Exit code 2 is a bad argument (fix and rerun once);
+The `--from` file must be under `$TMPDIR` or `/tmp` (`record` rejects anything else): if the scratchpad is
+elsewhere, save the part into a temp file under `$TMPDIR` first. Add `--account <email>` when `whoami` was
+called this run. Exit code 2 is a bad argument (fix and rerun once);
 any other failure → report one line "could not record cache: <error>" and continue with the next part.
 Never write into the cache directory yourself: the binary is its only writer.
 

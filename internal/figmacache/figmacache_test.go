@@ -337,6 +337,15 @@ func TestRecord_StripsAssetURLs(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("design-context = %q, want %q", got, want)
 	}
+	in = "const img = `https://www.figma.com/api/mcp/asset/abc`;\n[a](https://figma.com/api/mcp/asset/b),<https://figma.com/api/mcp/asset/c>"
+	if _, err := Record(root, testNode, PartDesignContext, src(t, in), "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = os.ReadFile(filepath.Join(Dir(root, testNode), "design-context.md"))
+	want = "const img = `<figma-asset-url-removed>`;\n[a](<figma-asset-url-removed>),<<figma-asset-url-removed>>"
+	if string(got) != want {
+		t.Errorf("design-context = %q, want %q", got, want)
+	}
 }
 
 func TestCorruptManifest(t *testing.T) {
@@ -431,5 +440,42 @@ func TestRecord_RemovesStaleTemps(t *testing.T) {
 	}
 	if _, err := os.Stat(newTmp); err != nil {
 		t.Errorf("fresh temp removed: %v", err)
+	}
+}
+
+func TestRecord_RejectsSymlinkedDirOutsideTemp(t *testing.T) {
+	outside := filepath.Dir(outsideFile(t))
+	link := filepath.Join(t.TempDir(), "d")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	if _, err := Record(t.TempDir(), testNode, PartMetadata, filepath.Join(link, "figmacache_test.go"), "", time.Now()); err == nil || !strings.Contains(err.Error(), "outside the temp directory") {
+		t.Errorf("symlinked dir err = %v, want outside the temp directory", err)
+	}
+}
+
+func TestLock_FreshLockKept(t *testing.T) {
+	dir := t.TempDir()
+	lp := filepath.Join(dir, ".lock")
+	if err := os.WriteFile(lp, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(lp, old, old); err != nil {
+		t.Fatal(err)
+	}
+	staleInfo, _ := os.Lstat(lp)
+	// Another process breaks the stale lock and takes a fresh one before this
+	// waiter acts on the stale info it saw.
+	os.Remove(lp)
+	if err := os.WriteFile(lp, []byte("fresh"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	breakStaleLock(lp, staleInfo)
+	if b, err := os.ReadFile(lp); err != nil || string(b) != "fresh" {
+		t.Errorf("fresh lock lost: %q, %v", b, err)
+	}
+	if m, _ := filepath.Glob(lp + ".stale-*"); len(m) != 0 {
+		t.Errorf("stale files left: %v", m)
 	}
 }

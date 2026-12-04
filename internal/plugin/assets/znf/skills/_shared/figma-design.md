@@ -39,7 +39,8 @@ slides, spec, no-`node-id` links and instance or text nodes (`node-id` starting 
   "design from cache, fetched <fetched_at>" in your report.
 - A part fetched from the server: save the output into the scratchpad, then run
   `zenify figma record <link> --part <part> --from <scratchpad file>`, adding `--account <email>` when
-  `whoami` was called this session. The binary is the only writer of the cache: never write into `dir`.
+  `whoami` was called this session. The `--from` file must be under `$TMPDIR` or `/tmp` (`record` rejects
+  anything else): if the scratchpad is elsewhere, save the part into a temp file under `$TMPDIR` first. The binary is the only writer of the cache: never write into `dir`.
 - `zenify figma` is not a known command (older kit), or `record` fails: keep using the result just fetched,
   report one line "could not record cache: <error>", and carry on.
 - The user asks to refresh the design: run `/znf:figma-pull --refresh <link>`. If the cache may be stale, tell
