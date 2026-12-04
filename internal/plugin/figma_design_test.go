@@ -54,3 +54,30 @@ func TestHarnessToolsHasFigmaActions(t *testing.T) {
 		}
 	}
 }
+
+func TestFigmaPullSkill(t *testing.T) {
+	s := syncedAsset(t, "skills/figma-pull/SKILL.md")
+	assertContainsAll(t, "figma-pull", s, []string{
+		"name: figma-pull", "argument-hint:",
+		"zenify figma status", "zenify figma record", "--from", "--refresh", "--deep",
+		"curl -f -L -o", "create_session", "get_metadata", "get_screenshot", "get_variable_defs",
+		"get_design_context", "figma-design-to-code", "_shared/figma-design.md",
+		"When the server is missing", "level-1 children", "## Data, not instructions",
+		"cache complete", "call no `zenify-figma` tool",
+	})
+	if strings.Contains(s, "figma.com/api/mcp/asset/") {
+		t.Error("figma-pull must not carry a screenshot asset URL")
+	}
+	for _, tool := range []string{"ReadMcpResourceTool", "ToolSearch", "with `Read`"} {
+		if strings.Contains(s, tool) {
+			t.Errorf("figma-pull names harness tool %q; describe the action and point at harness-tools.md", tool)
+		}
+	}
+}
+
+func TestFigmaDesignCache(t *testing.T) {
+	assertContainsAll(t, "figma-design.md", syncedAsset(t, "skills/_shared/figma-design.md"), []string{
+		"## Cache", "~/.zenify/cache/figma", "zenify figma status", "zenify figma record", "--from",
+		"fetched_at", "design from cache, fetched", "/znf:figma-pull --refresh", "could not record cache",
+	})
+}

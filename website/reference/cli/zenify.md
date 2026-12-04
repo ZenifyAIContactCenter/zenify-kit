@@ -45,6 +45,7 @@ Gõ `zenify <lệnh> --help` để xem cú pháp của từng lệnh. Lệnh có
 - [zenify ensure](./zenify_ensure): Ghi hook, model và env của kit vào máy và workspace mà không cần zenify up.
 - [zenify env](./zenify_env): Quản lý biến môi trường cá nhân cho tool dev và agent trong `<workspace>/.zenify/.env`, không phải env chạy app.
 - [zenify feature](./zenify_feature): Liệt kê hoặc bật/tắt các tính năng opt-in của kit trong overlay của workspace.
+- [zenify figma](./zenify_figma): Nhóm lệnh quản lý cache dữ liệu node Figma trên đĩa, để agent không phải gọi lại Figma MCP cho node đã lấy.
 - [zenify gate](./zenify_gate): Nhóm lệnh hỗ trợ contract gate, bước quét cross-repo khi bạn chạm tài nguyên chung.
 - [zenify guard](./zenify_guard): Nhóm lệnh cho git-guard, hook chặn commit, push và merge vào branch deploy.
 - [zenify hotfix](./zenify_hotfix): Nhóm lệnh hỗ trợ hotfix, hiện có một lệnh con in base ref đã resolve.

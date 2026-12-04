@@ -17,10 +17,38 @@ links. Map each link to a `fileKey` and `nodeId`:
 
 A link with no `node-id`: read `get_metadata` at page/file level. Do not guess a node.
 
+## Cache
+
+Figma node data is cached on disk under `~/.zenify/cache/figma` (override `$ZENIFY_FIGMA_CACHE`), one
+directory per node. Only `figma.com/design` links with a `node-id` are cached; board, make, slides, spec and
+no-`node-id` links are always read from the server.
+
+| Part | File | Kind |
+|---|---|---|
+| `metadata` | `metadata.xml` | light |
+| `screenshot` | `screenshot.png` | light |
+| `variables` | `variables.json` | deep |
+| `design-context` | `design-context.md` | deep |
+
+- Before any `zenify-figma` call, run `zenify figma status --json <link>...`. Each entry has `state`
+  (`hit` = both light parts, `partial`, `miss`), `deep` (both deep parts present), `dir`, and
+  `parts.<part>.fetched_at`.
+- A part present in `parts`: read its file from `dir` instead of calling the server, and write one line
+  "design from cache, fetched <fetched_at>" in your report.
+- A part fetched from the server: save the output into the scratchpad, then run
+  `zenify figma record <link> --part <part> --from <scratchpad file>`, adding `--account <email>` when
+  `whoami` was called this session. The binary is the only writer of the cache: never write into `dir`.
+- `zenify figma` is not a known command (older kit), or `record` fails: keep using the result just fetched,
+  report one line "could not record cache: <error>", and carry on.
+- The user asks to refresh the design (or the cached copy looks stale): run `/znf:figma-pull --refresh <link>`.
+
 ## Light read (cook Step 1)
 
-- Call `create_session` once per fileKey and reuse its `sessionId`.
-- For each node call `get_metadata` and `get_screenshot`. Do not call `get_design_context` at this step.
+- Check the cache first (Cache above). A `hit` node: read `metadata.xml` and view `screenshot.png` from its
+  `dir`; call nothing. Every node a `hit` → skip the server, including `create_session`.
+- Otherwise call `create_session` once per fileKey and reuse its `sessionId`.
+- For each node call `get_metadata` and `get_screenshot` for the light parts it lacks only, then record each
+  one. Do not call `get_design_context` at this step.
 - A large node (section/page) makes `get_metadata` exceed the output limit and the output is saved to a file:
   take only the level-1 children from that file (opening tags indented exactly 2 spaces: id, name, size). Do
   not read the whole tree.
@@ -48,11 +76,14 @@ written in the spec's language (this reference is English only as a pattern); ea
 
 ## Deep read (implement)
 
-1. Read the MCP resource `skill://figma/figma-design-to-code/SKILL.md` on server `zenify-figma` (`harness-tools.md`;
+1. Check the cache first (Cache above). Read whichever of `design-context.md` and `variables.json` the node
+   has from its `dir`. Both present → call nothing, go to step 4; only `design-context` present → skip step 2.
+2. Read the MCP resource `skill://figma/figma-design-to-code/SKILL.md` on server `zenify-figma` (`harness-tools.md`;
    read-only, one permission prompt is acceptable; no way to read it → treat the design as unread).
-2. `create_session`, then `get_design_context` for exactly the task's `fileKey:nodeId` with
-   `skillNames: "resource:figma-design-to-code"`.
-3. The output is a reference: map it onto the repo's existing components and tokens. Fetching assets as the
+3. `create_session`, then for exactly the task's `fileKey:nodeId`: `design-context` missing →
+   `get_design_context` with `skillNames: "resource:figma-design-to-code"`; `variables` missing →
+   `get_variable_defs`. Save each output into the scratchpad and record it.
+4. The output is a reference: map it onto the repo's existing components and tokens. Fetching assets as the
    response instructs may need `download_assets` (not in the allow list: it asks permission).
 
 A task with `_Design: unread <link>_` (the design could not be read at spec time): retry via Read the link and
