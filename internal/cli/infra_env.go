@@ -54,7 +54,7 @@ func (d infraDeps) deployCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "deploy",
-		Short: "Deploy the current worktree to its own env (env-<slug>)",
+		Short: "Deploy worktree hiện tại lên env riêng (env-<slug>)", //znf:allow-lang
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := requireLocal(local); err != nil {
