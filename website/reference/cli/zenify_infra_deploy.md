@@ -24,9 +24,10 @@ Slug lấy từ `--slug`, không có thì từ worktree mà thư mục hiện t�
 
 Với mỗi image, nguồn được chọn theo ba nhánh:
 
-1. Repo có worktree cùng slug: build từ worktree đó (nguồn `worktree`).
-2. Image phụ thuộc slug (ví dụ web, có `envArgs` dùng `slug`/`domain`): build lại cho env này từ base ref (nguồn `base`), vì host nằm trong bundle.
-3. Còn lại: dùng lại tag đang chạy ở env `base` (nguồn `base`, không build). `--refresh-base` bắt buộc build lại các repo không có worktree từ base ref mới nhất thay vì dùng lại tag.
+1. Image gốc có `tag` cố định (mục `builds[]` có `tag`): build từ base ref, bỏ qua khi tag đã có, kể cả khi repo có worktree.
+2. Repo có `.worktrees/<slug>`: build từ worktree (gồm cả thay đổi chưa commit và file untracked).
+3. Image phụ thuộc slug (build arg khác của `base`, ví dụ web với `PREVIEW_SLUG`): dùng lại tag env này đã deploy; lần deploy đầu hoặc có `--refresh-base` thì build từ `origin/<baseRef>` mới nhất.
+4. Còn lại: dùng tag của chính env này; chưa có thì dùng tag mà env `base` đang chạy; chưa có nữa thì build từ `origin/<baseRef>`.
 
 Mọi image được build xong rồi mới apply: một image lỗi thì lệnh dừng và in `nothing was applied`, env không bị đổi. Lệnh giữ khoá `~/.zenify/infra/infra.lock`; có `zenify infra up`/`down`/`rm --apply` khác đang chạy thì dừng. Số env bị chặn bởi `maxEnvs` (xem `zenify infra config --local --max-envs`): đủ số mà slug này chưa có env thì lệnh dừng trước khi build và gợi ý xoá bớt hoặc nâng giới hạn. Deploy lại env đã có thì không tính thêm.
 
@@ -43,7 +44,7 @@ Laptop chưa tự có `/etc/hosts` cho env mới (sẽ có ở lát sau); trên 
 | `--local` | Bắt buộc: nhắm devbox k3s cục bộ. |
 | `--slug` | Slug của env. Mặc định là worktree mà thư mục hiện tại nằm trong. `base` bị từ chối. |
 | `--profile` | `core` hoặc `full`: bộ app của env. Mặc định là profile đã lưu của env, chưa có thì `core`. Giá trị khác thoát mã 2. |
-| `--refresh-base` | Build lại repo không có worktree từ base ref mới nhất thay vì dùng lại tag đang chạy. |
+| `--refresh-base` | Bỏ các tag env này đang giữ: repo không có worktree lấy lại tag hiện tại của env `base`, image phụ thuộc slug được build lại từ `origin/<baseRef>`. |
 | `--chart-ref` | Ref của repo helm cho chart env. Mặc định là `chartRef` trong config, không có thì ref của platform đang chạy, không có nữa thì `main`. |
 | `--json` | In một báo cáo JSON ra stdout (các bước ra stderr). |
 | `--verbose` | In mọi dòng log build ra màn hình (file log luôn có đủ). |

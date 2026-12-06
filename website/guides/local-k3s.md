@@ -69,7 +69,7 @@ zenify infra rm <slug> --local --apply # xoá env (Application, namespace, volum
 zenify infra rm --orphans --local --apply
 ```
 
-- [`deploy`](/reference/cli/zenify_infra_deploy) build image của repo có worktree cùng slug; image phụ thuộc slug (như web) được build lại cho env; phần còn lại dùng lại tag của `base` (thêm `--refresh-base` để build lại từ base ref mới nhất). Image lỗi thì không apply gì. Profile `core`/`full` được nhớ ở env, lần sau không cần truyền lại.
+- [`deploy`](/reference/cli/zenify_infra_deploy) build repo có worktree cùng slug từ worktree (gồm thay đổi chưa commit); image gốc có tag cố định build từ base ref một lần; image phụ thuộc slug (như web) dùng lại tag env đã deploy, lần đầu thì build từ `origin/<baseRef>`; phần còn lại dùng tag của env, chưa có thì tag của `base`, chưa có nữa thì build. `--refresh-base` bỏ các tag env đang giữ: repo không có worktree lấy lại tag hiện tại của `base`, image phụ thuộc slug được build lại. Image lỗi thì không apply gì. Profile `core`/`full` được nhớ ở env, lần sau không cần truyền lại.
 - [`ls`](/reference/cli/zenify_infra_ls) đánh dấu `orphan` cho env không còn worktree nào; [`rm --orphans`](/reference/cli/zenify_infra_rm) xoá đúng các env đó. `rm` mặc định chỉ preview, cần `--apply`.
 - `/znf:sweep` trên devbox tự xoá env của worktree sau khi xoá worktree.
 - Số env bị chặn bởi `maxEnvs` (đặt bằng `zenify infra config --local --max-envs <n>`); đủ số thì `deploy` env mới dừng trước khi build.

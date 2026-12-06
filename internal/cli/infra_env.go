@@ -68,7 +68,7 @@ func (d infraDeps) deployCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&local, "local", false, "target the local k3s devbox (required)")
 	cmd.Flags().StringVar(&o.slug, "slug", "", "env slug (default: the worktree the current directory is in)")
 	cmd.Flags().StringVar(&o.profile, "profile", "", "app set: core or full (default: the env's saved profile, else core)")
-	cmd.Flags().BoolVar(&o.refreshBase, "refresh-base", false, "rebuild repos without a worktree from their latest base ref instead of reusing deployed tags")
+	cmd.Flags().BoolVar(&o.refreshBase, "refresh-base", false, "drop this env's kept tags: repos without a worktree take env base's current tag again, slug-dependent images are rebuilt from origin/<baseRef>")
 	cmd.Flags().StringVar(&o.chartRef, "chart-ref", "", "helm repo ref for the env chart (default: config, else the deployed platform's, else main)")
 	cmd.Flags().BoolVar(&o.asJSON, "json", false, "print one JSON report on stdout (steps go to stderr)")
 	cmd.Flags().BoolVar(&o.verbose, "verbose", false, "print every build log line (always saved to the run log)")

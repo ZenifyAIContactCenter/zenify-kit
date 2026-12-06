@@ -16,7 +16,7 @@ Trang này dành cho người đã dựng devbox bằng [Devbox k3s cục bộ](
 
 ## Env theo worktree: nguồn image và profile
 
-[`zenify infra deploy --local`](/reference/cli/zenify_infra_deploy) chọn nguồn cho từng image của env `env-<slug>` theo ba nhánh: (1) repo có worktree cùng slug thì build từ worktree (`source: worktree`); (2) image phụ thuộc slug (có `envArgs` dùng `slug`/`domain`, như web) thì build lại từ base ref cho env này (`source: base`); (3) còn lại dùng lại tag đang chạy ở `base` (`source: base`, không build; `--refresh-base` build lại từ base ref mới nhất). Mọi image build xong mới apply.
+[`zenify infra deploy --local`](/reference/cli/zenify_infra_deploy) chọn nguồn cho từng image của `env-<slug>` theo thứ tự: (1) image gốc có `tag` cố định: build từ base ref, bỏ qua khi tag đã có (kể cả khi repo có worktree); (2) repo có `.worktrees/<slug>`: build từ worktree, gồm cả thay đổi chưa commit và file untracked (`source: worktree`); (3) image phụ thuộc slug (build arg khác của `base`, như web với `PREVIEW_SLUG`): dùng lại tag env này đã deploy, lần đầu hoặc khi có `--refresh-base` thì build từ `origin/<baseRef>` mới nhất; (4) còn lại: tag của chính env, chưa có thì tag env `base` đang chạy, chưa có nữa thì build từ `origin/<baseRef>` (`source: base`). `--refresh-base` bỏ các tag env đang giữ: repo không có worktree lấy lại tag hiện tại của `base`, image phụ thuộc slug được build lại. Mọi image build xong mới apply.
 
 Profile của env nằm ở annotation `zenify.dev/profile` trên Application gốc `env-<slug>`:
 
