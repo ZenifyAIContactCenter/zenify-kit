@@ -549,7 +549,7 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 		}
 	}
 	v.printLines(skippedLines(w, skipped, keptKeys, kept, b.unselected))
-	configRev, err := d.applyEnv(ctx, v, w, slug, domain, chartRef, images, skip, kept, pem, st.ConfigRev())
+	configRev, err := d.applyEnv(ctx, v, w, slug, domain, chartRef, profile, images, skip, kept, pem, st.ConfigRev())
 	if err != nil {
 		return err
 	}
@@ -889,7 +889,7 @@ func skippedLines(w infra.Workspace, skipped, keptKeys []string, tags map[string
 // applyEnv publishes the local CA into env slug's namespace, then brings the
 // env up in two phases: datastores + seed, then the apps. An env where any
 // phase-2 app already exists skips phase 1: re-applying it would prune them.
-func (d infraDeps) applyEnv(ctx context.Context, v *stepView, w infra.Workspace, slug, domain, chartRef string, images map[string]string, skip map[string]bool, kept map[string]string, caPEM []byte, prevRev string) (string, error) {
+func (d infraDeps) applyEnv(ctx context.Context, v *stepView, w infra.Workspace, slug, domain, chartRef, profile string, images map[string]string, skip map[string]bool, kept map[string]string, caPEM []byte, prevRev string) (string, error) {
 	r := d.runner
 	root := infra.EnvAppName(slug)
 	if err := v.run(ctx, "env-ca", func(ctx context.Context) (stepOutcome, error) {
@@ -932,7 +932,7 @@ func (d infraDeps) applyEnv(ctx context.Context, v *stepView, w infra.Workspace,
 					}
 				}
 			}
-			m, err := infra.RenderEnvAppRev(w, slug, domain, chartRef, configRev, images, phase, skip, kept)
+			m, err := infra.RenderEnvAppRev(w, slug, domain, chartRef, configRev, profile, images, phase, skip, kept)
 			if err != nil {
 				return stepOutcome{}, err
 			}

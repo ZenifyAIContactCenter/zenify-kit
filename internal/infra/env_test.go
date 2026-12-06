@@ -25,9 +25,10 @@ var testImages = map[string]string{
 
 type renderedApp struct {
 	Metadata struct {
-		Name       string   `yaml:"name"`
-		Namespace  string   `yaml:"namespace"`
-		Finalizers []string `yaml:"finalizers"`
+		Name        string            `yaml:"name"`
+		Namespace   string            `yaml:"namespace"`
+		Finalizers  []string          `yaml:"finalizers"`
+		Annotations map[string]string `yaml:"annotations"`
 	} `yaml:"metadata"`
 	Spec struct {
 		Source struct {
@@ -325,7 +326,7 @@ func TestForProfile_FiltersAppsAndRender(t *testing.T) {
 // Pods must roll when the helm config changes: every app with an image carries
 // the synced commit as a pod annotation; datastores and the seed do not.
 func TestRenderEnvAppRev_PodAnnotationOnImageApps(t *testing.T) {
-	b, err := RenderEnvAppRev(testWS(t), "base", "zenify.test", "main", "c0ffee1", testImages, 2, nil, nil)
+	b, err := RenderEnvAppRev(testWS(t), "base", "zenify.test", "main", "c0ffee1", "core", testImages, 2, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,5 +352,33 @@ func TestRenderEnvAppRev_PodAnnotationOnImageApps(t *testing.T) {
 	b, _ = RenderEnvApp(testWS(t), "base", "zenify.test", "main", testImages, 2, nil, nil)
 	if strings.Contains(string(b), "podAnnotations") {
 		t.Error("podAnnotations rendered without a revision")
+	}
+}
+
+// deploy decides whether an env must be re-rendered from the profile and
+// config revision it was last applied with: the root Application keeps both.
+func TestRenderEnvAppRev_RootCarriesProfileAndRevision(t *testing.T) {
+	b, err := RenderEnvAppRev(testWS(t), "x", "zenify.test", "main", "c0ffee1", "full", testImages, 2, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a renderedApp
+	if err := yaml.Unmarshal(b, &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.Metadata.Annotations["zenify.dev/profile"] != "full" || a.Metadata.Annotations["zenify.dev/config-revision"] != "c0ffee1" {
+		t.Errorf("root annotations = %v", a.Metadata.Annotations)
+	}
+	// phase 1 runs before the seed sync: no revision yet, so no stale key
+	b, err = RenderEnvAppRev(testWS(t), "x", "zenify.test", "main", "", "core", testImages, 1, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = renderedApp{}
+	if err := yaml.Unmarshal(b, &a); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.Metadata.Annotations["zenify.dev/config-revision"]; ok || a.Metadata.Annotations["zenify.dev/profile"] != "core" {
+		t.Errorf("root annotations without revision = %v", a.Metadata.Annotations)
 	}
 }
