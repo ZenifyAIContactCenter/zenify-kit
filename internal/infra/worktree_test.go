@@ -98,8 +98,8 @@ func TestValidSlug(t *testing.T) {
 
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	full := append([]string{"-C", dir, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@t"}, args...)
+	cmd := exec.Command("git", full...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
@@ -193,10 +193,9 @@ func TestWorktreeTag_LeavesIndexUntouched(t *testing.T) {
 type failAddRunner struct{ BuildRunner }
 
 func (f failAddRunner) RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
-	for _, a := range args {
-		if a == "add" {
-			return nil, errors.New("add failed")
-		}
+	// args are: -C <dir> <subcommand> ...
+	if name == "git" && len(args) > 2 && args[2] == "add" {
+		return nil, errors.New("add failed")
 	}
 	return f.BuildRunner.RunEnv(ctx, env, name, args...)
 }
@@ -215,5 +214,33 @@ func TestWorktreeTag_TempIndexRemovedOnError(t *testing.T) {
 	}
 	if len(left) != 0 {
 		t.Fatalf("temp leftovers: %v", left)
+	}
+}
+
+// An ignored file (node_modules, build output) must not change the tag, or every build churns the image.
+func TestWorktreeTag_IgnoredFileKeepsTag(t *testing.T) {
+	dir := newGitRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("out/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, dir, "add", ".gitignore")
+	gitIn(t, dir, "commit", "-q", "-m", "ignore")
+	r := ExecBuildRunner()
+	clean, err := WorktreeTag(context.Background(), r, dir, plainTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "out", "x.js"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := WorktreeTag(context.Background(), r, dir, plainTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != clean {
+		t.Fatalf("ignored file changed tag: %q vs %q", got, clean)
 	}
 }

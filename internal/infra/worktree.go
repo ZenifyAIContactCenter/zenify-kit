@@ -87,7 +87,7 @@ func WorktreeRepos(ws, slug string) (map[string]string, error) {
 // everything changed since, untracked files included (not ignored ones). The
 // diff is computed in a throwaway index, so the developer's own index is never
 // touched; the temp dir is removed on every path.
-func WorktreeTag(ctx context.Context, r BuildRunner, dir string, t BuildTarget) (string, error) {
+func WorktreeTag(ctx context.Context, r BuildRunner, dir string, t BuildTarget) (tag string, err error) {
 	out, err := r.Run(ctx, nil, "git", "-C", dir, "rev-parse", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("worktree tag %s: rev-parse: %w", dir, err)
@@ -97,7 +97,11 @@ func WorktreeTag(ctx context.Context, r BuildRunner, dir string, t BuildTarget) 
 	if err != nil {
 		return "", fmt.Errorf("worktree tag %s: %w", dir, err)
 	}
-	defer os.RemoveAll(tmp)
+	defer func() {
+		if rerr := os.RemoveAll(tmp); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("worktree tag %s: remove temp index: %w", dir, rerr))
+		}
+	}()
 	env := []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index")}
 	for _, args := range [][]string{{"read-tree", "HEAD"}, {"add", "-A"}} {
 		if _, err := r.RunEnv(ctx, env, "git", append([]string{"-C", dir}, args...)...); err != nil {
