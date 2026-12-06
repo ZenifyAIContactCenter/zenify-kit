@@ -77,6 +77,11 @@ type infraDeps struct {
 	argoVersion     func(ctx context.Context, r infra.Runner) (string, error)
 	envApps         func(ctx context.Context, r infra.Runner) ([]string, error)
 
+	// cwd is the current directory deploy maps to a worktree slug.
+	cwd           func() (string, error)
+	buildWorktree func(ctx context.Context, br infra.BuildRunner, ws string, t infra.BuildTarget, dir string) (infra.BuildResult, error)
+	envMeta       func(ctx context.Context, r infra.Runner, slug string) (infra.EnvMeta, error)
+
 	remote remoteDeps
 }
 
@@ -133,6 +138,9 @@ func defaultInfraDeps() infraDeps {
 		k3sVersion:      infra.K3sInstalledVersion,
 		argoVersion:     infra.ArgoInstalledVersion,
 		envApps:         infra.EnvApps,
+		cwd:             os.Getwd,
+		buildWorktree:   infra.BuildFromWorktree,
+		envMeta:         infra.ReadEnvMeta,
 		remote: remoteDeps{
 			devicesPath: filepath.Join(zenifyHome(os.Getenv, os.UserHomeDir), device.FileName),
 			run:         infra.ExecRunner(),
@@ -156,7 +164,7 @@ func newInfraCmdWith(d infraDeps) *cobra.Command {
 		Short: "Devbox k3s cục bộ: cài k3s, ArgoCD, platform và env base", //znf:allow-lang
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(d.upCmd(), d.statusCmd(), d.showCmd(), d.downCmd(), d.configCmd())
+	cmd.AddCommand(d.upCmd(), d.deployCmd(), d.statusCmd(), d.showCmd(), d.downCmd(), d.configCmd())
 	return cmd
 }
 
