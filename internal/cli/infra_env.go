@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -158,7 +159,8 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt)
+	// SIGTERM (timeout, a killed agent) cancels too, so build temp dirs are removed
+	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	home, cfg, err := d.loadConfig()
 	if err != nil {
@@ -281,6 +283,7 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 		if err != nil {
 			return stepOutcome{}, err
 		}
+		ts, bts = envTargets(w, ts), envTargets(w, bts)
 		wts, err := infra.WorktreeRepos(ws, slug)
 		if err != nil {
 			return stepOutcome{}, err
@@ -371,6 +374,15 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 	}
 	fmt.Fprintf(out, "seed login: email %s, domain %s, password %s\n", rep.Login.Email, rep.Login.Domain, pw)
 	return nil
+}
+
+// envTargets keeps the targets the env runs: bases and the seed (built
+// whatever the selection, as in up) and the repos the profile's apps use.
+func envTargets(w infra.Workspace, ts []infra.BuildTarget) []infra.BuildTarget {
+	used := profileRepos(w)
+	return slices.DeleteFunc(slices.Clone(ts), func(t infra.BuildTarget) bool {
+		return !buildsAlways(w, t) && !used[t.Repo]
+	})
 }
 
 // repoTags turns DeployedTags' app key → tag into repo → tag.

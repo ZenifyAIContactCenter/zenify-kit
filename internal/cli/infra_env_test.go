@@ -676,3 +676,24 @@ func TestInfraRm_OrphansWithSlugIsBadArgs(t *testing.T) {
 		}
 	}
 }
+
+// A deploy builds only what the env runs: a scanned repo no app of the
+// profile uses is never built (a heavy one OOMs the devbox and the env is
+// never applied), while the seed and a fixed-tag base image still build.
+func TestInfraDeploy_BuildsOnlyProfileRepos(t *testing.T) {
+	f := fakeDeploy(t) // fakeInfra's scanTargets adds scan-tool, which no app uses
+	f.d.deployedTags = func(context.Context, infra.Runner, infra.Workspace, string) (map[string]string, error) {
+		return nil, nil
+	}
+	if _, _, err := runInfra(f.d, "deploy", "--local"); err != nil {
+		t.Fatalf("err = %v steps = %v", err, *f.steps)
+	}
+	if indexOf(*f.steps, "build scan-tool") >= 0 {
+		t.Errorf("built scan-tool, which no app of profile core uses: %v", *f.steps)
+	}
+	for _, want := range []string{"build demo-seed", "build ui-base", "build shop-gateway"} {
+		if indexOf(*f.steps, want) < 0 {
+			t.Errorf("missing %q: %v", want, *f.steps)
+		}
+	}
+}

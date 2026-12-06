@@ -755,6 +755,15 @@ func buildsAlways(w infra.Workspace, t infra.BuildTarget) bool {
 	return t.Tag != "" || t.Repo == w.Seed.Repo
 }
 
+// profileRepos are the build repos the apps of w (the active profile) use.
+func profileRepos(w infra.Workspace) map[string]bool {
+	in := map[string]bool{}
+	for _, a := range w.EnvApps {
+		in[a.Repo] = true
+	}
+	return in
+}
+
 // chooseRepos returns the repos up builds besides the bases and the seed: the
 // --only repos when given (each must be a target), else the answer of
 // pickBuild, offered the repos the active profile's apps use as basic. nil
@@ -762,10 +771,7 @@ func buildsAlways(w infra.Workspace, t infra.BuildTarget) bool {
 // non-nil answer builds only the bases and the seed.
 func (d infraDeps) chooseRepos(w infra.Workspace, profile string, ts []infra.BuildTarget, only []string) ([]string, error) {
 	var valid, all, basic []string
-	inProfile := map[string]bool{}
-	for _, a := range w.EnvApps {
-		inProfile[a.Repo] = true
-	}
+	inProfile := profileRepos(w)
 	for _, t := range ts {
 		if !slices.Contains(valid, t.Repo) {
 			valid = append(valid, t.Repo)
