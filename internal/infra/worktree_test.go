@@ -275,3 +275,22 @@ func TestOrphanEnvs_InvalidSlugIsError(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+// An unreadable worktree path is an unknown state, never "no worktree": an
+// orphan sweep reading it as gone would delete an env still in use.
+func TestWorktreeRepos_StatErrorIsReturned(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, "repos/be/.worktrees"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// a file where the worktree dir should be makes Stat(<x>/.git) fail with ENOTDIR
+	if err := os.WriteFile(filepath.Join(ws, "repos/be/.worktrees/x"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WorktreeRepos(ws, "x"); err == nil {
+		t.Fatal("err = nil, want the stat error")
+	}
+	if _, err := OrphanEnvs(ws, []string{"x"}); err == nil {
+		t.Fatal("OrphanEnvs err = nil, want the stat error")
+	}
+}

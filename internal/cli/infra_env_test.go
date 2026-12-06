@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -701,6 +702,36 @@ func TestInfraRm_OrphansWithSlugIsBadArgs(t *testing.T) {
 	for _, s := range *f.steps {
 		if strings.HasPrefix(s, "delete") {
 			t.Errorf("deleted: %v", *f.steps)
+		}
+	}
+}
+
+// A build repo only profile full uses need not be checked out for a core
+// deploy: the scan never sees it, so it cannot stop the deploy.
+func TestInfraDeploy_ScanSkipsReposOutsideProfile(t *testing.T) {
+	f := fakeDeploy(t)
+	withFullOnly(t, &f.d)
+	var scanned [][]string
+	scan := f.d.scanTargets
+	f.d.scanTargets = func(ctx context.Context, r infra.Runner, w infra.Workspace, ws, domain, slug string, refs map[string]string) ([]infra.BuildTarget, error) {
+		scanned = append(scanned, w.Repos())
+		if !slices.Contains(w.Scan.Exclude, "shop-gateway") {
+			t.Errorf("shop-gateway not excluded from the scan: %v", w.Scan.Exclude)
+		}
+		return scan(ctx, r, w, ws, domain, slug, refs)
+	}
+	if _, _, err := runInfra(f.d, "deploy", "--local"); err != nil {
+		t.Fatalf("err = %v steps = %v", err, *f.steps)
+	}
+	if len(scanned) == 0 {
+		t.Fatal("scan never ran")
+	}
+	for _, repos := range scanned {
+		if slices.Contains(repos, "shop-gateway") {
+			t.Errorf("scan got shop-gateway (profile full only): %v", repos)
+		}
+		if !slices.Contains(repos, "shop-api") || !slices.Contains(repos, "demo-seed") || !slices.Contains(repos, "ui-base") {
+			t.Errorf("scan lost a needed build: %v", repos)
 		}
 	}
 }

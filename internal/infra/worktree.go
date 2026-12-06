@@ -76,7 +76,14 @@ func WorktreeRepos(ws, slug string) (map[string]string, error) {
 			return nil, fmt.Errorf("worktree repos: %s: %w", e.Name(), err)
 		}
 		p := filepath.Join(append(append([]string{root}, dir...), slug)...)
-		if fi, err := os.Stat(filepath.Join(p, ".git")); err == nil && fi.Mode().IsRegular() {
+		fi, err := os.Stat(filepath.Join(p, ".git"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil { // unknown state is not "no worktree": an orphan sweep must not act on it
+			return nil, fmt.Errorf("worktree repos: %s: %w", e.Name(), err)
+		}
+		if fi.Mode().IsRegular() {
 			out[e.Name()] = p
 		}
 	}

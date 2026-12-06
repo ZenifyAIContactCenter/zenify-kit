@@ -272,14 +272,15 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 
 	var picks []infra.ImagePick
 	if err := v.run(ctx, "scan", func(ctx context.Context) (stepOutcome, error) {
-		ts, err := d.scanTargets(ctx, r, w, ws, tg.domain, slug, nil)
+		sw := scanWorkspace(w)
+		ts, err := d.scanTargets(ctx, r, sw, ws, tg.domain, slug, nil)
 		if err != nil {
 			return stepOutcome{}, err
 		}
 		if err := checkAppRepos(w, ts); err != nil {
 			return stepOutcome{}, err
 		}
-		bts, err := d.scanTargets(ctx, r, w, ws, tg.domain, infra.BaseSlug, nil)
+		bts, err := d.scanTargets(ctx, r, sw, ws, tg.domain, infra.BaseSlug, nil)
 		if err != nil {
 			return stepOutcome{}, err
 		}
@@ -378,6 +379,24 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 
 // envTargets keeps the targets the env runs: bases and the seed (built
 // whatever the selection, as in up) and the repos the profile's apps use.
+// scanWorkspace keeps only the builds this deploy can use (fixed-tag bases,
+// the seed, the profile's repos), so a repo outside the profile need not be
+// checked out; the dropped repos stay out of the scan too.
+func scanWorkspace(w infra.Workspace) infra.Workspace {
+	used := profileRepos(w)
+	sw := w
+	sw.Builds = nil
+	sw.Scan.Exclude = slices.Clone(w.Scan.Exclude)
+	for _, b := range w.Builds {
+		if b.Tag != "" || b.Repo == w.Seed.Repo || used[b.Repo] {
+			sw.Builds = append(sw.Builds, b)
+		} else {
+			sw.Scan.Exclude = append(sw.Scan.Exclude, b.Repo)
+		}
+	}
+	return sw
+}
+
 func envTargets(w infra.Workspace, ts []infra.BuildTarget) []infra.BuildTarget {
 	used := profileRepos(w)
 	return slices.DeleteFunc(slices.Clone(ts), func(t infra.BuildTarget) bool {
