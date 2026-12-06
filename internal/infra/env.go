@@ -191,8 +191,8 @@ func RenderEnvAppRev(w Workspace, slug, domain, chartRef, configRev string, imag
 	if phase != 1 && phase != 2 {
 		return nil, fmt.Errorf("env app: phase %d, want 1 or 2", phase)
 	}
-	if !slugRe.MatchString(slug) {
-		return nil, fmt.Errorf("env app: invalid slug %q", slug)
+	if err := ValidSlug(slug); err != nil {
+		return nil, fmt.Errorf("env app: %w", err)
 	}
 	if err := validDomainName(domain); err != nil {
 		return nil, fmt.Errorf("env app: %w", err)
@@ -269,8 +269,8 @@ const EnvCAConfigMap = "local-ca"
 // ApplyEnvCA creates or updates namespace env-<slug> and ConfigMap local-ca
 // (key ca.crt) holding the local CA's public PEM, by server-side apply.
 func ApplyEnvCA(ctx context.Context, r Runner, slug string, caPEM []byte) error {
-	if !slugRe.MatchString(slug) {
-		return fmt.Errorf("env ca: invalid slug %q", slug)
+	if err := ValidSlug(slug); err != nil {
+		return fmt.Errorf("env ca: %w", err)
 	}
 	crt, err := validateCA(caPEM)
 	if err != nil {
