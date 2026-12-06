@@ -22,7 +22,7 @@ Khi bạn đang làm trong một worktree (`repos/<repo>/.worktrees/<slug>`) và
 
 Slug lấy từ `--slug`, không có thì từ worktree mà thư mục hiện tại đang nằm trong; ngoài worktree mà không có `--slug` thì lệnh thoát mã 2 (`not in a worktree: pass --slug`). Slug không hợp lệ, hoặc là `base` (dành riêng cho `zenify infra up --local`), cũng thoát mã 2.
 
-Với mỗi image, nguồn được chọn theo ba nhánh:
+Với mỗi image, nguồn được chọn theo thứ tự sau:
 
 1. Image gốc có `tag` cố định (mục `builds[]` có `tag`): build từ base ref, bỏ qua khi tag đã có, kể cả khi repo có worktree.
 2. Repo có `.worktrees/<slug>`: build từ worktree (gồm cả thay đổi chưa commit và file untracked).
