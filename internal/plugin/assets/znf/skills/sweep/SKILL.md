@@ -73,7 +73,7 @@ uncommitted changes mean someone's work is in there, and no merge trace means it
 
 Only when `test -f ~/.zenify/infra/state.json` (this machine runs a local devbox); otherwise skip.
 
-- Slug given and `wt sweep` removed the slug's worktree in **every** repo from Step 1 →
+- Slug given, slug is not `base`, and `wt sweep` removed the slug's worktree in **every** repo from Step 1 →
   `zenify infra rm <slug> --local --apply`. A missing env prints `no env <slug>` and exits 0.
 - A repo still holds the slug's worktree → do not remove the env; report
   `kept env <slug> — worktree kept in <repo>`.

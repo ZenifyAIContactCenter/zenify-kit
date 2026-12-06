@@ -180,6 +180,20 @@ func TestInfraDeploy_BaseRefused(t *testing.T) {
 	}
 }
 
+// FR-5.1: an invalid --slug is a usage error and builds or applies nothing.
+func TestInfraDeploy_InvalidSlugIsBadArgs(t *testing.T) {
+	f := fakeDeploy(t)
+	_, _, err := runInfra(f.d, "deploy", "--local", "--slug", "Bad_Slug")
+	if exitcode.Code(err) != exitcode.BadArgs {
+		t.Fatalf("err = %v (code %d)", err, exitcode.Code(err))
+	}
+	for _, s := range *f.steps {
+		if strings.HasPrefix(s, "build") || s == "apply" {
+			t.Errorf("acted on bad slug: %q", s)
+		}
+	}
+}
+
 // SC-6: a devbox at maxEnvs refuses a new env before any build, naming the
 // envs the user can remove.
 func TestInfraDeploy_MaxEnvsRefusesNewEnv(t *testing.T) {
@@ -304,7 +318,7 @@ func TestInfraDeploy_JSONSingleObject(t *testing.T) {
 			t.Errorf("images[%s] = %+v, want %+v", repo, got, want)
 		}
 	}
-	if rep.URLs["shop-web"] != "https://web-x.zenify.test" || rep.Login.Email != "admin@demo.example" || rep.Login.Domain != "demotenant" {
+	if rep.URLs["web"] != "https://web-x.zenify.test" || rep.Login.Email != "admin@demo.example" || rep.Login.Domain != "demotenant" {
 		t.Errorf("urls = %v login = %+v", rep.URLs, rep.Login)
 	}
 	if !strings.Contains(errOut, "env-phase-2") {
@@ -585,8 +599,22 @@ func TestInfraRm_ApplyDeletesAppThenNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, n := indexOf(*f.steps, "delete-app env-x"), indexOf(*f.steps, "delete-ns env-x")
-	if a < 0 || n < a || indexOf(*f.steps, "lock") > a {
+	if l := indexOf(*f.steps, "lock"); a < 0 || n < a || l < 0 || l > a {
 		t.Errorf("steps = %v", *f.steps)
+	}
+}
+
+// FR-5.1: a slug that is not a valid k8s name segment is a usage error, before any delete.
+func TestInfraRm_InvalidSlugIsBadArgs(t *testing.T) {
+	f := rmFixture(t, "env-base")
+	_, _, err := runInfra(f.d, "rm", "Bad_Slug", "--local", "--apply")
+	if exitcode.Code(err) != exitcode.BadArgs {
+		t.Fatalf("err = %v (code %d)", err, exitcode.Code(err))
+	}
+	for _, s := range *f.steps {
+		if strings.HasPrefix(s, "delete") {
+			t.Errorf("deleted on bad slug: %q", s)
+		}
 	}
 }
 

@@ -363,7 +363,7 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 	rep.URLs = map[string]string{}
 	for _, a := range w.EnvApps {
 		if a.Svc != "" {
-			rep.URLs[a.Key] = "https://" + infra.Host(a.Svc, slug, tg.domain)
+			rep.URLs[a.Svc] = "https://" + infra.Host(a.Svc, slug, tg.domain)
 		}
 	}
 	rep.Login = deployLogin{Email: w.Seed.Accounts[0].Email, Domain: w.Seed.Tenant}
