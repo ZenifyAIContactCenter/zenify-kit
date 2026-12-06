@@ -1,7 +1,10 @@
 package infra
 
 import (
+	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -90,5 +93,127 @@ func TestValidSlug(t *testing.T) {
 		if err := ValidSlug(s); err == nil {
 			t.Errorf("ValidSlug(%q) = nil, want error", s)
 		}
+	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func newGitRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	gitIn(t, dir, "init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "-m", "init")
+	return dir
+}
+
+var plainTarget = BuildTarget{Dir: ".", Dockerfile: "Dockerfile"}
+
+// A clean worktree must resolve to the plain commit tag, so it reuses the image built from that commit.
+func TestWorktreeTag_CleanIsShaTag(t *testing.T) {
+	dir := newGitRepo(t)
+	tag, err := WorktreeTag(context.Background(), ExecBuildRunner(), dir, plainTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "sha-" + gitIn(t, dir, "rev-parse", "--short=7", "HEAD"); tag != want {
+		t.Fatalf("tag = %q want %q", tag, want)
+	}
+}
+
+// A new untracked file must change the tag, otherwise the deploy runs a stale image missing that file.
+func TestWorktreeTag_UntrackedFileChangesTag(t *testing.T) {
+	dir := newGitRepo(t)
+	r := ExecBuildRunner()
+	clean, err := WorktreeTag(context.Background(), r, dir, plainTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err := WorktreeTag(context.Background(), r, dir, plainTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(dirty, "-dirty-") || dirty == clean {
+		t.Fatalf("dirty tag %q must differ from clean %q and contain -dirty-", dirty, clean)
+	}
+}
+
+// The same content must give the same tag, so redeploying does not rebuild.
+func TestWorktreeTag_SameDiffSameTag(t *testing.T) {
+	dir := newGitRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := ExecBuildRunner()
+	a, err := WorktreeTag(context.Background(), r, dir, plainTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := WorktreeTag(context.Background(), r, dir, plainTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != b {
+		t.Fatalf("tags differ: %q vs %q", a, b)
+	}
+}
+
+// Computing the tag must not stage anything in the developer's own index.
+func TestWorktreeTag_LeavesIndexUntouched(t *testing.T) {
+	dir := newGitRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, dir, "diff", "--cached", "--name-only"); got != "" {
+		t.Fatalf("staged before: %q", got)
+	}
+	if _, err := WorktreeTag(context.Background(), ExecBuildRunner(), dir, plainTarget); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, dir, "diff", "--cached", "--name-only"); got != "" {
+		t.Fatalf("staged after: %q", got)
+	}
+}
+
+type failAddRunner struct{ BuildRunner }
+
+func (f failAddRunner) RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
+	for _, a := range args {
+		if a == "add" {
+			return nil, errors.New("add failed")
+		}
+	}
+	return f.BuildRunner.RunEnv(ctx, env, name, args...)
+}
+
+// A failed git step must not leave temp index files piling up on the dev's disk.
+func TestWorktreeTag_TempIndexRemovedOnError(t *testing.T) {
+	dir := newGitRepo(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	if _, err := WorktreeTag(context.Background(), failAddRunner{ExecBuildRunner()}, dir, plainTarget); err == nil {
+		t.Fatal("want error")
+	}
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Fatalf("temp leftovers: %v", left)
 	}
 }

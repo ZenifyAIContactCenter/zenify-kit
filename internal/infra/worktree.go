@@ -1,11 +1,13 @@
 package infra
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/wt"
 )
@@ -79,4 +81,45 @@ func WorktreeRepos(ws, slug string) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// WorktreeTag is the image tag of the worktree at dir: the HEAD commit plus
+// everything changed since, untracked files included (not ignored ones). The
+// diff is computed in a throwaway index, so the developer's own index is never
+// touched; the temp dir is removed on every path.
+func WorktreeTag(ctx context.Context, r BuildRunner, dir string, t BuildTarget) (string, error) {
+	out, err := r.Run(ctx, nil, "git", "-C", dir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("worktree tag %s: rev-parse: %w", dir, err)
+	}
+	sha := strings.TrimSpace(string(out))
+	tmp, err := os.MkdirTemp("", "zenify-index-")
+	if err != nil {
+		return "", fmt.Errorf("worktree tag %s: %w", dir, err)
+	}
+	defer os.RemoveAll(tmp)
+	env := []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index")}
+	for _, args := range [][]string{{"read-tree", "HEAD"}, {"add", "-A"}} {
+		if _, err := r.RunEnv(ctx, env, "git", append([]string{"-C", dir}, args...)...); err != nil {
+			return "", fmt.Errorf("worktree tag %s: git %s: %w", dir, args[0], err)
+		}
+	}
+	diff, err := r.RunEnv(ctx, env, "git", "-C", dir, "diff", "--cached", "--binary", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("worktree tag %s: git diff: %w", dir, err)
+	}
+	return VariantTag(ImageTag(sha, diff), t), nil
+}
+
+// BuildFromWorktree builds t from the worktree at dir, dirty and untracked
+// files included. An existing tag is not rebuilt (Built=false).
+func BuildFromWorktree(ctx context.Context, r BuildRunner, ws string, t BuildTarget, dir string) (BuildResult, error) {
+	start := time.Now()
+	tag, err := WorktreeTag(ctx, r, dir, t)
+	if err != nil {
+		return BuildResult{}, err
+	}
+	t.Dir = filepath.Join(dir, t.Dir)
+	built, err := Build(ctx, r, ws, t, tag)
+	return BuildResult{Image: t.Image, Tag: tag, Built: built, Duration: time.Since(start)}, err
 }
