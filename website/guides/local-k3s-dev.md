@@ -6,12 +6,25 @@ title: Làm việc trên devbox k3s
 
 Trang này dành cho người đã dựng devbox bằng [Devbox k3s cục bộ](/guides/local-k3s) và cần tự xem, sửa, gỡ lỗi env bằng `kubectl`, ArgoCD và registry nội bộ.
 
-## Bốn lệnh của `zenify infra`
+## Các lệnh của `zenify infra`
 
 - [`zenify infra up --local`](/reference/cli/zenify_infra_up): cài hoặc sửa k3s, ArgoCD, platform, CA, DNS, build image rồi dựng env `base`. Lệnh hiện từng bước đánh số với việc đang làm và thời gian chờ; log đầy đủ ở `~/.zenify/infra/logs/`. Chạy lại được; bước đã xong in `unchanged`.
 - [`zenify infra status --local`](/reference/cli/zenify_infra_status): sức khoẻ k3s, ArgoCD, platform, từng env, DNS và trust CA.
 - [`zenify infra show --local`](/reference/cli/zenify_infra_show): URL, repo, image tag của từng app, tài khoản seed, và mục `cluster` (kubeconfig, context, node, registry, ArgoCD, OpenBao nếu có).
 - [`zenify infra down --local`](/reference/cli/zenify_infra_down): mặc định chỉ preview; `--apply` xoá env và platform, `--purge` gỡ luôn k3s, CA, DNS, firewall và cache buildkit (`/var/lib/zenify/buildkit`).
+- [`deploy`](/reference/cli/zenify_infra_deploy), [`ls`](/reference/cli/zenify_infra_ls), [`logs`](/reference/cli/zenify_infra_logs), [`rm`](/reference/cli/zenify_infra_rm): env theo worktree, xem [Env theo worktree](/guides/local-k3s#env-theo-worktree).
+
+## Env theo worktree: nguồn image và profile
+
+[`zenify infra deploy --local`](/reference/cli/zenify_infra_deploy) chọn nguồn cho từng image của env `env-<slug>` theo ba nhánh: (1) repo có worktree cùng slug thì build từ worktree (`source: worktree`); (2) image phụ thuộc slug (có `envArgs` dùng `slug`/`domain`, như web) thì build lại từ base ref cho env này (`source: base`); (3) còn lại dùng lại tag đang chạy ở `base` (`source: base`, không build; `--refresh-base` build lại từ base ref mới nhất). Mọi image build xong mới apply.
+
+Profile của env nằm ở annotation `zenify.dev/profile` trên Application gốc `env-<slug>`:
+
+```bash
+kubectl -n argocd get application env-<slug> -o jsonpath='{.metadata.annotations.zenify\.dev/profile}'
+```
+
+`zenify infra show --local --json` có trường `profile` cho từng phần tử của `envs`; `zenify infra ls --local --json` in mảng `[{slug, profile, sync, health, url, orphan}]` với `orphan: true` cho env không còn `.worktrees/<slug>`. `deploy` và `rm` không ghi `state.json` (chỉ `up`/`down` ghi).
 
 ## kubectl với kubeconfig của devbox
 

@@ -1,7 +1,7 @@
 ---
 name: sweep
 description: Tear down a finished task — dev servers, terminal workspaces, worktrees and branches, across every repo it touched. Use when work has landed and the workspace should go back to clean, or when asked to clean up or tidy up after a task. Refuses to report success when nothing has merged.
-allowed-tools: Bash(wt *) Bash(git *) Bash(node *) Bash(ls *) Bash(zenify infra *) Bash(test *) Read
+allowed-tools: Bash(wt *) Bash(git *) Bash(node *) Bash(ls *) Bash(zenify infra rm *) Bash(test *) Read
 ---
 
 **The destructive work is `wt sweep`, not this file.** Everything that stops a process or deletes a

@@ -56,6 +56,26 @@ Gỡ những gì `--remote` đã làm, chạy trên devbox: `sudo rm /etc/sudoer
 
 Mật khẩu sudo của laptop chỉ được hỏi một lần, và chỉ khi có gì cần đổi; chạy lại khi hosts và CA đã đúng thì in `laptop skip` và không hỏi. Chỉ laptop Linux được cấu hình; macOS và hệ khác chỉ in các dòng hosts cần thêm và đường dẫn CA trên devbox. Bước `laptop` lỗi khi `up` thành công thì `--remote` thoát khác 0; khi `up` đã lỗi thì chỉ in cảnh báo. Gỡ trên laptop: xoá block `zenify devbox <tên>` trong `/etc/hosts`, `sudo rm /etc/ca-certificates/trust-source/anchors/zenify-devbox-<tên>.crt && sudo update-ca-trust` (Arch).
 
+## Env theo worktree
+
+Mỗi worktree có thể có env riêng `env-<slug>` (host `<svc>-<slug>.<domain>`), tách khỏi `base`. Trên devbox, đứng trong worktree (`repos/<repo>/.worktrees/<slug>`):
+
+```bash
+zenify infra deploy --local            # build image từ worktree, dựng env-<slug>
+zenify infra ls --local                # slug, profile, sync/health, URL web, cột orphan
+zenify infra logs web --local -f       # log của một svc (ngoài worktree: thêm --slug)
+zenify infra rm <slug> --local         # preview
+zenify infra rm <slug> --local --apply # xoá env (Application, namespace, volume)
+zenify infra rm --orphans --local --apply
+```
+
+- [`deploy`](/reference/cli/zenify_infra_deploy) build image của repo có worktree cùng slug; image phụ thuộc slug (như web) được build lại cho env; phần còn lại dùng lại tag của `base` (thêm `--refresh-base` để build lại từ base ref mới nhất). Image lỗi thì không apply gì. Profile `core`/`full` được nhớ ở env, lần sau không cần truyền lại.
+- [`ls`](/reference/cli/zenify_infra_ls) đánh dấu `orphan` cho env không còn worktree nào; [`rm --orphans`](/reference/cli/zenify_infra_rm) xoá đúng các env đó. `rm` mặc định chỉ preview, cần `--apply`.
+- `/znf:sweep` trên devbox tự xoá env của worktree sau khi xoá worktree.
+- Số env bị chặn bởi `maxEnvs` (đặt bằng `zenify infra config --local --max-envs <n>`); đủ số thì `deploy` env mới dừng trước khi build.
+- Image trong registry nội bộ chưa được dọn khi xoá env.
+- Laptop chưa tự có `/etc/hosts` cho env mới; việc này sẽ có ở lát 3. Tạm thời thêm tay các host `<svc>-<slug>.<domain>` trỏ về IP devbox.
+
 ## Gỡ
 
 [`zenify infra down --local`](/reference/cli/zenify_infra_down) chỉ in preview. Thêm `--apply` để xoá env và platform; thêm `--purge` để gỡ luôn k3s, CA, split DNS, firewall và cache buildkit (`/var/lib/zenify/buildkit`).
