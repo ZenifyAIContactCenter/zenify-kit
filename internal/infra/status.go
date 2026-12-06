@@ -307,3 +307,13 @@ func UninstallK3s(ctx context.Context, r Runner) error {
 	}
 	return nil
 }
+
+// LogsArgs is the kubectl argv that prints the logs of app in env slug.
+func LogsArgs(slug, app string, follow bool) []string {
+	args := kubectlArgs("logs", "-n", EnvNamespace(slug), "-l", "app.kubernetes.io/instance="+ChildAppName(app, slug),
+		"--all-containers", "--prefix", "--tail=200")
+	if follow {
+		args = append(args, "-f")
+	}
+	return args
+}

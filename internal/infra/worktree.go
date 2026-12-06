@@ -127,3 +127,25 @@ func BuildFromWorktree(ctx context.Context, r BuildRunner, ws string, t BuildTar
 	built, err := Build(ctx, r, ws, t, tag)
 	return BuildResult{Image: t.Image, Tag: tag, Built: built, Duration: time.Since(start)}, err
 }
+
+// OrphanEnvs returns the slugs (never base) that have no worktree in any repo
+// of ws. An invalid slug is an error, never an orphan.
+func OrphanEnvs(ws string, slugs []string) ([]string, error) {
+	var out []string
+	for _, s := range slugs {
+		if s == BaseSlug {
+			continue
+		}
+		if err := ValidSlug(s); err != nil {
+			return nil, fmt.Errorf("orphan envs: %w", err)
+		}
+		repos, err := WorktreeRepos(ws, s)
+		if err != nil {
+			return nil, err
+		}
+		if len(repos) == 0 {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}

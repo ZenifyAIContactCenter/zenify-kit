@@ -81,16 +81,19 @@ func PickImages(in PickInput) ([]ImagePick, error) {
 	return out, nil
 }
 
-// CountEnvs counts the slug envs among Application names: env-* except env-base.
-func CountEnvs(apps []string) int {
-	n := 0
+// EnvSlugs lists the slug envs among Application names: env-* except env-base.
+func EnvSlugs(apps []string) []string {
+	var out []string
 	for _, a := range apps {
-		if strings.HasPrefix(a, "env-") && a != EnvAppName(BaseSlug) {
-			n++
+		if s, ok := strings.CutPrefix(a, "env-"); ok && a != EnvAppName(BaseSlug) {
+			out = append(out, s)
 		}
 	}
-	return n
+	return out
 }
+
+// CountEnvs counts the slug envs among Application names.
+func CountEnvs(apps []string) int { return len(EnvSlugs(apps)) }
 
 // EnvMeta is what the root Application env-<slug> was last applied with.
 type EnvMeta struct {

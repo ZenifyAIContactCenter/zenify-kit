@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -96,22 +98,32 @@ func (d infraDeps) runDeploy(ctx context.Context, out, errW io.Writer, o deployO
 	return err
 }
 
+// cwdWorktreeSlug is the slug of the worktree the current directory is in.
+func (d infraDeps) cwdWorktreeSlug(ws string) (string, bool, error) {
+	cwd, err := d.cwd()
+	if err != nil {
+		return "", false, failStep("slug", fmt.Errorf("current directory: %w", err))
+	}
+	if cwd, err = filepath.EvalSymlinks(cwd); err != nil {
+		return "", false, failStep("slug", err)
+	}
+	if ws, err = filepath.EvalSymlinks(ws); err != nil {
+		return "", false, failStep("slug", err)
+	}
+	slug, ok := infra.WorktreeSlug(ws, cwd)
+	return slug, ok, nil
+}
+
 // deploySlug is --slug, else the slug of the worktree the current directory is in.
 func (d infraDeps) deploySlug(ws, flagSlug string) (string, error) {
 	slug := flagSlug
 	if slug == "" {
-		cwd, err := d.cwd()
-		if err != nil {
-			return "", failStep("slug", fmt.Errorf("current directory: %w", err))
-		}
-		if cwd, err = filepath.EvalSymlinks(cwd); err != nil {
-			return "", failStep("slug", err)
-		}
-		if ws, err = filepath.EvalSymlinks(ws); err != nil {
-			return "", failStep("slug", err)
-		}
 		var ok bool
-		if slug, ok = infra.WorktreeSlug(ws, cwd); !ok {
+		var err error
+		if slug, ok, err = d.cwdWorktreeSlug(ws); err != nil {
+			return "", err
+		}
+		if !ok {
 			return "", exitcode.New(exitcode.BadArgs, errors.New("not in a worktree: pass --slug"))
 		}
 	}
@@ -231,12 +243,7 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 				return stepOutcome{}, err
 			}
 			if n := infra.CountEnvs(apps); n >= cfg.MaxEnvs {
-				var envs []string
-				for _, a := range apps {
-					if strings.HasPrefix(a, "env-") && a != infra.EnvAppName(infra.BaseSlug) {
-						envs = append(envs, strings.TrimPrefix(a, "env-"))
-					}
-				}
+				envs := infra.EnvSlugs(apps)
 				return stepOutcome{}, fmt.Errorf("%d env(s) already run, maxEnvs is %d (%s): remove one, or raise the limit with zenify infra config --local --max-envs <n>",
 					n, cfg.MaxEnvs, strings.Join(envs, ", "))
 			}
@@ -375,4 +382,322 @@ func repoTags(w infra.Workspace, tags map[string]string) map[string]string {
 		}
 	}
 	return out
+}
+
+// streamCommand runs name with stdout and stderr wired to this process; a
+// cancelled ctx (Ctrl-C while following) is a normal end, not an error.
+func streamCommand(ctx context.Context, name string, args ...string) error {
+	c := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204 -- argv built from validated slug/app names and fixed strings
+	c.Stdout, c.Stderr = os.Stdout, os.Stderr
+	err := c.Run()
+	if err != nil && ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+// lsRow is one env of `infra ls`.
+type lsRow struct {
+	Slug    string `json:"slug"`
+	Profile string `json:"profile"`
+	Sync    string `json:"sync"`
+	Health  string `json:"health"`
+	URL     string `json:"url"`
+	Orphan  bool   `json:"orphan"`
+}
+
+func (d infraDeps) lsCmd() *cobra.Command {
+	var local, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "ls",
+		Short: "Liệt kê các env: profile, trạng thái, URL web, env mồ côi", //znf:allow-lang
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := requireLocal(local); err != nil {
+				return err
+			}
+			rows, err := d.lsRows(cmd.Context())
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				b, err := json.MarshalIndent(rows, "", "  ")
+				if err != nil {
+					return failStep("ls", err)
+				}
+				fmt.Fprintln(out, string(b))
+				return nil
+			}
+			for _, r := range rows {
+				line := fmt.Sprintf("%s  %s  %s/%s  %s", r.Slug, r.Profile, r.Sync, r.Health, r.URL)
+				if r.Orphan {
+					line += "  orphan"
+				}
+				fmt.Fprintln(out, line)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&local, "local", false, "target the local k3s devbox (required)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print a JSON array")
+	return cmd
+}
+
+func (d infraDeps) lsRows(ctx context.Context) ([]lsRow, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	home, cfg, err := d.loadConfig()
+	if err != nil {
+		return nil, failStep("config", err)
+	}
+	ws, ok, err := d.workspace()
+	if err != nil {
+		return nil, failStep("workspace", err)
+	}
+	if !ok {
+		return nil, failStep("workspace", errors.New("no zenify workspace found (run zenify up first)"))
+	}
+	tg, err := d.resolveTarget(ctx, home, cfg, "")
+	if err != nil {
+		return nil, failStep("target", err)
+	}
+	w, err := d.spec(ws)
+	if err != nil {
+		return nil, failStep("workspace", err)
+	}
+	baseProfile, err := savedProfile(tg.state)
+	if err != nil {
+		return nil, err
+	}
+	rep, err := d.show(ctx, d.runner, w.ForProfile(baseProfile), home, tg.domain, "")
+	if err != nil {
+		return nil, exitcode.New(exitcode.Fail, err) // already prefixed "show:"
+	}
+	slugs := make([]string, len(rep.Envs))
+	for i, e := range rep.Envs {
+		slugs[i] = e.Slug
+	}
+	orphans, err := infra.OrphanEnvs(ws, slugs)
+	if err != nil {
+		return nil, failStep("ls", err)
+	}
+	rows := make([]lsRow, 0, len(rep.Envs))
+	for _, e := range rep.Envs {
+		r := lsRow{Slug: e.Slug, Profile: e.Profile, Sync: e.Sync, Health: e.Health, Orphan: slices.Contains(orphans, e.Slug)}
+		if r.Profile == "" {
+			r.Profile = baseProfile
+		}
+		for _, a := range e.Apps {
+			if a.Svc == "web" {
+				r.URL = a.URL
+			}
+		}
+		rows = append(rows, r)
+	}
+	return rows, nil
+}
+
+func (d infraDeps) logsCmd() *cobra.Command {
+	var (
+		local, follow bool
+		slug          string
+	)
+	cmd := &cobra.Command{
+		Use:   "logs <svc>",
+		Short: "Xem log của một svc trong env (mặc định env của worktree hiện tại, ngoài worktree là base)", //znf:allow-lang
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := requireLocal(local); err != nil {
+				return err
+			}
+			return d.runLogs(cmd.Context(), args[0], slug, follow)
+		},
+	}
+	cmd.Flags().BoolVar(&local, "local", false, "target the local k3s devbox (required)")
+	cmd.Flags().StringVar(&slug, "slug", "", "env slug (default: the worktree the current directory is in, else base)")
+	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "follow the log")
+	return cmd
+}
+
+func (d infraDeps) runLogs(ctx context.Context, svc, flagSlug string, follow bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt)
+	defer stopSignals()
+	home, _, err := d.loadConfig()
+	if err != nil {
+		return failStep("config", err)
+	}
+	ws, ok, err := d.workspace()
+	if err != nil {
+		return failStep("workspace", err)
+	}
+	if !ok {
+		return failStep("workspace", errors.New("no zenify workspace found (run zenify up first)"))
+	}
+	slug := flagSlug
+	if slug == "" {
+		var inWorktree bool
+		if slug, inWorktree, err = d.cwdWorktreeSlug(ws); err != nil {
+			return err
+		}
+		if !inWorktree {
+			slug = infra.BaseSlug
+		}
+	}
+	if err := infra.ValidSlug(slug); err != nil {
+		return exitcode.New(exitcode.BadArgs, err)
+	}
+	st, err := infra.LoadState(home)
+	if err != nil {
+		return failStep("state", err)
+	}
+	meta, err := d.envMeta(ctx, d.runner, slug)
+	if err != nil {
+		return failStep("env", err)
+	}
+	if !meta.Exists {
+		return failStep("env", fmt.Errorf("no env %s (zenify infra ls --local lists them)", slug))
+	}
+	profile := meta.Profile
+	if profile == "" {
+		if profile, err = savedProfile(st); err != nil {
+			return err
+		}
+	}
+	if !infra.ValidProfile(profile) {
+		return exitcode.New(exitcode.BadArgs, fmt.Errorf("env %s: saved profile %q is not %s or %s", slug, profile, infra.ProfileCore, infra.ProfileFull))
+	}
+	w, err := d.spec(ws)
+	if err != nil {
+		return failStep("workspace", err)
+	}
+	w = w.ForProfile(profile)
+	var valid []string
+	for _, a := range w.EnvApps {
+		if a.Svc == "" {
+			continue
+		}
+		if a.Svc == svc {
+			if err := d.stream(ctx, "kubectl", infra.LogsArgs(slug, a.Key, follow)...); err != nil {
+				return failStep("logs", err)
+			}
+			return nil
+		}
+		valid = append(valid, a.Svc)
+	}
+	return exitcode.New(exitcode.BadArgs, fmt.Errorf("unknown svc %s (valid: %s)", svc, strings.Join(valid, ", ")))
+}
+
+func (d infraDeps) rmCmd() *cobra.Command {
+	var local, apply, orphans bool
+	cmd := &cobra.Command{
+		Use:   "rm [slug]",
+		Short: "Xoá env (application + namespace + volume); --orphans xoá các env không còn worktree", //znf:allow-lang
+		Args: func(cmd *cobra.Command, args []string) error {
+			check := cobra.ExactArgs(1)
+			if orphans {
+				check = cobra.NoArgs
+			}
+			if err := check(cmd, args); err != nil {
+				return exitcode.New(exitcode.BadArgs, err)
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := requireLocal(local); err != nil {
+				return err
+			}
+			if orphans {
+				return d.runRm(cmd.Context(), cmd.OutOrStdout(), "", true, apply)
+			}
+			return d.runRm(cmd.Context(), cmd.OutOrStdout(), args[0], false, apply)
+		},
+	}
+	cmd.Flags().BoolVar(&local, "local", false, "target the local k3s devbox (required)")
+	cmd.Flags().BoolVar(&apply, "apply", false, "delete for real (default: preview only)")
+	cmd.Flags().BoolVar(&orphans, "orphans", false, "remove every env that no longer has a worktree")
+	return cmd
+}
+
+// runRm previews, or with apply deletes under the infra lock, env slug or every orphan env.
+func (d infraDeps) runRm(ctx context.Context, out io.Writer, slug string, orphans, apply bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !orphans {
+		if err := infra.ValidSlug(slug); err != nil {
+			return exitcode.New(exitcode.BadArgs, err)
+		}
+		if slug == infra.BaseSlug {
+			return exitcode.New(exitcode.BadArgs, errors.New("remove env base with zenify infra down --local"))
+		}
+	}
+	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt)
+	defer stopSignals()
+	home, _, err := d.loadConfig()
+	if err != nil {
+		return failStep("config", err)
+	}
+	ws, ok, err := d.workspace()
+	if err != nil {
+		return failStep("workspace", err)
+	}
+	if !ok {
+		return failStep("workspace", errors.New("no zenify workspace found (run zenify up first)"))
+	}
+	if apply {
+		unlock, err := d.lock(home)
+		if err != nil {
+			return failStep("lock", err)
+		}
+		defer func() {
+			if uerr := unlock(); uerr != nil {
+				fmt.Fprintf(out, "warning: release infra lock: %v\n", uerr)
+			}
+		}()
+	}
+	apps, err := d.envApps(ctx, d.runner)
+	if err != nil {
+		return failStep("env", err)
+	}
+	targets := []string{slug}
+	if orphans {
+		if targets, err = infra.OrphanEnvs(ws, infra.EnvSlugs(apps)); err != nil {
+			return failStep("orphans", err)
+		}
+		if len(targets) == 0 {
+			fmt.Fprintln(out, "no orphan env")
+			return nil
+		}
+	}
+	for _, s := range targets {
+		name, ns := infra.EnvAppName(s), infra.EnvNamespace(s)
+		hasApp := slices.Contains(apps, name)
+		switch {
+		case !apply && !hasApp:
+			fmt.Fprintf(out, "no env %s\n", s)
+		case !apply:
+			fmt.Fprintf(out, "would delete application %s and namespace %s (and its volumes); rerun with --apply\n", name, ns)
+		default:
+			if hasApp {
+				if err := d.deleteApp(ctx, d.runner, name, true); err != nil {
+					return failStep("rm "+s, err)
+				}
+			}
+			// Also clears a namespace left behind by an earlier rm that stopped half way.
+			if err := d.deleteNamespace(ctx, d.runner, ns); err != nil {
+				return failStep("rm "+s, err)
+			}
+			if hasApp {
+				fmt.Fprintf(out, "removed env %s\n", s)
+			} else {
+				fmt.Fprintf(out, "no env %s\n", s)
+			}
+		}
+	}
+	return nil
 }

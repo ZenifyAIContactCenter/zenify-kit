@@ -112,3 +112,23 @@ func TestLivePlatform(t *testing.T) {
 		t.Fatalf("ok=%v err=%v calls=%v", ok, err, none.calls)
 	}
 }
+
+// logs must select the child Application's pods in the env namespace, so a
+// dev reads the svc of the env they asked for and not another env's.
+func TestLogsArgs_SelectsChildApp(t *testing.T) {
+	got := strings.Join(LogsArgs("x", "shop-api", false), " ")
+	want := "--kubeconfig " + K3sKubeconfig + " logs -n env-x -l app.kubernetes.io/instance=shop-api-x-local --all-containers --prefix --tail=200"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if f := LogsArgs("x", "shop-api", true); f[len(f)-1] != "-f" {
+		t.Errorf("follow: %v", f)
+	}
+}
+
+func TestEnvSlugs_SkipsBaseAndNonEnv(t *testing.T) {
+	got := EnvSlugs([]string{"env-base", "env-a", "local-platform", "env-b"})
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Errorf("got %v", got)
+	}
+}

@@ -418,3 +418,261 @@ func TestInfraDeploy_LockHeldStops(t *testing.T) {
 		}
 	}
 }
+
+// envShow fakes `show` with the given envs ("slug:profile"); the worktree
+// fixture only has a worktree for slug x.
+func (f *deployFixture) envShow(envs ...string) {
+	f.d.show = func(context.Context, infra.Runner, infra.Workspace, string, string, string) (infra.ShowReport, error) {
+		rep := infra.ShowReport{Envs: []infra.ShowEnv{}}
+		for _, e := range envs {
+			slug, profile, _ := strings.Cut(e, ":")
+			rep.Envs = append(rep.Envs, infra.ShowEnv{Slug: slug, Profile: profile, Sync: "Synced", Health: "Healthy",
+				Apps: []infra.ShowApp{{Svc: "be", URL: "https://be-" + slug + ".zenify.test"}, {Svc: "web", URL: "https://web-" + slug + ".zenify.test"}}})
+		}
+		return rep, nil
+	}
+}
+
+// ls shows each env's profile (base falls back to the saved one) and its web URL,
+// and marks the env whose worktrees are all gone.
+func TestInfraLs_JSONHasProfile(t *testing.T) {
+	f := fakeDeploy(t)
+	f.envShow("base:", "x:full", "y:core")
+	out, _, err := runInfra(f.d, "ls", "--local", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		Slug, Profile, Sync, Health, URL string
+		Orphan                           bool
+	}
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := []struct {
+		slug, profile, url string
+		orphan             bool
+	}{
+		{"base", "core", "https://web-base.zenify.test", false},
+		{"x", "full", "https://web-x.zenify.test", false},
+		{"y", "core", "https://web-y.zenify.test", true},
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("rows = %+v", rows)
+	}
+	for i, w := range want {
+		g := rows[i]
+		if g.Slug != w.slug || g.Profile != w.profile || g.URL != w.url || g.Orphan != w.orphan || g.Sync != "Synced" || g.Health != "Healthy" {
+			t.Errorf("row %d = %+v, want %+v", i, g, w)
+		}
+	}
+}
+
+func TestInfraLs_MarksOrphan(t *testing.T) {
+	f := fakeDeploy(t)
+	f.envShow("base:core", "x:core", "y:core")
+	out, _, err := runInfra(f.d, "ls", "--local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if got := strings.HasSuffix(line, "orphan"); got != strings.HasPrefix(line, "y ") {
+			t.Errorf("line %q orphan=%v", line, got)
+		}
+	}
+}
+
+// logsFixture records the argv logs streams and gives env x the core profile.
+func logsFixture(t *testing.T, profile string) (deployFixture, *[]string) {
+	f := fakeDeploy(t)
+	var got []string
+	f.d.stream = func(_ context.Context, name string, args ...string) error {
+		got = append([]string{name}, args...)
+		return nil
+	}
+	f.d.envMeta = func(_ context.Context, _ infra.Runner, slug string) (infra.EnvMeta, error) {
+		return infra.EnvMeta{Exists: true, Profile: profile}, nil
+	}
+	return f, &got
+}
+
+func TestInfraLogs_StreamsChildOfWorktreeEnv(t *testing.T) {
+	f, got := logsFixture(t, infra.ProfileCore)
+	if _, _, err := runInfra(f.d, "logs", "be", "--local", "-f"); err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Join(*got, " ")
+	if !strings.HasPrefix(line, "kubectl ") || !strings.Contains(line, "-n env-x -l app.kubernetes.io/instance=shop-api-x-local") || !strings.HasSuffix(line, " -f") {
+		t.Errorf("argv = %s", line)
+	}
+}
+
+// Outside a worktree there is no env of the dev's own: logs read env base.
+func TestInfraLogs_OutsideWorktreeUsesBase(t *testing.T) {
+	f, got := logsFixture(t, "")
+	f.d.cwd = func() (string, error) { return f.ws, nil }
+	if _, _, err := runInfra(f.d, "logs", "be", "--local"); err != nil {
+		t.Fatal(err)
+	}
+	if line := strings.Join(*got, " "); !strings.Contains(line, "-n env-base -l app.kubernetes.io/instance=shop-api-base-local") {
+		t.Errorf("argv = %s", line)
+	}
+}
+
+func TestInfraLogs_UnknownSvcListsValid(t *testing.T) {
+	f, got := logsFixture(t, infra.ProfileCore)
+	_, _, err := runInfra(f.d, "logs", "nope", "--local")
+	if exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "unknown svc nope (valid: ") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, s := range []string{"be", "hub", "web"} {
+		if !strings.Contains(err.Error(), s) {
+			t.Errorf("valid list lacks %s: %v", s, err)
+		}
+	}
+	if len(*got) != 0 {
+		t.Errorf("streamed: %v", *got)
+	}
+}
+
+// A core env does not run full-only svcs, so asking for one must not be accepted.
+func TestInfraLogs_CoreEnvRejectsFullOnlySvc(t *testing.T) {
+	f, got := logsFixture(t, infra.ProfileCore)
+	withFullOnly(t, &f.d)
+	_, _, err := runInfra(f.d, "logs", "hub", "--local")
+	if exitcode.Code(err) != exitcode.BadArgs || strings.Contains(strings.SplitN(err.Error(), "(valid:", 2)[1], "hub") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*got) != 0 {
+		t.Errorf("streamed: %v", *got)
+	}
+	f.d.envMeta = func(context.Context, infra.Runner, string) (infra.EnvMeta, error) {
+		return infra.EnvMeta{Exists: true, Profile: infra.ProfileFull}, nil
+	}
+	if _, _, err := runInfra(f.d, "logs", "hub", "--local"); err != nil {
+		t.Fatalf("full env: %v", err)
+	}
+}
+
+// rmFixture lists the given env apps and gives worktree x only.
+func rmFixture(t *testing.T, apps ...string) deployFixture {
+	f := fakeDeploy(t)
+	f.d.envApps = func(context.Context, infra.Runner) ([]string, error) { return apps, nil }
+	return f
+}
+
+// SC-34: without --apply nothing is deleted, the command only says what it would do.
+func TestInfraRm_PreviewDeletesNothing(t *testing.T) {
+	f := rmFixture(t, "env-base", "env-x")
+	out, _, err := runInfra(f.d, "rm", "x", "--local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "would delete application env-x and namespace env-x (and its volumes); rerun with --apply") {
+		t.Errorf("out = %q", out)
+	}
+	for _, s := range *f.steps {
+		if strings.HasPrefix(s, "delete") || s == "lock" {
+			t.Errorf("preview ran %q", s)
+		}
+	}
+}
+
+// The application goes first so ArgoCD cascades its workloads, then the namespace and its volumes.
+func TestInfraRm_ApplyDeletesAppThenNamespace(t *testing.T) {
+	f := rmFixture(t, "env-base", "env-x")
+	if _, _, err := runInfra(f.d, "rm", "x", "--local", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	a, n := indexOf(*f.steps, "delete-app env-x"), indexOf(*f.steps, "delete-ns env-x")
+	if a < 0 || n < a || indexOf(*f.steps, "lock") > a {
+		t.Errorf("steps = %v", *f.steps)
+	}
+}
+
+// SC-33: base belongs to `down`; rm refuses it and deletes nothing.
+func TestInfraRm_BaseRefused(t *testing.T) {
+	f := rmFixture(t, "env-base")
+	_, _, err := runInfra(f.d, "rm", "base", "--local", "--apply")
+	if exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "zenify infra down --local") {
+		t.Fatalf("err = %v", err)
+	}
+	if indexOf(*f.steps, "delete-app env-base") >= 0 || indexOf(*f.steps, "delete-ns env-base") >= 0 {
+		t.Errorf("steps = %v", *f.steps)
+	}
+}
+
+// Removing an env twice is fine: the second run reports it is gone and exits 0.
+func TestInfraRm_MissingEnvIsOK(t *testing.T) {
+	f := rmFixture(t, "env-base")
+	out, _, err := runInfra(f.d, "rm", "x", "--local", "--apply")
+	if err != nil || !strings.Contains(out, "no env x") {
+		t.Fatalf("err = %v out = %q", err, out)
+	}
+	if indexOf(*f.steps, "delete-app env-x") >= 0 {
+		t.Errorf("deleted a missing app: %v", *f.steps)
+	}
+}
+
+// FR-5.9: another infra command holds the lock, so rm deletes nothing.
+func TestInfraRm_LockHeldStops(t *testing.T) {
+	f := rmFixture(t, "env-base", "env-x")
+	f.d.lock = func(string) (func() error, error) { return nil, errors.New("held by another zenify infra") }
+	_, _, err := runInfra(f.d, "rm", "x", "--local", "--apply")
+	if exitcode.Code(err) != exitcode.Fail || !strings.Contains(err.Error(), "lock") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, s := range *f.steps {
+		if strings.HasPrefix(s, "delete") {
+			t.Errorf("deleted under a held lock: %v", *f.steps)
+		}
+	}
+}
+
+// Orphans (no worktree left) are previewed first; --apply removes only them,
+// never the env whose worktree still exists nor base.
+func TestInfraRm_OrphansPreviewThenApply(t *testing.T) {
+	f := rmFixture(t, "env-base", "env-x", "env-y")
+	out, _, err := runInfra(f.d, "rm", "--orphans", "--local")
+	if err != nil || !strings.Contains(out, "env-y") || strings.Contains(out, "env-x") {
+		t.Fatalf("err = %v out = %q", err, out)
+	}
+	for _, s := range *f.steps {
+		if strings.HasPrefix(s, "delete") {
+			t.Fatalf("preview ran %q", s)
+		}
+	}
+	if _, _, err := runInfra(f.d, "rm", "--orphans", "--local", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	var del []string
+	for _, s := range *f.steps {
+		if strings.HasPrefix(s, "delete") {
+			del = append(del, s)
+		}
+	}
+	if strings.Join(del, ",") != "delete-app env-y,delete-ns env-y" {
+		t.Errorf("deleted %v", del)
+	}
+}
+
+func TestInfraRm_NoOrphansIsOK(t *testing.T) {
+	f := rmFixture(t, "env-base", "env-x")
+	out, _, err := runInfra(f.d, "rm", "--orphans", "--local", "--apply")
+	if err != nil || !strings.Contains(out, "no orphan env") {
+		t.Fatalf("err = %v out = %q", err, out)
+	}
+}
+
+func TestInfraRm_OrphansWithSlugIsBadArgs(t *testing.T) {
+	f := rmFixture(t, "env-base", "env-y")
+	_, _, err := runInfra(f.d, "rm", "y", "--orphans", "--local", "--apply")
+	if exitcode.Code(err) != exitcode.BadArgs {
+		t.Fatalf("err = %v", err)
+	}
+	for _, s := range *f.steps {
+		if strings.HasPrefix(s, "delete") {
+			t.Errorf("deleted: %v", *f.steps)
+		}
+	}
+}

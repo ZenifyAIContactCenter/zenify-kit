@@ -244,3 +244,34 @@ func TestWorktreeTag_IgnoredFileKeepsTag(t *testing.T) {
 		t.Fatalf("ignored file changed tag: %q vs %q", got, clean)
 	}
 }
+
+// rm --orphans must never remove base, and an env with a live worktree is not
+// an orphan: only envs whose every worktree is gone qualify.
+func TestOrphanEnvs_BaseNeverOrphan(t *testing.T) {
+	ws := t.TempDir()
+	d := filepath.Join(ws, "repos/web/.worktrees/y")
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, ".git"), []byte("gitdir: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := OrphanEnvs(ws, []string{"base", "x", "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "x" {
+		t.Fatalf("got %v, want [x]", got)
+	}
+}
+
+// An invalid slug is an error, never silently an orphan to delete.
+func TestOrphanEnvs_InvalidSlugIsError(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, "repos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OrphanEnvs(ws, []string{"Bad_Slug"}); err == nil {
+		t.Fatal("want error")
+	}
+}
