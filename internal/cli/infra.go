@@ -86,6 +86,7 @@ type infraDeps struct {
 	envMeta       func(ctx context.Context, r infra.Runner, slug string) (infra.EnvMeta, error)
 	// stream runs name with its output wired straight to this process's stdout and stderr.
 	stream func(ctx context.Context, name string, args ...string) error
+	getenv func(string) string
 
 	remote remoteDeps
 }
@@ -148,6 +149,7 @@ func defaultInfraDeps() infraDeps {
 		buildWorktree:   infra.BuildFromWorktree,
 		envMeta:         infra.ReadEnvMeta,
 		stream:          streamCommand,
+		getenv:          os.Getenv,
 		remote: remoteDeps{
 			devicesPath: filepath.Join(zenifyHome(os.Getenv, os.UserHomeDir), device.FileName),
 			run:         infra.ExecRunner(),
@@ -171,7 +173,7 @@ func newInfraCmdWith(d infraDeps) *cobra.Command {
 		Short: "Devbox k3s cục bộ: cài k3s, ArgoCD, platform và env base", //znf:allow-lang
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(d.upCmd(), d.deployCmd(), d.lsCmd(), d.logsCmd(), d.rmCmd(), d.statusCmd(), d.showCmd(), d.downCmd(), d.configCmd())
+	cmd.AddCommand(d.upCmd(), d.deployCmd(), d.lsCmd(), d.logsCmd(), d.rmCmd(), d.statusCmd(), d.showCmd(), d.targetCmd(), d.downCmd(), d.configCmd())
 	return cmd
 }
 

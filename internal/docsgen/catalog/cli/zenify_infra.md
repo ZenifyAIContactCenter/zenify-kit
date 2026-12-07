@@ -3,11 +3,11 @@ summary: Dựng và quản lý devbox k3s cục bộ (k3s, ArgoCD, platform, env
 ---
 ## Khi nào dùng
 
-Khi bạn muốn chạy stack của workspace trên chính devbox Linux của mình: một cluster k3s riêng, ArgoCD, chart `local-platform` (registry, buildkitd, DNS, CA nội bộ) và env `base` gồm các app mà `infra.json` khai báo. `up` nhận `--local` (chạy trên chính máy này) hoặc `--remote` (chạy từ laptop, dựng devbox qua SSH); các lệnh con khác bắt buộc có `--local`, thiếu cờ này lệnh thoát mã 2 với `only --local is supported`.
+Khi bạn muốn chạy stack của workspace trên chính devbox Linux của mình: một cluster k3s riêng, ArgoCD, chart `local-platform` (registry, buildkitd, DNS, CA nội bộ) và env `base` gồm các app mà `infra.json` khai báo. `up` nhận `--local` (chạy trên chính máy này) hoặc `--remote` (chạy từ laptop, dựng devbox qua SSH); các lệnh con khác (trừ `target`) bắt buộc có `--local`, thiếu cờ này lệnh thoát mã 2 với `only --local is supported`.
 
 ## Kết quả
 
-`zenify infra up --local` cài hoặc tiếp tục cài, `zenify infra status --local` đọc trạng thái, `zenify infra show --local` in URL, image tag và tài khoản seed của từng env, `zenify infra down --local` gỡ (mặc định chỉ preview), `zenify infra config --local` xem hoặc đặt domain và số env tối đa. Env theo worktree: `zenify infra deploy --local` dựng env `env-<slug>` từ worktree hiện tại, `zenify infra ls --local` liệt kê env (kèm cờ `orphan`), `zenify infra logs <svc> --local` xem log, `zenify infra rm --local` xoá env (mặc định chỉ preview; `--orphans` xoá env không còn worktree). Mọi lệnh `kubectl` đều chạy với `--kubeconfig /etc/rancher/k3s/k3s.yaml`, không bao giờ dùng context mặc định của bạn. Hai lần `up`/`down --apply`/`deploy`/`rm --apply` không chạy cùng lúc: lần sau dừng với lỗi nêu file khoá `~/.zenify/infra/infra.lock`.
+`zenify infra up --local` cài hoặc tiếp tục cài, `zenify infra status --local` đọc trạng thái, `zenify infra show --local` in URL, image tag và tài khoản seed của từng env, `zenify infra down --local` gỡ (mặc định chỉ preview), `zenify infra config --local` xem hoặc đặt domain và số env tối đa. `zenify infra target` cho agent biết nên verify trên env local hay dev server trên host. Env theo worktree: `zenify infra deploy --local` dựng env `env-<slug>` từ worktree hiện tại, `zenify infra ls --local` liệt kê env (kèm cờ `orphan`), `zenify infra logs <svc> --local` xem log, `zenify infra rm --local` xoá env (mặc định chỉ preview; `--orphans` xoá env không còn worktree). Mọi lệnh `kubectl` đều chạy với `--kubeconfig /etc/rancher/k3s/k3s.yaml`, không bao giờ dùng context mặc định của bạn. Hai lần `up`/`down --apply`/`deploy`/`rm --apply` không chạy cùng lúc: lần sau dừng với lỗi nêu file khoá `~/.zenify/infra/infra.lock`.
 
 ## File `infra.json`
 

@@ -83,6 +83,7 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify infra rm](./zenify_infra_rm) | Xoá một env (Application, namespace và volume); `--orphans` xoá mọi env không còn worktree. Mặc định chỉ preview. |
 | [zenify infra show](./zenify_infra_show) | In thông tin để dùng env trên devbox k3s cục bộ: domain, file CA, URL, repo, image tag của từng app, tài khoản seed và cách vào cluster. |
 | [zenify infra status](./zenify_infra_status) | In trạng thái devbox k3s cục bộ: k3s, ArgoCD, platform, các env, DNS và CA. |
+| [zenify infra target](./zenify_infra_target) | Quyết định agent verify trên env local của devbox hay trên dev server ở host, theo feature `infra`, `state.json` và sức khoẻ platform. |
 | [zenify infra up](./zenify_infra_up) | Cài hoặc tiếp tục cài devbox k3s cục bộ tới env `base` chạy được, chạy lại an toàn. |
 | [zenify migrate](./zenify_migrate) | Gom các repo đang nằm rải ở gốc workspace vào một thư mục con theo layout chuẩn của team. |
 | [zenify npm](./zenify_npm) | Nhóm lệnh cấu hình npm cho package private trên GitHub Packages. |
