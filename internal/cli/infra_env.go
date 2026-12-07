@@ -38,6 +38,8 @@ type deployReport struct {
 	Login  deployLogin       `json:"login"`
 	Status string            `json:"status"`
 	Error  string            `json:"error,omitempty"`
+	// AccountsFile is the per-role E2E accounts file (ZNF_E2E_ACCOUNTS_FILE format).
+	AccountsFile string `json:"accountsFile,omitempty"`
 }
 
 // deployImage is the tag a repo runs in the env and where it comes from.
@@ -386,7 +388,45 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 		pw = w.Seed.PasswordHint
 	}
 	fmt.Fprintf(out, "seed login: email %s, domain %s, password %s\n", rep.Login.Email, rep.Login.Domain, pw)
+	return d.writeEnvAccounts(ctx, out, errW, home, slug, tg.domain, w, rep)
+}
+
+// writeEnvAccounts makes every E2E role log in on env slug and writes the
+// accounts file; on any error it writes none. No seed password skips it.
+func (d infraDeps) writeEnvAccounts(ctx context.Context, out, errW io.Writer, home, slug, domain string, w infra.Workspace, rep *deployReport) error {
+	if w.Seed.Password == "" {
+		fmt.Fprintln(errW, "accounts: seed.password is not set, no accounts file")
+		return nil
+	}
+	if w.Seed.TenantID == "" || w.Seed.GroupID == "" {
+		fmt.Fprintln(errW, "accounts: seed.tenantId/groupId not set, only seed roles written")
+	}
+	app := d.accountApp("https://"+infra.Host("hub", slug, domain), "https://"+infra.Host("be", slug, domain), w.Seed, seedAdminEmail(w))
+	accounts, err := ensureEnvAccounts(ctx, app, w)
+	if err != nil {
+		return failStep("accounts", err)
+	}
+	b, err := json.MarshalIndent(accounts, "", "  ") //nolint:gosec // G117 -- the accounts file exists to hold these passwords (0600)
+	if err != nil {
+		return failStep("accounts", err)
+	}
+	path, err := infra.SaveEnvAccounts(home, slug, append(b, '\n'))
+	if err != nil {
+		return failStep("accounts", err)
+	}
+	rep.AccountsFile = path
+	fmt.Fprintf(out, "accounts: %s\n", path)
 	return nil
+}
+
+// seedAdminEmail is the seed administrator, else the first seed account.
+func seedAdminEmail(w infra.Workspace) string {
+	for _, a := range w.Seed.Accounts {
+		if a.Role == "administrator" {
+			return a.Email
+		}
+	}
+	return w.Seed.Accounts[0].Email
 }
 
 // envTargets keeps the targets the env runs: bases and the seed (built
@@ -733,6 +773,9 @@ func (d infraDeps) runRm(ctx context.Context, out io.Writer, slug string, orphan
 			}
 			// Also clears a namespace left behind by an earlier rm that stopped half way.
 			if err := d.deleteNamespace(ctx, d.runner, ns); err != nil {
+				return failStep("rm "+s, err)
+			}
+			if err := infra.RemoveEnvAccounts(home, s); err != nil {
 				return failStep("rm "+s, err)
 			}
 			if hasApp {

@@ -33,7 +33,15 @@ Mọi image được build xong rồi mới apply: một image lỗi thì lệnh
 
 Profile (`core` hoặc `full`) lấy theo thứ tự: `--profile`, profile đã lưu ở env (annotation `zenify.dev/profile` trên Application gốc `env-<slug>`), rồi `core`. `deploy` không bao giờ ghi `state.json` và không đụng env `base`.
 
-Xong lệnh in `ready:` kèm URL các app và dòng `seed login:` (email, tenant domain, mật khẩu). Với `--json`, stdout chỉ có một object `{slug, namespace, profile, urls:{<svc>:<url>}, images:{<repo>:{tag,source}}, tree:{<repo>:<fp>}, login:{email,domain}, status, error}`; `tree` là fingerprint 10 ký tự của worktree (HEAD + diff + file untracked) cho mỗi repo có `source: worktree`, trùng giá trị ship tính trong worktree đó; `status` là `ready` hoặc `failed` (kèm `error`), các bước in ra stderr.
+Xong lệnh in `ready:` kèm URL các app và dòng `seed login:` (email, tenant domain, mật khẩu).
+
+Sau đó lệnh tạo tài khoản E2E cho mọi role (`administrator`, `supervisor`, `team_leader`, `agent`, `sale`, `sale_team_leader`) và ghi file `~/.zenify/infra/envs/<slug>/accounts.json` (quyền `0600`, thư mục `0700`), in dòng `accounts: <path>`. File có dạng `{<role>:{domain,email,password}}`, đúng định dạng `ZNF_E2E_ACCOUNTS_FILE` của `zenify e2e login`/`e2e run --local`. Role có trong `seed.accounts` lấy nguyên từ seed; role còn thiếu dùng email `e2e-<role>@<seed.tenant>.zenify.local` và mật khẩu `seed.password`, tạo qua hub `https://hub-<slug>.<domain>` và be `https://be-<slug>.<domain>` với tài khoản seed `administrator`: login được thì để nguyên; hub báo sai mật khẩu thì tìm user (chưa có thì tạo), reset sang mật khẩu tạm rồi tự đổi về `seed.password`; mọi lỗi khác (ví dụ hub 429) không reset. Chạy lại deploy thì làm lại được và không đổi gì khi user đã đúng.
+
+- Thiếu `seed.password`: bỏ qua bước này, in cảnh báo `accounts: seed.password is not set, no accounts file` ra stderr, không có `accountsFile`.
+- Thiếu `seed.tenantId`/`groupId`: không tạo user mới, in cảnh báo `accounts: seed.tenantId/groupId not set, only seed roles written`, file chỉ có các role seed.
+- Lỗi ở một role: deploy thất bại (`status: failed`, `error` nêu role và bước, ví dụ `accounts: role sale: create user: …`) và không ghi file accounts. Bước này không in mật khẩu ra log, lỗi hay JSON; mật khẩu chỉ nằm trong file.
+
+Với `--json`, stdout chỉ có một object `{slug, namespace, profile, urls:{<svc>:<url>}, images:{<repo>:{tag,source}}, tree:{<repo>:<fp>}, login:{email,domain}, status, error, accountsFile}`; `accountsFile` là đường dẫn tuyệt đối của file accounts (vắng khi không ghi file); `tree` là fingerprint 10 ký tự của worktree (HEAD + diff + file untracked) cho mỗi repo có `source: worktree`, trùng giá trị ship tính trong worktree đó; `status` là `ready` hoặc `failed` (kèm `error`), các bước in ra stderr.
 
 Laptop chưa tự có `/etc/hosts` cho env mới (sẽ có ở lát sau); trên devbox thì DNS đã phân giải sẵn mọi host dưới `<domain>`.
 

@@ -20,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	bre2e "github.com/ZenifyAIContactCenter/zenify-kit/internal/broker/e2e"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/device"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
@@ -88,6 +89,8 @@ type infraDeps struct {
 	// stream runs name with its output wired straight to this process's stdout and stderr.
 	stream func(ctx context.Context, name string, args ...string) error
 	getenv func(string) string
+	// accountApp is the hub/be client deploy creates the env's E2E role users with.
+	accountApp func(hubURL, beURL string, seed infra.WorkspaceSeed, adminEmail string) bre2e.App
 
 	remote remoteDeps
 }
@@ -152,6 +155,10 @@ func defaultInfraDeps() infraDeps {
 		envMeta:         infra.ReadEnvMeta,
 		stream:          streamCommand,
 		getenv:          os.Getenv,
+		accountApp: func(hubURL, beURL string, seed infra.WorkspaceSeed, adminEmail string) bre2e.App {
+			return &bre2e.HTTPApp{HubURL: hubURL, BEURL: beURL, Domain: seed.Tenant, TenantID: seed.TenantID,
+				GroupID: seed.GroupID, AdminEmail: adminEmail, AdminPassword: seed.Password}
+		},
 		remote: remoteDeps{
 			devicesPath: filepath.Join(zenifyHome(os.Getenv, os.UserHomeDir), device.FileName),
 			run:         infra.ExecRunner(),
