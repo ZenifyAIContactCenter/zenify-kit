@@ -155,13 +155,21 @@ type KitUpdate struct {
 	Newer   bool   `json:"newer"`
 }
 
+// InfraStats says whether this machine holds a devbox state file and whether the infra feature is on.
+type InfraStats struct {
+	State bool `json:"state"`
+	On    bool `json:"on"`
+}
+
 // Result is the JSON of `zenify track stats --json`. Enabled is set by the CLI.
 type Result struct {
 	Enabled bool `json:"enabled"`
 	// Feedback is the track.feedback feature, set by the CLI.
-	Feedback  bool  `json:"feedback"`
-	Malformed int   `json:"malformed"`
-	Scale     Scale `json:"scale"`
+	Feedback bool `json:"feedback"`
+	// Infra is the devbox state seen by the status-line tip, set by the CLI.
+	Infra     *InfraStats `json:"infra,omitempty"`
+	Malformed int         `json:"malformed"`
+	Scale     Scale       `json:"scale"`
 	// ScaleByKind is the scale learned from one kind's items; the estimate hit rate of a kind reads it.
 	ScaleByKind map[string]Scale `json:"scaleByKind"`
 	Rules       []string         `json:"rules"`

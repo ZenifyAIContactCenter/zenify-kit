@@ -125,6 +125,11 @@ func setDotted(m map[string]any, key string, v any) error {
 // synced at.
 const ConfigRevisionAnnotation = "zenify.dev/config-revision"
 
+// ProfileAnnotation is the root Application annotation holding the profile
+// (core, full) the env was applied with; the root also carries
+// ConfigRevisionAnnotation with the config revision.
+const ProfileAnnotation = "zenify.dev/profile"
+
 // SeedAppName is the child Application of the seed app of w in env slug, or ""
 // when the seed app is not in w (outside the profile).
 func SeedAppName(w Workspace, slug string) string {
@@ -182,17 +187,19 @@ func appValues(w Workspace, a WorkspaceApp, slug, domain, configRev string, imag
 // active profile rendered for this phase gets enabled: true explicitly (the
 // chart map may default it off); every other app is enabled: false.
 func RenderEnvApp(w Workspace, slug, domain, chartRef string, images map[string]string, phase int, skip map[string]bool, kept map[string]string) ([]byte, error) {
-	return RenderEnvAppRev(w, slug, domain, chartRef, "", images, phase, skip, kept)
+	return RenderEnvAppRev(w, slug, domain, chartRef, "", "", images, phase, skip, kept)
 }
 
 // RenderEnvAppRev is RenderEnvApp where every app with an image also gets
-// podAnnotations zenify.dev/config-revision=configRev (omitted when empty).
-func RenderEnvAppRev(w Workspace, slug, domain, chartRef, configRev string, images map[string]string, phase int, skip map[string]bool, kept map[string]string) ([]byte, error) {
+// podAnnotations zenify.dev/config-revision=configRev, and the root gets the
+// annotations ProfileAnnotation=profile and ConfigRevisionAnnotation=configRev
+// (each omitted when empty).
+func RenderEnvAppRev(w Workspace, slug, domain, chartRef, configRev, profile string, images map[string]string, phase int, skip map[string]bool, kept map[string]string) ([]byte, error) {
 	if phase != 1 && phase != 2 {
 		return nil, fmt.Errorf("env app: phase %d, want 1 or 2", phase)
 	}
-	if !slugRe.MatchString(slug) {
-		return nil, fmt.Errorf("env app: invalid slug %q", slug)
+	if err := ValidSlug(slug); err != nil {
+		return nil, fmt.Errorf("env app: %w", err)
 	}
 	if err := validDomainName(domain); err != nil {
 		return nil, fmt.Errorf("env app: %w", err)
@@ -225,14 +232,25 @@ func RenderEnvAppRev(w Workspace, slug, domain, chartRef, configRev string, imag
 	for _, a := range w.outOfProfile {
 		vals[a.Key] = map[string]any{"name": a.Key + "-" + slug, "namespace": EnvNamespace(slug), "enabled": false}
 	}
+	meta := map[string]any{
+		"name":       EnvAppName(slug),
+		"namespace":  argoNS,
+		"finalizers": []any{"resources-finalizer.argocd.argoproj.io"},
+	}
+	ann := map[string]any{}
+	if profile != "" {
+		ann[ProfileAnnotation] = profile
+	}
+	if configRev != "" {
+		ann[ConfigRevisionAnnotation] = configRev
+	}
+	if len(ann) > 0 {
+		meta["annotations"] = ann
+	}
 	app := map[string]any{
 		"apiVersion": "argoproj.io/v1alpha1",
 		"kind":       "Application",
-		"metadata": map[string]any{
-			"name":       EnvAppName(slug),
-			"namespace":  argoNS,
-			"finalizers": []any{"resources-finalizer.argocd.argoproj.io"},
-		},
+		"metadata":   meta,
 		"spec": map[string]any{
 			"project": "default",
 			"source": map[string]any{
@@ -269,8 +287,8 @@ const EnvCAConfigMap = "local-ca"
 // ApplyEnvCA creates or updates namespace env-<slug> and ConfigMap local-ca
 // (key ca.crt) holding the local CA's public PEM, by server-side apply.
 func ApplyEnvCA(ctx context.Context, r Runner, slug string, caPEM []byte) error {
-	if !slugRe.MatchString(slug) {
-		return fmt.Errorf("env ca: invalid slug %q", slug)
+	if err := ValidSlug(slug); err != nil {
+		return fmt.Errorf("env ca: %w", err)
 	}
 	crt, err := validateCA(caPEM)
 	if err != nil {

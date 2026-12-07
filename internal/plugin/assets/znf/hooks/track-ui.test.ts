@@ -1151,3 +1151,18 @@ test('SC-17: feedback off alternates the no-plan tip with the feedback tip; on o
   }
   expect(tip(off, 600_000, false)).toBeUndefined()
 })
+
+test('SC-35: devbox state present with feature off shows the infra tip only when no other tip wins', () => {
+  const tip = (s: TrackStats, tips = true, id?: string) => tipLine(s, A, id, tips, NOW)
+  const funTip = tip(stats())
+  expect(FUN_TIPS).toContain(funTip as string)
+  const off = stats({ infra: { state: true, on: false } })
+  expect(tip(off)).toBe('Tip: devbox env is off for agents — type "zenify feature infra on"')
+  expect(tip(stats({ infra: { state: true, on: true } }))).toBe(funTip)
+  expect(tip(stats({ infra: { state: false, on: false } }))).toBe(funTip)
+  expect(tip(off, false)).toBeUndefined()
+  // a running item shows no infra tip; a backlog tip outranks it
+  expect(tip(stats({ infra: { state: true, on: false }, running: [item({})] }), true, X)).toBeUndefined()
+  const backlog = { items: [bl('manual')], ghError: '', planeError: '' }
+  expect(tip(stats({ infra: { state: true, on: false }, backlog }))).toBe('Tip: 1 items in Backlog — type "/znf:track ls"')
+})

@@ -22,6 +22,12 @@
       "description": "Add a Feedback section to the day close report and let the agent propose kit improvements from it. Runs zenify feature track.feedback on|off.",
       "default": false
     },
+    "infra": {
+      "type": "boolean",
+      "title": "Devbox env",
+      "description": "Let the agent (znf:run) use the local devbox env instead of a dev server. Runs zenify feature infra on|off.",
+      "default": false
+    },
     "trackPane": {
       "type": "string",
       "title": "Track pane",

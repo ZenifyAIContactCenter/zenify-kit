@@ -23,6 +23,7 @@ import (
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/device"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/manifest"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/version"
 )
 
@@ -64,7 +65,9 @@ type infraDeps struct {
 	deployedTags   func(ctx context.Context, r infra.Runner, w infra.Workspace, slug string) (map[string]string, error)
 	applyEnvCA     func(ctx context.Context, r infra.Runner, slug string, pem []byte) error
 	saveState      func(home string, s *infra.State) error
-	livePlatform   func(ctx context.Context, r infra.Runner) (infra.PlatformTarget, bool, error)
+	// setFeature writes features.<key> into the overlay at overlayPath.
+	setFeature   func(overlayPath, key string, on bool) error
+	livePlatform func(ctx context.Context, r infra.Runner) (infra.PlatformTarget, bool, error)
 
 	status          func(ctx context.Context, r infra.Runner, w infra.Workspace, home, domain string) (infra.Report, error)
 	show            func(ctx context.Context, r infra.Runner, w infra.Workspace, home, domain, slug string) (infra.ShowReport, error)
@@ -76,6 +79,15 @@ type infraDeps struct {
 	k3sVersion      func(ctx context.Context, r infra.Runner) (string, error)
 	argoVersion     func(ctx context.Context, r infra.Runner) (string, error)
 	envApps         func(ctx context.Context, r infra.Runner) ([]string, error)
+
+	// cwd is the current directory deploy maps to a worktree slug.
+	cwd           func() (string, error)
+	worktreeTree  func(ctx context.Context, r infra.BuildRunner, dir string) (string, error)
+	buildWorktree func(ctx context.Context, br infra.BuildRunner, ws string, t infra.BuildTarget, dir string) (infra.BuildResult, error)
+	envMeta       func(ctx context.Context, r infra.Runner, slug string) (infra.EnvMeta, error)
+	// stream runs name with its output wired straight to this process's stdout and stderr.
+	stream func(ctx context.Context, name string, args ...string) error
+	getenv func(string) string
 
 	remote remoteDeps
 }
@@ -122,6 +134,7 @@ func defaultInfraDeps() infraDeps {
 		syncedRevision:  infra.SyncedRevision,
 		syncApp:         infra.SyncApp,
 		saveState:       infra.SaveState,
+		setFeature:      manifest.SetFeature,
 		status:          infra.Status,
 		show:            infra.Show,
 		removeTrust:     infra.RemoveTrustAndDNS,
@@ -133,6 +146,12 @@ func defaultInfraDeps() infraDeps {
 		k3sVersion:      infra.K3sInstalledVersion,
 		argoVersion:     infra.ArgoInstalledVersion,
 		envApps:         infra.EnvApps,
+		cwd:             os.Getwd,
+		buildWorktree:   infra.BuildFromWorktree,
+		worktreeTree:    infra.WorktreeTree,
+		envMeta:         infra.ReadEnvMeta,
+		stream:          streamCommand,
+		getenv:          os.Getenv,
 		remote: remoteDeps{
 			devicesPath: filepath.Join(zenifyHome(os.Getenv, os.UserHomeDir), device.FileName),
 			run:         infra.ExecRunner(),
@@ -156,7 +175,7 @@ func newInfraCmdWith(d infraDeps) *cobra.Command {
 		Short: "Devbox k3s cục bộ: cài k3s, ArgoCD, platform và env base", //znf:allow-lang
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(d.upCmd(), d.statusCmd(), d.showCmd(), d.downCmd(), d.configCmd())
+	cmd.AddCommand(d.upCmd(), d.deployCmd(), d.lsCmd(), d.logsCmd(), d.rmCmd(), d.statusCmd(), d.showCmd(), d.targetCmd(), d.downCmd(), d.configCmd())
 	return cmd
 }
 
@@ -549,7 +568,7 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 		}
 	}
 	v.printLines(skippedLines(w, skipped, keptKeys, kept, b.unselected))
-	configRev, err := d.applyEnv(ctx, v, w, slug, domain, chartRef, images, skip, kept, pem, st.ConfigRev())
+	configRev, err := d.applyEnv(ctx, v, w, slug, domain, chartRef, profile, images, skip, kept, pem, st.ConfigRev())
 	if err != nil {
 		return err
 	}
@@ -562,6 +581,7 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 	}); err != nil {
 		return err
 	}
+	d.enableFeature(out, errW, ws)
 	if len(failed) > 0 {
 		v.close("finished with failures")
 		return exitcode.New(exitcode.Fail, fmt.Errorf("%d image(s) failed to build (%s); %d app(s) skipped (%s); %d app(s) kept at their deployed image (%s); the rest is deployed, rerun `%s` to retry the failed images",
@@ -744,6 +764,15 @@ func buildsAlways(w infra.Workspace, t infra.BuildTarget) bool {
 	return t.Tag != "" || t.Repo == w.Seed.Repo
 }
 
+// profileRepos are the build repos the apps of w (the active profile) use.
+func profileRepos(w infra.Workspace) map[string]bool {
+	in := map[string]bool{}
+	for _, a := range w.EnvApps {
+		in[a.Repo] = true
+	}
+	return in
+}
+
 // chooseRepos returns the repos up builds besides the bases and the seed: the
 // --only repos when given (each must be a target), else the answer of
 // pickBuild, offered the repos the active profile's apps use as basic. nil
@@ -751,10 +780,7 @@ func buildsAlways(w infra.Workspace, t infra.BuildTarget) bool {
 // non-nil answer builds only the bases and the seed.
 func (d infraDeps) chooseRepos(w infra.Workspace, profile string, ts []infra.BuildTarget, only []string) ([]string, error) {
 	var valid, all, basic []string
-	inProfile := map[string]bool{}
-	for _, a := range w.EnvApps {
-		inProfile[a.Repo] = true
-	}
+	inProfile := profileRepos(w)
 	for _, t := range ts {
 		if !slices.Contains(valid, t.Repo) {
 			valid = append(valid, t.Repo)
@@ -889,7 +915,7 @@ func skippedLines(w infra.Workspace, skipped, keptKeys []string, tags map[string
 // applyEnv publishes the local CA into env slug's namespace, then brings the
 // env up in two phases: datastores + seed, then the apps. An env where any
 // phase-2 app already exists skips phase 1: re-applying it would prune them.
-func (d infraDeps) applyEnv(ctx context.Context, v *stepView, w infra.Workspace, slug, domain, chartRef string, images map[string]string, skip map[string]bool, kept map[string]string, caPEM []byte, prevRev string) (string, error) {
+func (d infraDeps) applyEnv(ctx context.Context, v *stepView, w infra.Workspace, slug, domain, chartRef, profile string, images map[string]string, skip map[string]bool, kept map[string]string, caPEM []byte, prevRev string) (string, error) {
 	r := d.runner
 	root := infra.EnvAppName(slug)
 	if err := v.run(ctx, "env-ca", func(ctx context.Context) (stepOutcome, error) {
@@ -932,7 +958,7 @@ func (d infraDeps) applyEnv(ctx context.Context, v *stepView, w infra.Workspace,
 					}
 				}
 			}
-			m, err := infra.RenderEnvAppRev(w, slug, domain, chartRef, configRev, images, phase, skip, kept)
+			m, err := infra.RenderEnvAppRev(w, slug, domain, chartRef, configRev, profile, images, phase, skip, kept)
 			if err != nil {
 				return stepOutcome{}, err
 			}
@@ -1153,11 +1179,38 @@ func (d infraDeps) downCmd() *cobra.Command {
 	return cmd
 }
 
+// enableFeature turns the infra feature on after a successful up. A failure is
+// reported on errW but does not fail the run: the devbox itself is ready.
+func (d infraDeps) enableFeature(out, errW io.Writer, ws string) {
+	if err := d.setFeature(filepath.Join(ws, ".zenify-overlay.yaml"), "infra", true); err != nil {
+		fmt.Fprintf(errW, "warning: could not turn feature infra on: %v (run: zenify feature infra on)\n", err)
+		return
+	}
+	fmt.Fprintln(out, "feature infra: on (agents use the local env; turn off: zenify feature infra off)")
+}
+
+// disableFeature turns the infra feature off once the env and platform are gone.
+func (d infraDeps) disableFeature(out io.Writer) error {
+	ws, ok, err := d.workspace()
+	if err != nil {
+		return failStep("feature", err)
+	}
+	if !ok {
+		return failStep("feature", errors.New("no zenify workspace found, cannot turn feature infra off"))
+	}
+	if err := d.setFeature(filepath.Join(ws, ".zenify-overlay.yaml"), "infra", false); err != nil {
+		return failStep("feature", err)
+	}
+	fmt.Fprintln(out, "feature infra: off")
+	return nil
+}
+
 func (d infraDeps) runDown(ctx context.Context, out io.Writer, purge, applyFlag bool) error {
 	if !applyFlag {
 		fmt.Fprintln(out, "zenify infra down: PREVIEW (nothing changes; pass --apply to execute)")
 		fmt.Fprintln(out, "would delete every env-<slug> Application (waiting for its finalizer) and namespace env-<slug>")
 		fmt.Fprintf(out, "would delete Application %s with its resources, and namespace %s\n", infra.PlatformApp, infra.PlatformNamespace)
+		fmt.Fprintln(out, "would turn feature infra off")
 		if purge {
 			fmt.Fprintln(out, "would remove the local CA trust (system + NSS) and the split DNS unit")
 			fmt.Fprintln(out, "would run k3s-uninstall.sh, then remove the k3s firewall unit and the buildkit cache /var/lib/zenify/buildkit")
@@ -1264,27 +1317,29 @@ func (d infraDeps) runDown(ctx context.Context, out io.Writer, purge, applyFlag 
 	}); err != nil {
 		return err
 	}
+	// a feature error must not skip the purge steps: it is returned at the end
+	featErr := d.disableFeature(out)
 	if !purge {
 		v.close("removed")
-		return nil
+		return featErr
 	}
 	if err := v.run(ctx, "trust-dns", func(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{detail: "CA trust and split DNS removed"}, d.removeTrust(ctx, r, home)
 	}); err != nil {
-		return err
+		return errors.Join(err, featErr) // purge error first, never drop the feature error
 	}
 	if err := v.run(ctx, "k3s", func(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{detail: "k3s and its firewall removed"}, d.uninstallK3s(ctx, r)
 	}); err != nil {
-		return err
+		return errors.Join(err, featErr) // purge error first, never drop the feature error
 	}
 	if err := v.run(ctx, "state", func(context.Context) (stepOutcome, error) {
 		return stepOutcome{detail: "state removed"}, d.removeState(home)
 	}); err != nil {
-		return err
+		return errors.Join(err, featErr) // purge error first, never drop the feature error
 	}
 	v.close("purged")
-	return nil
+	return featErr
 }
 
 func (d infraDeps) configCmd() *cobra.Command {

@@ -130,7 +130,8 @@ func fakeInfra(t *testing.T, alreadyThere bool) (infraDeps, *[]string, *infraRun
 			}
 			return true, nil
 		},
-		saveState: func(string, *infra.State) error { rec("save-state"); return nil },
+		saveState:  func(string, *infra.State) error { rec("save-state"); return nil },
+		setFeature: func(string, string, bool) error { return nil },
 		livePlatform: func(context.Context, infra.Runner) (infra.PlatformTarget, bool, error) {
 			return infra.PlatformTarget{}, false, nil
 		},
@@ -1358,5 +1359,155 @@ func TestInfraUp_PickerOffersSharedRepoAndKeepsFull(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "--only scan-tool --only shop-api --only shop-gateway --only shop-web --only ui-base") {
 		t.Errorf("the rerun hint must repeat the Full pick: %v", err)
+	}
+}
+
+type featureCall struct {
+	path, key string
+	on        bool
+}
+
+func recordFeature(d *infraDeps) *[]featureCall {
+	calls := &[]featureCall{}
+	d.setFeature = func(path, key string, on bool) error {
+		*calls = append(*calls, featureCall{path, key, on})
+		return nil
+	}
+	return calls
+}
+
+// FR-10.1: a finished up turns the infra feature on in the workspace overlay.
+func TestInfraUp_EnablesInfraFeature(t *testing.T) {
+	d, _, _ := fakeInfra(t, true)
+	calls := recordFeature(&d)
+	out, _, err := runInfra(d, "up", "--local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []featureCall{{"/ws/.zenify-overlay.yaml", "infra", true}}
+	if !slices.Equal(*calls, want) {
+		t.Errorf("setFeature calls = %v, want %v", *calls, want)
+	}
+	if !strings.Contains(out, "feature infra: on (agents use the local env; turn off: zenify feature infra off)") {
+		t.Errorf("output: %s", out)
+	}
+}
+
+// A failed overlay write must not fail a devbox that came up.
+func TestInfraUp_FeatureWriteErrorIsReported(t *testing.T) {
+	d, _, _ := fakeInfra(t, true)
+	d.setFeature = func(string, string, bool) error { return errors.New("read overlay: permission denied") }
+	_, errOut, err := runInfra(d, "up", "--local")
+	if err != nil {
+		t.Fatalf("up failed: %v", err)
+	}
+	if !strings.Contains(errOut, "permission denied") || !strings.Contains(errOut, "zenify feature infra on") {
+		t.Errorf("stderr: %q", errOut)
+	}
+}
+
+// A run that stops before the state step leaves the feature untouched.
+func TestInfraUp_FailedRunKeepsFeatureOff(t *testing.T) {
+	d, _, _ := fakeInfra(t, true)
+	calls := recordFeature(&d)
+	d.saveState = func(string, *infra.State) error { return errors.New("disk full") }
+	if _, _, err := runInfra(d, "up", "--local"); err == nil {
+		t.Fatal("up succeeded")
+	}
+	if len(*calls) != 0 {
+		t.Errorf("setFeature called: %v", *calls)
+	}
+}
+
+func TestInfraDown_ApplyDisablesInfraFeature(t *testing.T) {
+	d, _, _ := fakeInfra(t, true)
+	calls := recordFeature(&d)
+	out, _, err := runInfra(d, "down", "--local", "--apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []featureCall{{"/ws/.zenify-overlay.yaml", "infra", false}}
+	if !slices.Equal(*calls, want) {
+		t.Errorf("setFeature calls = %v, want %v", *calls, want)
+	}
+	if !strings.Contains(out, "feature infra: off") {
+		t.Errorf("output: %s", out)
+	}
+}
+
+func TestInfraDown_PreviewKeepsFeature(t *testing.T) {
+	d, _, _ := fakeInfra(t, true)
+	calls := recordFeature(&d)
+	out, _, err := runInfra(d, "down", "--local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 0 || !strings.Contains(out, "would turn feature infra off") {
+		t.Errorf("calls = %v, output: %s", *calls, out)
+	}
+}
+
+// A feature error must not leave a purge half done, but must still exit non-zero.
+func TestInfraDown_FeatureErrorStillPurges(t *testing.T) {
+	d, steps, _ := fakeInfra(t, true)
+	d.setFeature = func(string, string, bool) error { return errors.New("parse overlay: bad yaml") }
+	_, _, err := runInfra(d, "down", "--local", "--purge", "--apply")
+	if exitcode.Code(err) != exitcode.Fail || !strings.Contains(err.Error(), "feature: parse overlay") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, s := range []string{"remove-trust", "uninstall-k3s", "remove-state"} {
+		if indexOf(*steps, s) < 0 {
+			t.Errorf("%s skipped after a feature error: %v", s, *steps)
+		}
+	}
+}
+
+func TestInfraDown_FeatureWorkspaceProblemsAreReported(t *testing.T) {
+	d, steps, _ := fakeInfra(t, true)
+	d.workspace = func() (string, bool, error) { return "", false, errors.New("current directory: gone") }
+	_, _, err := runInfra(d, "down", "--local", "--apply")
+	if err == nil || !strings.Contains(err.Error(), "feature: current directory") {
+		t.Fatalf("err = %v", err)
+	}
+	if indexOf(*steps, "delete-ns zenify-system") < 0 {
+		t.Errorf("removal did not run: %v", *steps)
+	}
+	d2, _, _ := fakeInfra(t, true)
+	d2.workspace = func() (string, bool, error) { return "", false, nil }
+	_, _, err = runInfra(d2, "down", "--local", "--apply")
+	if err == nil || !strings.Contains(err.Error(), "no zenify workspace found") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Images that failed still leave a deployed env with saved state: the feature is on.
+func TestInfraUp_FailedImagesStillEnableFeature(t *testing.T) {
+	d, _, _ := fakeInfra(t, false)
+	failBuilds(&d, "shop-gateway")
+	calls := recordFeature(&d)
+	if _, _, err := runInfra(d, "up", "--local"); err == nil {
+		t.Fatal("want a non-zero exit")
+	}
+	if len(*calls) != 1 || !(*calls)[0].on {
+		t.Errorf("setFeature calls = %v", *calls)
+	}
+}
+
+// A failed purge step must not hide a pending feature error.
+func TestInfraDown_PurgeFailureKeepsFeatureError(t *testing.T) {
+	d, _, _ := fakeInfra(t, true)
+	d.setFeature = func(string, string, bool) error { return errors.New("parse overlay: bad yaml") }
+	d.uninstallK3s = func(context.Context, infra.Runner) error { return errors.New("k3s-uninstall.sh: exit status 1") }
+	_, _, err := runInfra(d, "down", "--local", "--purge", "--apply")
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	msg := err.Error()
+	pi, fi := strings.Index(msg, "k3s: "), strings.Index(msg, "feature: parse overlay")
+	if pi < 0 || fi < 0 || pi > fi {
+		t.Errorf("want purge error then feature error, got %q", msg)
+	}
+	if exitcode.Code(err) != exitcode.Fail {
+		t.Errorf("exit code = %d", exitcode.Code(err))
 	}
 }

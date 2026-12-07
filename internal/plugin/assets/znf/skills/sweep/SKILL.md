@@ -1,7 +1,7 @@
 ---
 name: sweep
 description: Tear down a finished task — dev servers, terminal workspaces, worktrees and branches, across every repo it touched. Use when work has landed and the workspace should go back to clean, or when asked to clean up or tidy up after a task. Refuses to report success when nothing has merged.
-allowed-tools: Bash(wt *) Bash(git *) Bash(node *) Bash(ls *) Read
+allowed-tools: Bash(wt *) Bash(git *) Bash(node *) Bash(ls *) Bash(zenify infra rm *) Bash(zenify infra ls *) Bash(test *) Read
 ---
 
 **The destructive work is `wt sweep`, not this file.** Everything that stops a process or deletes a
@@ -69,11 +69,24 @@ branch is not yet its ancestor, and sweep keeps everything while looking like it
 Do not pass `--force` to `wt rm` yourself to "help" a refusal along. Every refusal is information:
 uncommitted changes mean someone's work is in there, and no merge trace means it has not landed.
 
+## Step 3b: Remove the slug's env
+
+Only when `test -f ~/.zenify/infra/state.json` (this machine runs a local devbox); otherwise skip.
+
+- Slug given (never `base`) → after `wt sweep`, read `zenify infra ls --local --json`. The kit
+  marks `orphan` from every repo under `repos/` with that repo's own `worktreeDir`, so a repo
+  Step 1's path filter missed still counts; never judge it from Step 1's list alone.
+  - Env `<slug>` has `"orphan": true` → `zenify infra rm <slug> --local --apply`.
+  - `"orphan": false` → do not remove it; report `kept env <slug> — worktree still present`.
+  - Not listed → no env, nothing to remove.
+- No slug → `zenify infra rm --orphans --local --apply` (none prints `no orphan env`).
+
 ## Step 4: Report what was left, not just what went
 
 ```
 <repo>   swept: <slug> (port <n> stopped, workspace closed)
 <repo>   kept:  <slug> — merged but has uncommitted changes
+env      swept: env-<slug>   (or: kept env <slug> — worktree still present)
 ```
 
 The kept lines are the useful half. A sweep that removed 2 of 5 and reported only the 2 hides three

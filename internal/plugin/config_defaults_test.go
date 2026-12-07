@@ -19,7 +19,7 @@ func TestPluginConfigDefaults(t *testing.T) {
 	if err := json.Unmarshal(raw, &pj); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"track": true, "trackPane": "off", "trackFeedback": false, "githubIssues": false}
+	want := map[string]any{"track": true, "trackPane": "off", "trackFeedback": false, "githubIssues": false, "infra": false}
 	for key, def := range want {
 		row, ok := pj.UserConfig[key]
 		if !ok {

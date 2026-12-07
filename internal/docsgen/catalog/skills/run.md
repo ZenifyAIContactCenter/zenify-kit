@@ -7,6 +7,8 @@ Khi thay đổi ảnh hưởng đến hành vi và không có test bao phủ nó
 
 ## Cách hoạt động
 
+Khi feature `infra` bật, skill hỏi `zenify infra target` trước: nếu nên dùng env local, skill deploy worktree lên env đó bằng `zenify infra deploy --local`, kiểm fingerprint của từng repo khớp với worktree, rồi trả URL `web` của env thay vì dựng dev server; nếu platform không khỏe, skill dừng và chỉ sang `/znf:doctor --infra` chứ không chạy dev server thay.
+
 1. Skill đọc port đã được cấp sẵn cho worktree thay vì tự đi tìm port trống, để URL báo cáo luôn khớp với nơi app thực sự chạy.
 2. Nếu port đã có server phục vụ, skill kiểm xem đó là code của checkout chính, của worktree hiện tại, hay của một worktree khác — chỉ tái dùng hai trường hợp đầu; server của một task khác không được tái dùng vì đó là code chưa commit của việc khác.
 3. Skill nối các port dịch vụ liên quan với nhau trước khi khởi động app, để một tính năng chạm nhiều repo vẫn trỏ đúng vào bản trong worktree, không phải bản ở checkout chính.

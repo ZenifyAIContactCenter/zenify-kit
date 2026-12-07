@@ -273,3 +273,20 @@ func TestDeployedTags_OnlyAppsRunningATag(t *testing.T) {
 		t.Errorf("DeployedTags = %v, want only shop-api at sha-be00001", got)
 	}
 }
+
+// show tells the dev which app set each env runs; an env applied before the
+// kit kept the profile shows none rather than a guess.
+func TestShow_EnvProfileFromAnnotation(t *testing.T) {
+	x := `{"metadata":{"name":"env-x","annotations":{"zenify.dev/profile":"full"}},"spec":{},"status":{}}`
+	rep, err := Show(context.Background(), showRunner(showRoot, x), testWS(t), "/home/u", "devbox2.test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, e := range rep.Envs {
+		got[e.Slug] = e.Profile
+	}
+	if len(got) != 2 || got["base"] != "" || got["x"] != "full" {
+		t.Errorf("profiles = %v, want base empty and x full", got)
+	}
+}

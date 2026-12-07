@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/manifest"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/trackstats"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/update"
@@ -697,6 +698,7 @@ func newTrackStatsCmd(ws *string) *cobra.Command {
 				return exitcode.New(exitcode.Fail, err)
 			}
 			res.Feedback = feats["track.feedback"]
+			res.Infra = infraStats(cmd.ErrOrStderr(), feats["infra"])
 			if brief {
 				out, err := json.Marshal(trackstats.Brief(res, os.Getenv("CLAUDE_CODE_SESSION_ID")))
 				if err != nil {
@@ -724,6 +726,22 @@ func newTrackStatsCmd(ws *string) *cobra.Command {
 	c.Flags().BoolVar(&force, "force", false, "ignore the 5-minute backlog cache (gh issues and SDD scan)")
 	c.Flags().StringVar(&today, "today", "", "the day to report, YYYY-MM-DD (default: local today)")
 	return c
+}
+
+// infraStats reports whether a devbox state file exists. A corrupt or unreadable
+// file still counts as present, and the error goes to errW so it is not swallowed.
+func infraStats(errW io.Writer, on bool) *trackstats.InfraStats {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintf(errW, "track stats: infra state: home dir: %v\n", err)
+		return &trackstats.InfraStats{On: on}
+	}
+	st, err := infra.LoadState(home)
+	if err != nil {
+		fmt.Fprintf(errW, "track stats: infra state: %v\n", err)
+		return &trackstats.InfraStats{State: true, On: on}
+	}
+	return &trackstats.InfraStats{State: st != nil, On: on}
 }
 
 func computeTrackStats(errW io.Writer, dir, wsDir, today string, now time.Time, force bool) (trackstats.Result, error) {

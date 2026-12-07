@@ -38,7 +38,9 @@ zenify feature github.issues off
 
 ## Lưu ý
 
-Mặc định `track` bật, các tính năng còn lại (`github.issues`, `track.feedback`) tắt; `track: false` trong overlay mới tắt `track`. Trạng thái nằm ở khóa `features:` trong `.zenify-overlay.yaml` của workspace; lệnh giữ nguyên các khóa và comment khác trong file.
+Mặc định `track` bật, các tính năng còn lại (`github.issues`, `track.feedback`, `infra`) tắt; `track: false` trong overlay mới tắt `track`. Trạng thái nằm ở khóa `features:` trong `.zenify-overlay.yaml` của workspace; lệnh giữ nguyên các khóa và comment khác trong file.
+
+`infra`: agent (`znf:run`) dùng env local thay dev server; mặc định off, `infra up` tự bật.
 
 ## Lệnh liên quan
 

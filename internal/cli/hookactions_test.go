@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/broker/api"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/trackstats"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/version"
 )
@@ -720,5 +723,60 @@ func TestLocalTrackInput_CopiesPlaneFromCache(t *testing.T) {
 	}
 	if f.count() != 0 {
 		t.Fatalf("localTrackInput called Plane %d times", f.count())
+	}
+}
+
+// FR-10.7: the infra line appears only with the feature on AND a devbox state.
+func TestSessionStart_InfraLine(t *testing.T) {
+	t.Setenv("ZENIFY_HOME", "")
+	t.Setenv("ZENIFY_NO_UPDATE_CHECK", "1")
+	t.Setenv("ZNF_AUTONOMOUS", "")
+	const want = "features: infra on — devbox zenify.test, 1 env (x); znf:run deploys to https://web-<slug>.zenify.test\n"
+	cases := []struct {
+		name     string
+		overlay  string
+		state    bool
+		envApps  func(context.Context) ([]string, error)
+		want     string
+		wantNone bool
+	}{
+		{"on with state", "features:\n  infra: true\n", true,
+			func(context.Context) ([]string, error) { return []string{"env-base", "env-x"}, nil }, want, false},
+		{"off", "features:\n  infra: false\n", true,
+			func(context.Context) ([]string, error) { return []string{"env-x"}, nil }, "", true},
+		{"on without state", "features:\n  infra: true\n", false,
+			func(context.Context) ([]string, error) { return []string{"env-x"}, nil }, "", true},
+		{"kubectl error", "features:\n  infra: true\n", true,
+			func(context.Context) ([]string, error) { return nil, errors.New("kubectl missing") },
+			"features: infra on — devbox zenify.test, ? env; znf:run deploys to https://web-<slug>.zenify.test\n", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			if c.state {
+				if err := infra.SaveState(home, &infra.State{Domain: "zenify.test"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old := sessionInfraEnvApps
+			sessionInfraEnvApps = c.envApps
+			t.Cleanup(func() { sessionInfraEnvApps = old })
+			ws := mkWorkspace(t)
+			if err := os.WriteFile(filepath.Join(ws, ".zenify-overlay.yaml"), []byte(c.overlay), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			if rc := runSessionStart(ws, &buf); rc != 0 {
+				t.Fatalf("rc = %d", rc)
+			}
+			out := buf.String()
+			if c.wantNone && strings.Contains(out, "features: infra") {
+				t.Errorf("unexpected infra line in %q", out)
+			}
+			if !c.wantNone && !strings.Contains(out, c.want) {
+				t.Errorf("missing %q in %q", c.want, out)
+			}
+		})
 	}
 }

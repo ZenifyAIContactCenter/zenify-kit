@@ -30,10 +30,12 @@ type ShowApp struct {
 
 // ShowEnv is one env with its apps.
 type ShowEnv struct {
-	Slug   string    `json:"slug"`
-	Sync   string    `json:"sync"`
-	Health string    `json:"health"`
-	Apps   []ShowApp `json:"apps"`
+	Slug   string `json:"slug"`
+	Sync   string `json:"sync"`
+	Health string `json:"health"`
+	// Profile is the root Application's ProfileAnnotation; empty when absent.
+	Profile string    `json:"profile"`
+	Apps    []ShowApp `json:"apps"`
 }
 
 // ShowReport is what `zenify infra show --local` prints: how to use the envs.
@@ -221,9 +223,11 @@ func Show(ctx context.Context, r Runner, w Workspace, home, domain, slug string)
 		}
 	}
 	byName := map[string]appStatus{}
+	profiles := map[string]string{}
 	var slugs []string
 	for _, it := range apps.Items {
 		byName[it.Metadata.Name] = it.appStatus
+		profiles[it.Metadata.Name] = it.Metadata.Annotations[ProfileAnnotation]
 		if s, ok := strings.CutPrefix(it.Metadata.Name, "env-"); ok {
 			slugs = append(slugs, s)
 		}
@@ -237,7 +241,8 @@ func Show(ctx context.Context, r Runner, w Workspace, home, domain, slug string)
 		if err != nil {
 			return rep, fmt.Errorf("show: application %s: env domain unreadable: %w", EnvAppName(s), err)
 		}
-		e := ShowEnv{Slug: s, Sync: root.Status.Sync.Status, Health: root.Status.Health.Status, Apps: []ShowApp{}}
+		e := ShowEnv{Slug: s, Sync: root.Status.Sync.Status, Health: root.Status.Health.Status,
+			Profile: profiles[EnvAppName(s)], Apps: []ShowApp{}}
 		for _, a := range w.svcApps() {
 			name := ChildAppName(a.Key, s)
 			tag, err := byName[name].imageTag() // absent child: empty source, no tag

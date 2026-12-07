@@ -130,6 +130,7 @@ export type TrackStats = {
   backlog: { items: BacklogItem[] | null; ghError: string; planeError: string }
   onboarded: boolean
   feedback?: boolean
+  infra?: { state: boolean; on: boolean }
   kitchen: {
     carried: KitchenCarried[] | null
     lastDay: KitchenLastDay | null

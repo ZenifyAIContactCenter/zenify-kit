@@ -150,3 +150,19 @@ func TestRunSkillAutonomousSandbox(t *testing.T) {
 		"PATH=/opt/node16/bin:$PATH npm ci", "3001", "3002", "3005", "deploy/worker/AGENTS.md",
 	})
 }
+
+// With the infra feature on, /run must deploy to the local env instead of a dev server,
+// and the moved third-shape block must stay readable from a reference.
+func TestRunSkillInfraBranch(t *testing.T) {
+	s := syncedAsset(t, "skills/run/SKILL.md")
+	if len(s) > 8192 || strings.Count(s, "\n") > 200 {
+		t.Fatalf("run over cap: %d bytes, %d lines", len(s), strings.Count(s, "\n"))
+	}
+	assertContainsAll(t, "run/SKILL.md", s, []string{
+		"zenify infra target --json", "references/infra-env.md", "references/third-shape-override.md", "Bash(zenify infra target *) Bash(zenify infra deploy *)",
+	})
+	e := syncedAsset(t, "skills/run/references/infra-env.md")
+	assertContainsAll(t, "infra-env.md", e, []string{"zenify infra deploy --local --json", "urls.web", "tree", "/znf:doctor --infra"})
+	o := syncedAsset(t, "skills/run/references/third-shape-override.md")
+	assertContainsAll(t, "third-shape-override.md", o, []string{"Never teach the config library to read env variables", "config/local.yml"})
+}

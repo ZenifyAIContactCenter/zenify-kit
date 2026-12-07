@@ -93,7 +93,7 @@ function engine(on: any, world: World): Calls {
 }
 
 // The rows as the defaults hold them, matching the sources below unless a test says otherwise.
-const SYNCED = { 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback off\n'), 'zenify reviewer get': ok('agent+project\n') }
+const SYNCED = { 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback off\ninfra off\n'), 'zenify reviewer get': ok('agent+project\n') }
 
 async function start($: any, clock: { settle: () => Promise<void> }) {
   await $.session.start({ cwd: CWD, source: 'startup' } as any)
@@ -162,7 +162,7 @@ test('FR-11.8: znf.tips runs no command', async ($, on) => {
 })
 
 test('SC-41: `zenify feature` says track on while the option is false: session start sets znf.track true', { options: { track: false } }, async ($, on) => {
-  const calls = engine(on, { runs: { ...SYNCED, 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback off\n') } })
+  const calls = engine(on, { runs: { ...SYNCED, 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback off\ninfra off\n') } })
   const clock = mock.clock(on)
   await start($, clock)
   expect(calls.toast).toEqual([])
@@ -172,7 +172,7 @@ test('SC-41: `zenify feature` says track on while the option is false: session s
 })
 
 test('FR-17.3: rows in step with their sources are left alone', { options: { track: true, githubIssues: true, reviewer: 'codex' } }, async ($, on) => {
-  const calls = engine(on, { runs: { 'zenify feature': ok('github.issues on\ntrack on\ntrack.feedback off\n'), 'zenify reviewer get': ok('codex\n') } })
+  const calls = engine(on, { runs: { 'zenify feature': ok('github.issues on\ntrack on\ntrack.feedback off\ninfra off\n'), 'zenify reviewer get': ok('codex\n') } })
   const clock = mock.clock(on)
   await $.session.start({ cwd: CWD, source: 'startup' } as any)
   await clock.settle()
@@ -220,7 +220,7 @@ const COMPOSER = { kind: 'composer' } as const
 test('a person setting a row while the startup sync sets the same row still runs its command', { options: { track: false } }, async ($, on) => {
   const gate = deferred()
   const calls = engine(on, {
-    runs: { ...SYNCED, 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback off\n'), 'zenify feature track off': ok('track off\n') },
+    runs: { ...SYNCED, 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback off\ninfra off\n'), 'zenify feature track off': ok('track off\n') },
     holdSet: { 'znf.track': gate.promise },
   })
   const clock = mock.clock(on)
@@ -237,7 +237,7 @@ test('a person setting a row while the startup sync sets the same row still runs
 test('the startup sync does not overwrite a row a person changed after its read', { options: { track: false } }, async ($, on) => {
   const gate = deferred()
   const calls = engine(on, {
-    runs: { ...SYNCED, 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback off\n'), 'zenify feature track off': ok('track off\n') },
+    runs: { ...SYNCED, 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback off\ninfra off\n'), 'zenify feature track off': ok('track off\n') },
     holdRun: { 'zenify feature': gate.promise },
   })
   const clock = mock.clock(on)
@@ -254,7 +254,7 @@ test('the startup sync does not overwrite a row a person changed after its read'
 test('a person change landing while the sync set of that row is in flight is the final value', { options: { track: false } }, async ($, on) => {
   const gate = deferred()
   const calls = engine(on, {
-    runs: { ...SYNCED, 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback off\n'), 'zenify feature track off': ok('track off\n') },
+    runs: { ...SYNCED, 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback off\ninfra off\n'), 'zenify feature track off': ok('track off\n') },
     holdSet: { 'znf.track': gate.promise },
   })
   const clock = mock.clock(on)
@@ -270,7 +270,7 @@ test('a person change landing while the sync set of that row is in flight is the
 })
 
 const ROW = (key: string) => ({ key, label: key, isHidden: false, provider: { kind: 'plugin', name: 'znf' } }) as any
-const KEYS = ['znf.track', 'znf.githubIssues', 'znf.trackFeedback', 'znf.trackPane', 'znf.tips', 'znf.reviewer']
+const KEYS = ['znf.track', 'znf.githubIssues', 'znf.trackFeedback', 'znf.infra', 'znf.trackPane', 'znf.tips', 'znf.reviewer']
 
 test('SC-42: outside a workspace the znf rows are hidden, others stay, nothing runs and sets are denied', async ($, on) => {
   const calls = engine(on, { runs: SYNCED, noWorkspace: true })
@@ -294,7 +294,7 @@ test('SC-42: inside a workspace the znf rows show', async ($, on) => {
 })
 
 test('SC-15: setting znf.trackFeedback to true runs `zenify feature track.feedback on`', async ($, on) => {
-  const calls = engine(on, { runs: { ...SYNCED, 'zenify feature track.feedback on': ok('track.feedback on\n') } })
+  const calls = engine(on, { runs: { ...SYNCED, 'zenify feature track.feedback on': ok('track.feedback on\ninfra off\n') } })
   const clock = mock.clock(on)
   await start($, clock)
   calls.run.length = 0
@@ -303,11 +303,20 @@ test('SC-15: setting znf.trackFeedback to true runs `zenify feature track.feedba
 })
 
 test('SC-15: `zenify feature` says track.feedback on: session start sets znf.trackFeedback true', async ($, on) => {
-  const calls = engine(on, { runs: { ...SYNCED, 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback on\n') } })
+  const calls = engine(on, { runs: { ...SYNCED, 'zenify feature': ok('github.issues off\ntrack on\ntrack.feedback on\ninfra off\n') } })
   const clock = mock.clock(on)
   await start($, clock)
   expect(calls.toast).toEqual([])
   expect(calls.set).toContainEqual({ key: 'znf.trackFeedback', value: true })
+})
+
+test('FR-10.1: setting znf.infra to true runs `zenify feature infra on`', async ($, on) => {
+  const calls = engine(on, { runs: { ...SYNCED, 'zenify feature infra on': ok('infra on\n') } })
+  const clock = mock.clock(on)
+  await start($, clock)
+  calls.run.length = 0
+  expect(await $.config.set({ key: 'znf.infra', value: true })).toEqual({ value: true })
+  expect(calls.run).toEqual(['zenify feature infra on'])
 })
 
 test('SC-16: trackPaneOf defaults to off; an explicit auto or command is kept', () => {
