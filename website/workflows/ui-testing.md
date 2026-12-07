@@ -58,7 +58,7 @@ Agent làm năm việc trên phần tử bạn vừa đổi:
 Một màn hình có thể không tràn, không cắt chữ mà vẫn không giống design. Ship và cook vì vậy đưa mốc tham chiếu vào brief của verifier:
 
 - Spec hoặc task trong plan có dòng `Design:` (link Figma): ship kiểm cache bằng `zenify figma status`, đọc nhẹ design nếu cache chưa có ảnh, rồi đưa link vào brief. Verifier chỉ đọc ảnh design trong cache `~/.zenify/cache/figma`, không gọi Figma; nó chụp màn hình ở cùng chiều rộng với design và đặt hai ảnh cạnh nhau.
-- Không có design: ship nêu một màn cùng loại đã có trong app (`Reference screen: <route>`), ví dụ một màn danh sách cho màn danh sách mới. Không nêu thì verifier so với một phần tử cùng loại chưa đổi trên cùng màn.
+- Không có design: implementer vẫn phải dựng theo một màn cùng loại đã có (skill `znf:react-patterns`, mục Look) và ghi `Reference screen: <route>` trong báo cáo. Ship đưa màn đó vào brief; báo cáo không nêu thì ship nêu một màn cùng loại đã có trong app (`Reference screen: <route>`), ví dụ một màn danh sách cho màn danh sách mới. Không nêu thì verifier so với một phần tử cùng loại chưa đổi trên cùng màn.
 
 Verifier đọc số bằng `getComputedStyle` (cỡ chữ, độ đậm, màu, padding, gap, chiều cao, bo góc) và ghi mỗi chỗ lệch dạng `<phần tử>: design <giá trị> | màn hình <giá trị>`: thiếu hoặc thừa phần tử, sai thứ tự, dùng control thô thay cho component của app, lệch khoảng cách, cỡ chữ, màu, căn lề, thiếu trạng thái design có vẽ (rỗng, lỗi, disabled, loading).
 

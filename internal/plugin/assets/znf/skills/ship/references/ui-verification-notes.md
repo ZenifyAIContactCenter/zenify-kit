@@ -60,7 +60,8 @@ from the local cache only (`znf:_shared/figma-design.md`, Cache), so the caller 
   treat it as unread. Otherwise run `zenify figma status --json '<link>'...`, each link single-quoted. A link whose `parts` lacks `screenshot`: do the Light read of `_shared/figma-design.md`
   for it first; the design server is missing: treat the design as unread. Then put each link in the brief
   as a `Design: <link>` line, the bare link with no `_` around it.
-- No `Design:` line, or the design could not be read: name one existing screen of the same kind (a list
+- No `Design:` line, or the design could not be read: pass the `Reference screen:` the implementer's
+  report names; it names none: name one existing screen of the same kind (a list
   for a list, a form dialog for a form dialog) as `Reference screen: <route>`. None fits: say so; the
   verifier then compares with an unchanged element on the same screen.
 - Every difference the verifier lists is fixed in the fix loop, or goes on the board's `look:` line and in

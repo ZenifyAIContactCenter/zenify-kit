@@ -159,6 +159,13 @@ func TestUIVerifierComparesWithDesignReference(t *testing.T) {
 	assertContainsAll(t, "ui-verification-notes.md", readAsset(t, "assets/znf/skills/ship/references/ui-verification-notes.md"), []string{
 		"Design: <link>", "a link that contains `'` is never put in a command", "Reference screen: <route>", "design differs:", "does not block",
 	})
+	// With no design the implementer still gets guidance: build like a reference screen and name it.
+	assertContainsAll(t, "react-patterns", readAsset(t, "assets/znf/skills/react-patterns/SKILL.md"), []string{
+		"## Look: a design, or a reference screen", "No `_Design:` line is not a free hand", "Reference screen: <route>",
+	})
+	assertContainsAll(t, "implementer-prompt", readAsset(t, "assets/znf/skills/subagent-driven-development/implementer-prompt.md"), []string{
+		"No `_Design:` line and the task renders UI", "Reference screen: <route>",
+	})
 	assertContainsAll(t, "gate-evidence.md", readAsset(t, "assets/znf/skills/ship/references/gate-evidence.md"), []string{"design differs:"})
 	assertContainsAll(t, "cook/SKILL.md", readAsset(t, "assets/znf/skills/cook/SKILL.md"), []string{"design link in its brief"})
 }
