@@ -1492,3 +1492,22 @@ func TestInfraUp_FailedImagesStillEnableFeature(t *testing.T) {
 		t.Errorf("setFeature calls = %v", *calls)
 	}
 }
+
+// A failed purge step must not hide a pending feature error.
+func TestInfraDown_PurgeFailureKeepsFeatureError(t *testing.T) {
+	d, _, _ := fakeInfra(t, true)
+	d.setFeature = func(string, string, bool) error { return errors.New("parse overlay: bad yaml") }
+	d.uninstallK3s = func(context.Context, infra.Runner) error { return errors.New("k3s-uninstall.sh: exit status 1") }
+	_, _, err := runInfra(d, "down", "--local", "--purge", "--apply")
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	msg := err.Error()
+	pi, fi := strings.Index(msg, "k3s: "), strings.Index(msg, "feature: parse overlay")
+	if pi < 0 || fi < 0 || pi > fi {
+		t.Errorf("want purge error then feature error, got %q", msg)
+	}
+	if exitcode.Code(err) != exitcode.Fail {
+		t.Errorf("exit code = %d", exitcode.Code(err))
+	}
+}

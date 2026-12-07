@@ -1322,17 +1322,17 @@ func (d infraDeps) runDown(ctx context.Context, out io.Writer, purge, applyFlag 
 	if err := v.run(ctx, "trust-dns", func(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{detail: "CA trust and split DNS removed"}, d.removeTrust(ctx, r, home)
 	}); err != nil {
-		return err
+		return errors.Join(err, featErr) // purge error first, never drop the feature error
 	}
 	if err := v.run(ctx, "k3s", func(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{detail: "k3s and its firewall removed"}, d.uninstallK3s(ctx, r)
 	}); err != nil {
-		return err
+		return errors.Join(err, featErr) // purge error first, never drop the feature error
 	}
 	if err := v.run(ctx, "state", func(context.Context) (stepOutcome, error) {
 		return stepOutcome{detail: "state removed"}, d.removeState(home)
 	}); err != nil {
-		return err
+		return errors.Join(err, featErr) // purge error first, never drop the feature error
 	}
 	v.close("purged")
 	return featErr
