@@ -52,6 +52,7 @@ Tip không nằm trên status line nữa mà ở một dòng riêng, màu xám v
    - Backlog còn việc: `Tip: N items in Backlog — type "/znf:track ls"`
    - còn PR đã mở chưa merge: `Tip: N PRs waiting to merge — type "hey claude check PR"`
    - mời mở pane khi pane chưa được hiện lần nào trong session này và `Track pane` khác `off`: `Tip: see today's work in the track pane — type "/track-pane"`
+   - devbox đã có k3s infra mà feature `infra` đang tắt: `Tip: devbox env is off for agents — type "zenify feature infra on"` (xem [Agent dùng env local](/guides/local-k3s#agent-dung-env-local))
    - không còn tip nào thì hiện một câu vui tiếng Việt (vd `🧋 Trà đá không?`), đổi mỗi 10 phút
 
 Workspace chưa onboard (và tab này chưa có việc) thì tip là `Tip: onboard the agent to pick work — type "hey claude onboard track"`, đứng trước mọi tip khác. Tùy chọn `znf.tips` tắt thì mọi tip ẩn, trừ tip onboard.
@@ -265,6 +266,7 @@ Các thiết lập của kit là các dòng của plugin `znf` trong `/config` c
 | **Dev track** (`znf.track`) | bật/tắt, mặc định bật | Chạy `zenify feature track on\|off` cho workspace hiện tại |
 | **GitHub issues** (`znf.githubIssues`) | bật/tắt, mặc định tắt | Chạy `zenify feature github.issues on\|off` |
 | **Track feedback** (`znf.trackFeedback`) | bật/tắt, mặc định tắt | Chạy `zenify feature track.feedback on\|off`: khi bật, báo cáo chốt ngày có thêm mục `## Feedback` (xem [Feedback cho kit](#feedback-cho-kit)) |
+| **Devbox env** (`znf.infra`) | bật/tắt, mặc định tắt | Chạy `zenify feature infra on\|off`: khi bật, `znf:run` deploy lên env k3s của devbox thay vì dựng dev server (xem [Agent dùng env local](/guides/local-k3s#agent-dung-env-local)) |
 | **Track pane** (`znf.trackPane`) | `auto`, `command`, `off` (mặc định) | `auto`: pane tự mở khi bạn gõ cook/fix/hotfix/ship, trừ khi bạn đã đóng nó; `command`: chỉ mở bằng `/track-pane`; `off`: không mở, không có lệnh `/track-pane` và dòng tip dưới prompt không mời mở pane. Status line không đổi theo dòng này |
 | **Status line tips** (`znf.tips`) | bật/tắt, mặc định bật | Tắt thì dòng tip dưới prompt ẩn mọi tip theo ngữ cảnh (xem [Tip dưới prompt](#tip-dưới-prompt)). Tip onboard và câu bật track khi track off vẫn hiện. Chỉ là tùy chọn của plugin, không chạy lệnh nào |
 | **Reviewer** (`znf.reviewer`) | `agent` (mặc định), `codex`, `project` | Chạy [`zenify reviewer set`](/reference/cli/zenify_reviewer_set); có hiệu lực ở session mới |

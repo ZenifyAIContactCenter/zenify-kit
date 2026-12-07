@@ -76,6 +76,16 @@ zenify infra rm --orphans --local --apply
 - Image trong registry nội bộ chưa được dọn khi xoá env.
 - Laptop chưa tự có `/etc/hosts` cho env mới; việc này sẽ có ở lát 3. Tạm thời thêm tay các host `<svc>-<slug>.<domain>` trỏ về IP devbox.
 
+## Agent dùng env local {#agent-dung-env-local}
+
+Mặc định `znf:run` dựng dev server trên host. Với feature `infra` bật, trên devbox agent deploy worktree lên env k3s của nó và kiểm tra trên đó.
+
+- **Bật/tắt:** `zenify feature infra on|off` hoặc dòng **Devbox env** (`znf.infra`) trong `/config`. Mặc định tắt. `zenify infra up --local` tự bật feature khi xong; `zenify infra down --local --apply` tự tắt sau khi env và platform đã bị xoá. Bật feature không cài gì: chưa có `up` thì `infra target` trả `host`.
+- **`zenify infra target [--json]`** cho `znf:run` biết nơi verify, theo thứ tự: `ZNF_AUTONOMOUS=1` thì `{"use":"host","reason":"autonomous"}`; feature tắt hoặc ngoài workspace thì `{"use":"host","reason":"feature off"}`; không có state infra trên máy này (laptop) thì `{"use":"host","reason":"no local infra on this machine"}`; còn lại, platform khoẻ thì `{"use":"infra","domain":"zenify.test"}` (kèm `slug` khi đứng trong worktree). Platform không khoẻ (k3s hoặc ArgoCD `not installed`, `local-platform` không `Synced/Healthy`, DNS không resolve) thì thoát 1 với stderr `local infra unhealthy: <thành phần>=<giá trị>, …; run /znf:doctor --infra`. Xem [`zenify infra target`](/reference/cli/zenify_infra_target).
+- **`znf:run` với `use: infra`:** không dùng `wt.port`, không dựng dev server; skill chạy `zenify infra deploy --local --json` trong worktree, so `tree` (repo → fingerprint 10 ký tự) với fingerprint tính trong worktree của repo đó (lệch thì deploy lại một lần), rồi trả `urls.web` và `login`. Exit khác 0 thì skill dừng và chỉ sang `/znf:doctor --infra`, không chạy dev server thay. Xem [`/znf:run`](/reference/skills/run).
+- **Dòng SessionStart:** khi feature bật và máy có state infra, đầu phiên in `features: infra on — devbox <domain>, <n> env (<slug>, …); znf:run deploys to https://web-<slug>.<domain>` (`<n>` đếm env khác `base`; không lấy được danh sách thì `? env`).
+- **Tip:** khi feature tắt mà máy có state infra, và không còn tip nào khác, dòng tip dưới prompt hiện `Tip: devbox env is off for agents — type "zenify feature infra on"` (xem [Tip dưới prompt](/guides/track-pane#tip-dưới-prompt)).
+
 ## Gỡ
 
 [`zenify infra down --local`](/reference/cli/zenify_infra_down) chỉ in preview. Thêm `--apply` để xoá env và platform; thêm `--purge` để gỡ luôn k3s, CA, split DNS, firewall và cache buildkit (`/var/lib/zenify/buildkit`).
