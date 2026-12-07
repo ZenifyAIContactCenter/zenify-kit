@@ -28,8 +28,13 @@ zenify infra deploy --local --json
 ## 3. Check the env runs your tree
 
 The JSON's `tree` maps each repo whose image was built from its worktree to a 10-char fingerprint.
-For every repo in `tree`, compute `fp` inside that repo's worktree for the same slug
-(`repos/<repo>/.worktrees/<slug>`), with the same formula `/ship` uses:
+
+The repo you are changing must be a key of `tree`. Missing → it is not in the env's profile: run
+`zenify infra deploy --local --json --profile full` once; still missing → **stop** and report it.
+
+For every repo in `tree`, compute `fp` inside that repo's worktree for the same slug (the `slug` from
+step 1). The worktree is `<workspace>/repos/<repo>/<worktreeDir>/<slug>`, where `worktreeDir` comes
+from that repo's `.claude/worktree.json` (default `.worktrees`). Use the formula `/ship` uses:
 
 ```bash
 { git rev-parse HEAD; git diff HEAD; git status --porcelain -uall; } | git hash-object --stdin | cut -c1-10
@@ -42,6 +47,8 @@ and report which repo, the `tree` value and your `fp`.
 
 - The URL handed to the caller (`znf:ui-verifier`, `visual check`, e2e) is `urls.web`.
 - The seed login is `login`.
+- `zenify e2e login --url` accepts only localhost hosts for now, so a verifier that must log in on
+  `urls.web` returns BLOCKED: report that verdict as is; never swap in a dev server to get past it.
 - `zenify browser` on the host already trusts the env's CA, so `znf:ui-verifier` opens `urls.web`
   directly — no proxy, no certificate flag.
 
