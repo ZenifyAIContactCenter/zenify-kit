@@ -11,6 +11,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.BASE_URL,
     deviceScaleFactor: 1,
+    ignoreHTTPSErrors: process.env.ZNF_IGNORE_HTTPS_ERRORS === '1',
   },
   snapshotPathTemplate: '.znf/visual/__snapshots__/{arg}-{projectName}-{platform}{ext}',
   outputDir: '.znf/visual/__diff__',

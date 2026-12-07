@@ -21,8 +21,14 @@ type Options = pwdocker.Options
 type RunConfig struct {
 	HarnessDir   string // tmp dir with the embedded harness written out (mount rw at /harness (Playwright writes .last-run.json to cwd))
 	SnapshotsDir string // <repo>/.znf/visual (mount rw — holds routes.json + __snapshots__)
-	Port         int    // dev-server port on the host
-	Update       bool   // true = write baseline (--update-snapshots)
+	Port         int    // dev-server port on the host (ignored when BaseURL is set)
+	// BaseURL, when set, replaces the host.docker.internal URL: the app is a local env URL.
+	BaseURL string
+	// DNS, when set, is the resolver the container uses (--dns), so env hostnames resolve.
+	DNS string
+	// IgnoreHTTPSErrors lets the browser accept the local env's private-CA certificate.
+	IgnoreHTTPSErrors bool
+	Update            bool // true = write baseline (--update-snapshots)
 }
 
 // BuildArgs builds the args for `docker run` (not including the word "docker"). Runner will call
@@ -30,11 +36,21 @@ type RunConfig struct {
 // resolve; Docker Desktop (darwin/windows) provides it already, so it is NOT added.
 func BuildArgs(o Options, cfg RunConfig) []string {
 	args := pwdocker.BaseArgs(o.GOOS)
+	if cfg.DNS != "" {
+		args = append(args, "--dns", cfg.DNS)
+	}
+	baseURL := fmt.Sprintf("http://host.docker.internal:%d", cfg.Port)
+	if cfg.BaseURL != "" {
+		baseURL = cfg.BaseURL
+	}
 	args = append(args,
 		"-v", cfg.HarnessDir+":/harness",
 		"-v", cfg.SnapshotsDir+":/harness/.znf/visual",
-		"-e", fmt.Sprintf("BASE_URL=http://host.docker.internal:%d", cfg.Port),
+		"-e", "BASE_URL="+baseURL,
 	)
+	if cfg.IgnoreHTTPSErrors {
+		args = append(args, "-e", "ZNF_IGNORE_HTTPS_ERRORS=1")
+	}
 	args = append(args, pwdocker.AuthEnvArgs()...)
 	// Browsers already exist in the image → npm install does NOT re-download them.
 	args = append(args, "-e", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1")

@@ -44,3 +44,33 @@ func TestImage_UsesVersion(t *testing.T) {
 		t.Errorf("Image() must embed PlaywrightVersion, got %q", Image())
 	}
 }
+
+func TestBuildArgs_EnvBaseURL(t *testing.T) {
+	o := Options{GOOS: "linux", Getenv: func(string) string { return "" }}
+	args := BuildArgs(o, RunConfig{
+		HarnessDir: "/tmp/h", SnapshotsDir: "/repo/.znf/visual",
+		BaseURL: "https://web-x.zenify.test", DNS: "10.43.200.53", IgnoreHTTPSErrors: true,
+	})
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"--dns 10.43.200.53", "BASE_URL=https://web-x.zenify.test", "ZNF_IGNORE_HTTPS_ERRORS=1"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("args missing %q: %q", want, joined)
+		}
+	}
+	if strings.Contains(joined, "BASE_URL=http://host.docker.internal") {
+		t.Errorf("env base URL must replace the host.docker.internal URL: %q", joined)
+	}
+}
+
+func TestBuildArgs_PortUnchanged(t *testing.T) {
+	o := Options{GOOS: "linux", Getenv: func(string) string { return "" }}
+	joined := strings.Join(BuildArgs(o, RunConfig{HarnessDir: "/tmp/h", SnapshotsDir: "/repo/.znf/visual", Port: 3327}), " ")
+	if !strings.Contains(joined, "BASE_URL=http://host.docker.internal:3327") {
+		t.Errorf("port mode must keep the host.docker.internal URL: %q", joined)
+	}
+	for _, bad := range []string{"--dns", "ZNF_IGNORE_HTTPS_ERRORS"} {
+		if strings.Contains(joined, bad) {
+			t.Errorf("port mode must not carry %q: %q", bad, joined)
+		}
+	}
+}

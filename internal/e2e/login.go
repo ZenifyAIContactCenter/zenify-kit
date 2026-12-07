@@ -266,14 +266,26 @@ func CheckLocalURL(raw, localDomain string) error {
 	}
 	rule := "localhost/loopback"
 	if localDomain != "" {
-		domain := strings.ToLower(localDomain)
-		rule += " or *." + domain
-		if label, ok := strings.CutSuffix(host, "."+domain); ok && u.Scheme == "https" &&
-			label != "" && !strings.HasPrefix(label, ".") && !strings.Contains(label, "..") {
+		rule += " or *." + strings.ToLower(localDomain)
+		if isEnvOrigin(u, host, localDomain) {
 			return nil
 		}
 	}
 	return exitcode.New(exitcode.BadArgs, fmt.Errorf("login only targets a local app (%s); got host %s", rule, host))
+}
+
+// isEnvOrigin: an https origin whose lower-cased host is a label under localDomain.
+func isEnvOrigin(u *url.URL, host, localDomain string) bool {
+	label, ok := strings.CutSuffix(host, "."+strings.ToLower(localDomain))
+	return ok && u.Scheme == "https" && label != "" && !strings.HasPrefix(label, ".") && !strings.Contains(label, "..")
+}
+
+// IsLocalEnvURL reports whether raw is an https origin under the local infra env
+// domain (loopback origins are not). False when localDomain is empty.
+func IsLocalEnvURL(raw, localDomain string) bool {
+	u, err := url.Parse(raw)
+	return localDomain != "" && err == nil && u.Hostname() != "" &&
+		isEnvOrigin(u, strings.ToLower(u.Hostname()), localDomain)
 }
 
 // Login runs the harness setup project on the host and atomically writes the

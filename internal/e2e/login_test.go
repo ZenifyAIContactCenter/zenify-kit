@@ -482,3 +482,22 @@ func TestCheckLocalURLMessageNamesHostAndRule(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestIsLocalEnvURL(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://web-x.zenify.test":              true,
+		"https://WEB-X.Zenify.Test":              true,
+		"http://web-x.zenify.test":               false,
+		"http://localhost:3000":                  false,
+		"https://web-x.zenify.test.evil.example": false,
+		"https://zenify.test":                    false,
+		"https://evilzenify.test":                false,
+	} {
+		if got := IsLocalEnvURL(raw, "zenify.test"); got != want {
+			t.Errorf("IsLocalEnvURL(%q) = %v, want %v", raw, got, want)
+		}
+	}
+	if IsLocalEnvURL("https://web-x.zenify.test", "") {
+		t.Error("no local domain: nothing is an env URL")
+	}
+}
