@@ -1313,12 +1313,11 @@ func (d infraDeps) runDown(ctx context.Context, out io.Writer, purge, applyFlag 
 	}); err != nil {
 		return err
 	}
-	if err := d.disableFeature(out); err != nil {
-		return err
-	}
+	// a feature error must not skip the purge steps: it is returned at the end
+	featErr := d.disableFeature(out)
 	if !purge {
 		v.close("removed")
-		return nil
+		return featErr
 	}
 	if err := v.run(ctx, "trust-dns", func(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{detail: "CA trust and split DNS removed"}, d.removeTrust(ctx, r, home)
@@ -1336,7 +1335,7 @@ func (d infraDeps) runDown(ctx context.Context, out io.Writer, purge, applyFlag 
 		return err
 	}
 	v.close("purged")
-	return nil
+	return featErr
 }
 
 func (d infraDeps) configCmd() *cobra.Command {
