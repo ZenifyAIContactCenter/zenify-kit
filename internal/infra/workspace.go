@@ -120,8 +120,12 @@ type WorkspaceIngress struct {
 // password of the seed data (shown by show and up); without it PasswordHint
 // says where the password is documented.
 type WorkspaceSeed struct {
-	Repo         string        `json:"repo"`
-	Tenant       string        `json:"tenant"`
+	Repo   string `json:"repo"`
+	Tenant string `json:"tenant"`
+	// TenantID and GroupID are the ObjectIds of the seeded tenant and its
+	// group; optional, but only valid as a pair.
+	TenantID     string        `json:"tenantId,omitempty"`
+	GroupID      string        `json:"groupId,omitempty"`
 	Password     string        `json:"password,omitempty"`
 	PasswordHint string        `json:"passwordHint,omitempty"`
 	Accounts     []SeedAccount `json:"accounts"`
@@ -177,6 +181,7 @@ var (
 	secretIDRe  = regexp.MustCompile(`^[a-z0-9_]+$`)
 	argKeyRe    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	dnsLabelRe  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	objectIDRe  = regexp.MustCompile(`^[0-9a-f]{24}$`)
 )
 
 // reservedAppKeys are top-level app-of-apps values, not apps: an app with
@@ -213,6 +218,9 @@ func (w Workspace) validate() error {
 	need(w.Seed.Tenant != "", "seed.tenant")
 	need(w.Seed.Password != "" || w.Seed.PasswordHint != "", "seed.password or seed.passwordHint")
 	need(len(w.Seed.Accounts) > 0, "seed.accounts")
+	need((w.Seed.TenantID == "") == (w.Seed.GroupID == ""), "seed.tenantId and seed.groupId (set both or neither)")
+	need(w.Seed.TenantID == "" || objectIDRe.MatchString(w.Seed.TenantID), "seed.tenantId (24 hex characters, lower-case)")
+	need(w.Seed.GroupID == "" || objectIDRe.MatchString(w.Seed.GroupID), "seed.groupId (24 hex characters, lower-case)")
 	// a repo built more than once (zenify-ci: one image per base) is fine
 	// unless something deploys it: the deploy picks the image of a repo by name
 	deployed := map[string]bool{w.Seed.Repo: true}
