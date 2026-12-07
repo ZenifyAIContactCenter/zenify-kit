@@ -3,7 +3,7 @@ summary: Đăng nhập trên host bằng harness e2e và ghi Playwright storage 
 ---
 ## Khi nào dùng
 
-Trước khi `znf:ui-verifier` kiểm tra UI trên một web app đang chạy local. Lệnh chạy trên host (không dùng Docker), nên origin là `http://localhost:<port>` và web app có thể trỏ vào hub local.
+Trước khi `znf:ui-verifier` kiểm tra UI trên một web app đang chạy local. Lệnh chạy trên host (không dùng Docker), nên origin là `http://localhost:<port>` (web app có thể trỏ vào hub local) hoặc `https://web-<slug>.<domain>` của env local.
 
 Lệnh cần Node (`npm`, `npx` có trên PATH). Lần chạy đầu tải `@playwright/test` 1.64.1 và chromium vào `~/.zenify/playwright/harness`, nên chậm và cần mạng; các lần sau dùng lại.
 

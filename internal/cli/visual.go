@@ -165,7 +165,7 @@ func newVisualCmd() *cobra.Command {
 	check.Flags().IntVar(&port, "port", 0, "port dev-server trên host")                                               //znf:allow-lang
 	check.Flags().BoolVar(&update, "update", false, "chụp lại baseline thay vì so")                                   //znf:allow-lang
 	check.Flags().StringVar(&baseURL, "base-url", "", "URL app trên env local (https://*.<domain>), thay cho --port") //znf:allow-lang
-	check.Flags().StringVar(&role, "role", "", "role tài khoản E2E lấy từ broker (cần broker)")                       //znf:allow-lang
+	check.Flags().StringVar(&role, "role", "", "role tài khoản E2E (broker, hoặc file ZNF_E2E_ACCOUNTS_FILE)")        //znf:allow-lang
 	c.AddCommand(check)
 	return c
 }
