@@ -23,6 +23,7 @@ import (
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/device"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/manifest"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/version"
 )
 
@@ -64,7 +65,9 @@ type infraDeps struct {
 	deployedTags   func(ctx context.Context, r infra.Runner, w infra.Workspace, slug string) (map[string]string, error)
 	applyEnvCA     func(ctx context.Context, r infra.Runner, slug string, pem []byte) error
 	saveState      func(home string, s *infra.State) error
-	livePlatform   func(ctx context.Context, r infra.Runner) (infra.PlatformTarget, bool, error)
+	// setFeature writes features.<key> into the overlay at overlayPath.
+	setFeature   func(overlayPath, key string, on bool) error
+	livePlatform func(ctx context.Context, r infra.Runner) (infra.PlatformTarget, bool, error)
 
 	status          func(ctx context.Context, r infra.Runner, w infra.Workspace, home, domain string) (infra.Report, error)
 	show            func(ctx context.Context, r infra.Runner, w infra.Workspace, home, domain, slug string) (infra.ShowReport, error)
@@ -129,6 +132,7 @@ func defaultInfraDeps() infraDeps {
 		syncedRevision:  infra.SyncedRevision,
 		syncApp:         infra.SyncApp,
 		saveState:       infra.SaveState,
+		setFeature:      manifest.SetFeature,
 		status:          infra.Status,
 		show:            infra.Show,
 		removeTrust:     infra.RemoveTrustAndDNS,
@@ -573,6 +577,7 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 	}); err != nil {
 		return err
 	}
+	d.enableFeature(out, errW, ws)
 	if len(failed) > 0 {
 		v.close("finished with failures")
 		return exitcode.New(exitcode.Fail, fmt.Errorf("%d image(s) failed to build (%s); %d app(s) skipped (%s); %d app(s) kept at their deployed image (%s); the rest is deployed, rerun `%s` to retry the failed images",
@@ -1170,11 +1175,38 @@ func (d infraDeps) downCmd() *cobra.Command {
 	return cmd
 }
 
+// enableFeature turns the infra feature on after a successful up. A failure is
+// reported on errW but does not fail the run: the devbox itself is ready.
+func (d infraDeps) enableFeature(out, errW io.Writer, ws string) {
+	if err := d.setFeature(filepath.Join(ws, ".zenify-overlay.yaml"), "infra", true); err != nil {
+		fmt.Fprintf(errW, "warning: could not turn feature infra on: %v (run: zenify feature infra on)\n", err)
+		return
+	}
+	fmt.Fprintln(out, "feature infra: on (agents use the local env; turn off: zenify feature infra off)")
+}
+
+// disableFeature turns the infra feature off once the env and platform are gone.
+func (d infraDeps) disableFeature(out io.Writer) error {
+	ws, ok, err := d.workspace()
+	if err != nil {
+		return failStep("feature", err)
+	}
+	if !ok {
+		return failStep("feature", errors.New("no zenify workspace found, cannot turn feature infra off"))
+	}
+	if err := d.setFeature(filepath.Join(ws, ".zenify-overlay.yaml"), "infra", false); err != nil {
+		return failStep("feature", err)
+	}
+	fmt.Fprintln(out, "feature infra: off")
+	return nil
+}
+
 func (d infraDeps) runDown(ctx context.Context, out io.Writer, purge, applyFlag bool) error {
 	if !applyFlag {
 		fmt.Fprintln(out, "zenify infra down: PREVIEW (nothing changes; pass --apply to execute)")
 		fmt.Fprintln(out, "would delete every env-<slug> Application (waiting for its finalizer) and namespace env-<slug>")
 		fmt.Fprintf(out, "would delete Application %s with its resources, and namespace %s\n", infra.PlatformApp, infra.PlatformNamespace)
+		fmt.Fprintln(out, "would turn feature infra off")
 		if purge {
 			fmt.Fprintln(out, "would remove the local CA trust (system + NSS) and the split DNS unit")
 			fmt.Fprintln(out, "would run k3s-uninstall.sh, then remove the k3s firewall unit and the buildkit cache /var/lib/zenify/buildkit")
@@ -1279,6 +1311,9 @@ func (d infraDeps) runDown(ctx context.Context, out io.Writer, purge, applyFlag 
 		}
 		return stepOutcome{detail: "deleted " + infra.PlatformApp}, nil
 	}); err != nil {
+		return err
+	}
+	if err := d.disableFeature(out); err != nil {
 		return err
 	}
 	if !purge {
