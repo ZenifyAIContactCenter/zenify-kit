@@ -294,3 +294,57 @@ func TestWorktreeRepos_StatErrorIsReturned(t *testing.T) {
 		t.Fatal("OrphanEnvs err = nil, want the stat error")
 	}
 }
+
+// shipFP is the fingerprint pipeline ship computes in a worktree, run as the shell would.
+func shipFP(t *testing.T, dir string) string {
+	t.Helper()
+	cmd := exec.Command("bash", "-c", "{ git rev-parse HEAD; git diff HEAD; git status --porcelain -uall; } | git hash-object --stdin | cut -c1-10")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("ship fp: %v: %s", err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestWorktreeTree_MatchesShipFP(t *testing.T) {
+	dir := newGitRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := WorktreeTree(context.Background(), ExecBuildRunner(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := shipFP(t, dir); got != want || len(got) != 10 {
+		t.Fatalf("tree = %q want %q", got, want)
+	}
+}
+
+func TestWorktreeTree_ChangesWithUntracked(t *testing.T) {
+	dir := newGitRepo(t)
+	r := ExecBuildRunner()
+	clean, err := WorktreeTree(context.Background(), r, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err := WorktreeTree(context.Background(), r, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clean == dirty {
+		t.Fatalf("an untracked file must change the tree, both %q", clean)
+	}
+}
+
+func TestWorktreeTree_NotARepoFails(t *testing.T) {
+	if _, err := WorktreeTree(context.Background(), ExecBuildRunner(), t.TempDir()); err == nil {
+		t.Fatal("want an error outside a git repo")
+	}
+}

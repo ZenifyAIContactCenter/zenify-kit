@@ -33,7 +33,7 @@ Mọi image được build xong rồi mới apply: một image lỗi thì lệnh
 
 Profile (`core` hoặc `full`) lấy theo thứ tự: `--profile`, profile đã lưu ở env (annotation `zenify.dev/profile` trên Application gốc `env-<slug>`), rồi `core`. `deploy` không bao giờ ghi `state.json` và không đụng env `base`.
 
-Xong lệnh in `ready:` kèm URL các app và dòng `seed login:` (email, tenant domain, mật khẩu). Với `--json`, stdout chỉ có một object `{slug, namespace, profile, urls:{<svc>:<url>}, images:{<repo>:{tag,source}}, login:{email,domain}, status, error}`; `status` là `ready` hoặc `failed` (kèm `error`), các bước in ra stderr.
+Xong lệnh in `ready:` kèm URL các app và dòng `seed login:` (email, tenant domain, mật khẩu). Với `--json`, stdout chỉ có một object `{slug, namespace, profile, urls:{<svc>:<url>}, images:{<repo>:{tag,source}}, tree:{<repo>:<fp>}, login:{email,domain}, status, error}`; `tree` là fingerprint 10 ký tự của worktree (HEAD + diff + file untracked) cho mỗi repo có `source: worktree`, trùng giá trị ship tính trong worktree đó; `status` là `ready` hoặc `failed` (kèm `error`), các bước in ra stderr.
 
 Laptop chưa tự có `/etc/hosts` cho env mới (sẽ có ở lát sau); trên devbox thì DNS đã phân giải sẵn mọi host dưới `<domain>`.
 

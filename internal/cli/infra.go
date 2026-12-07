@@ -82,6 +82,7 @@ type infraDeps struct {
 
 	// cwd is the current directory deploy maps to a worktree slug.
 	cwd           func() (string, error)
+	worktreeTree  func(ctx context.Context, r infra.BuildRunner, dir string) (string, error)
 	buildWorktree func(ctx context.Context, br infra.BuildRunner, ws string, t infra.BuildTarget, dir string) (infra.BuildResult, error)
 	envMeta       func(ctx context.Context, r infra.Runner, slug string) (infra.EnvMeta, error)
 	// stream runs name with its output wired straight to this process's stdout and stderr.
@@ -147,6 +148,7 @@ func defaultInfraDeps() infraDeps {
 		envApps:         infra.EnvApps,
 		cwd:             os.Getwd,
 		buildWorktree:   infra.BuildFromWorktree,
+		worktreeTree:    infra.WorktreeTree,
 		envMeta:         infra.ReadEnvMeta,
 		stream:          streamCommand,
 		getenv:          os.Getenv,

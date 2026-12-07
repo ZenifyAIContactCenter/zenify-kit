@@ -1,6 +1,7 @@
 package infra
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -120,6 +121,30 @@ func WorktreeTag(ctx context.Context, r BuildRunner, dir string, t BuildTarget) 
 		return "", fmt.Errorf("worktree tag %s: git diff: %w", dir, err)
 	}
 	return VariantTag(ImageTag(sha, diff), t), nil
+}
+
+// WorktreeTree is the fingerprint of the worktree at dir: the first 10 hex
+// characters of the hash of HEAD, the diff against HEAD and the porcelain
+// status (untracked files included). It equals what ship computes with
+// `{ git rev-parse HEAD; git diff HEAD; git status --porcelain -uall; } | git hash-object --stdin | cut -c1-10`.
+func WorktreeTree(ctx context.Context, r BuildRunner, dir string) (string, error) {
+	var buf bytes.Buffer
+	for _, args := range [][]string{{"rev-parse", "HEAD"}, {"diff", "HEAD"}, {"status", "--porcelain", "-uall"}} {
+		out, err := r.Run(ctx, nil, "git", append([]string{"-C", dir}, args...)...)
+		if err != nil {
+			return "", fmt.Errorf("worktree tree %s: git %s: %w", dir, args[0], err)
+		}
+		buf.Write(out)
+	}
+	out, err := r.Run(ctx, &buf, "git", "-C", dir, "hash-object", "--stdin")
+	if err != nil {
+		return "", fmt.Errorf("worktree tree %s: git hash-object: %w", dir, err)
+	}
+	fp := strings.TrimSpace(string(out))
+	if len(fp) < 10 {
+		return "", fmt.Errorf("worktree tree %s: unexpected hash-object output %q", dir, fp)
+	}
+	return fp[:10], nil
 }
 
 // BuildFromWorktree builds t from the worktree at dir, dirty and untracked

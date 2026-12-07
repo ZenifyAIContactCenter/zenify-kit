@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -73,6 +74,7 @@ func fakeDeploy(t *testing.T) deployFixture {
 		rec("build-worktree " + tg.Repo + " " + dir)
 		return infra.BuildResult{Image: tg.Image, Tag: "wt-" + tg.Repo, Built: true}, nil
 	}
+	d.worktreeTree = func(context.Context, infra.BuildRunner, string) (string, error) { return "tree-fixed", nil }
 	d.deployedTags = func(_ context.Context, _ infra.Runner, _ infra.Workspace, slug string) (map[string]string, error) {
 		if slug == infra.BaseSlug {
 			return map[string]string{"shop-api": "sha-base-api", "shop-gateway": "sha-base-gw", "shop-web": "sha-base-web"}, nil
@@ -295,6 +297,9 @@ func TestInfraDeploy_BuildFailureAppliesNothing(t *testing.T) {
 func TestInfraDeploy_JSONSingleObject(t *testing.T) {
 	f := fakeDeploy(t)
 	addWorktree(t, f.ws, "shop-web", "x")
+	f.d.worktreeTree = func(_ context.Context, _ infra.BuildRunner, dir string) (string, error) {
+		return "tree-" + filepath.Base(filepath.Dir(filepath.Dir(dir))), nil
+	}
 	out, errOut, err := runInfra(f.d, "deploy", "--local", "--json")
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, errOut)
@@ -318,6 +323,9 @@ func TestInfraDeploy_JSONSingleObject(t *testing.T) {
 		if got := rep.Images[repo]; got != want {
 			t.Errorf("images[%s] = %+v, want %+v", repo, got, want)
 		}
+	}
+	if want := map[string]string{"shop-api": "tree-shop-api", "shop-web": "tree-shop-web"}; !reflect.DeepEqual(rep.Tree, want) {
+		t.Errorf("tree = %v, want %v (worktree repos only, no key for source base)", rep.Tree, want)
 	}
 	if rep.URLs["web"] != "https://web-x.zenify.test" || rep.Login.Email != "admin@demo.example" || rep.Login.Domain != "demotenant" {
 		t.Errorf("urls = %v login = %+v", rep.URLs, rep.Login)
@@ -754,5 +762,25 @@ func TestInfraDeploy_BuildsOnlyProfileRepos(t *testing.T) {
 		if indexOf(*f.steps, want) < 0 {
 			t.Errorf("missing %q: %v", want, *f.steps)
 		}
+	}
+}
+
+// A worktree whose tree cannot be computed fails the deploy as a whole: the
+// report must not claim a fingerprint it does not have.
+func TestInfraDeploy_TreeErrorFailsDeploy(t *testing.T) {
+	f := fakeDeploy(t)
+	f.d.worktreeTree = func(context.Context, infra.BuildRunner, string) (string, error) {
+		return "", errors.New("git boom")
+	}
+	out, _, err := runInfra(f.d, "deploy", "--local", "--json")
+	if exitcode.Code(err) != exitcode.Fail {
+		t.Fatalf("err = %v, want Fail", err)
+	}
+	var rep deployReport
+	if jerr := json.Unmarshal([]byte(out), &rep); jerr != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", jerr, out)
+	}
+	if rep.Status != "failed" || !strings.Contains(rep.Error, "git boom") {
+		t.Errorf("report = %+v", rep)
 	}
 }

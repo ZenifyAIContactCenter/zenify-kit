@@ -33,9 +33,11 @@ type deployReport struct {
 	Profile   string                 `json:"profile"`
 	URLs      map[string]string      `json:"urls"`
 	Images    map[string]deployImage `json:"images"`
-	Login     deployLogin            `json:"login"`
-	Status    string                 `json:"status"`
-	Error     string                 `json:"error,omitempty"`
+	// Tree is the worktree fingerprint of each repo whose image comes from its worktree.
+	Tree   map[string]string `json:"tree"`
+	Login  deployLogin       `json:"login"`
+	Status string            `json:"status"`
+	Error  string            `json:"error,omitempty"`
 }
 
 // deployImage is the tag a repo runs in the env and where it comes from.
@@ -271,6 +273,7 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 	w = w.ForProfile(profile)
 
 	var picks []infra.ImagePick
+	tree := map[string]string{}
 	if err := v.run(ctx, "scan", func(ctx context.Context) (stepOutcome, error) {
 		sw := scanWorkspace(w)
 		ts, err := d.scanTargets(ctx, r, sw, ws, tg.domain, slug, nil)
@@ -305,6 +308,14 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 			EnvTags: envTags, BaseTags: repoTags(w, tags), Refresh: o.refreshBase})
 		if err != nil {
 			return stepOutcome{}, err
+		}
+		for _, p := range picks {
+			if p.Source != infra.SourceWorktree {
+				continue
+			}
+			if tree[p.Repo], err = d.worktreeTree(ctx, d.builder, p.Dir); err != nil {
+				return stepOutcome{}, err
+			}
 		}
 		return stepOutcome{detail: fmt.Sprintf("%d image(s), %d worktree repo(s)", len(picks), len(wts))}, nil
 	}); err != nil {
@@ -357,6 +368,7 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 	}
 	v.close("ready")
 
+	rep.Tree = tree
 	rep.Images = map[string]deployImage{}
 	for _, p := range picks {
 		rep.Images[p.Repo] = deployImage{Tag: images[p.Repo], Source: string(p.Source)}
