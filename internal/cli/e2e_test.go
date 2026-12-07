@@ -804,3 +804,47 @@ func TestE2eRunLocal_ChildrenInheritHarnessLock(t *testing.T) {
 		t.Fatalf("%d of %d --local children ran without the harness lock", without, children)
 	}
 }
+
+// writeInfraState makes HOME look like a machine with a local infra env.
+func writeInfraState(t *testing.T, domain string) {
+	t.Helper()
+	dir := filepath.Join(os.Getenv("HOME"), ".zenify", "infra")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(`{"domain":"`+domain+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With a local infra env, a foreign origin is refused on the origin rule before
+// the accounts file is read (the file does not exist).
+func TestE2eLogin_ForeignOriginRefusedBeforeAccountsFile(t *testing.T) {
+	hermeticE2E(t, "")
+	writeInfraState(t, "zenify.test")
+	t.Setenv(e2eAccountsEnv, filepath.Join(t.TempDir(), "missing.json"))
+	_, _, err := execCmd(newE2eCmd(), "login", "--url", "https://evil.example", "--role", "agent")
+	if exitcode.Code(err) != exitcode.BadArgs || err == nil || !strings.Contains(err.Error(), "local app") {
+		t.Fatalf("want BadArgs origin error, got %v", err)
+	}
+}
+
+// The env domain origin passes the origin rule: the run then fails on the
+// missing accounts file, not on the origin.
+func TestE2eLogin_EnvOriginPassesOriginRule(t *testing.T) {
+	hermeticE2E(t, "")
+	writeInfraState(t, "zenify.test")
+	t.Setenv(e2eAccountsEnv, filepath.Join(t.TempDir(), "missing.json"))
+	_, _, err := execCmd(newE2eCmd(), "login", "--url", "https://web-x.zenify.test", "--role", "agent")
+	if err == nil || strings.Contains(err.Error(), "local app") {
+		t.Fatalf("want a non-origin error (accounts file), got %v", err)
+	}
+}
+
+func TestE2eRunLocal_EnvOriginNeedsInfraState(t *testing.T) {
+	hermeticE2E(t, "")
+	_, _, err := execCmd(newE2eCmd(), "run", "--local", "--base-url", "https://web-x.zenify.test")
+	if exitcode.Code(err) != exitcode.BadArgs || err == nil || !strings.Contains(err.Error(), "local app") {
+		t.Fatalf("no state: want BadArgs origin error, got %v", err)
+	}
+}

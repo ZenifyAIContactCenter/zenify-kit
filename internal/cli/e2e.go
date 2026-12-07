@@ -275,7 +275,11 @@ func runE2eLocal(resolve func() (func(string) string, error), repo string, port 
 	if port != 0 {
 		baseURL = fmt.Sprintf("http://localhost:%d", port)
 	}
-	if err := e2e.CheckLoopbackURL(baseURL); err != nil { // before any broker call
+	localDomain, err := localInfraDomain()
+	if err != nil {
+		return err
+	}
+	if err := e2e.CheckLocalURL(baseURL, localDomain); err != nil { // before any broker call
 		return err
 	}
 	dir := e2eDir(repo)
@@ -294,7 +298,7 @@ func runE2eLocal(resolve func() (func(string) string, error), repo string, port 
 	if err != nil {
 		return err
 	}
-	return e2e.RunLocal(e2e.LocalOptions{RepoDir: repo, BaseURL: baseURL, Home: home, Run: localRunner(lookup)})
+	return e2e.RunLocal(e2e.LocalOptions{RepoDir: repo, BaseURL: baseURL, LocalDomain: localDomain, Home: home, Run: localRunner(lookup)})
 }
 
 // newE2eLoginCmd logs in on the host (not Docker) and writes the Playwright storage state.
@@ -318,7 +322,11 @@ func newE2eLoginCmd() *cobra.Command {
 			if port != 0 {
 				url = fmt.Sprintf("http://localhost:%d", port)
 			}
-			if err := e2e.CheckLoopbackURL(url); err != nil { // before any broker call
+			localDomain, err := localInfraDomain()
+			if err != nil {
+				return err
+			}
+			if err := e2e.CheckLocalURL(url, localDomain); err != nil { // before any broker call
 				return err
 			}
 			home, err := os.UserHomeDir()
@@ -337,14 +345,14 @@ func newE2eLoginCmd() *cobra.Command {
 				e2e.InheritLock(cc)
 				return execChild(cc)
 			}
-			_, err = e2e.Login(e2e.LoginOptions{Home: home, BaseURL: url, Role: role, Getenv: lookup,
+			_, err = e2e.Login(e2e.LoginOptions{Home: home, BaseURL: url, LocalDomain: localDomain, Role: role, Getenv: lookup,
 				Run: runner, Stdout: cmd.OutOrStdout()})
 			return err
 		},
 	}
-	c.Flags().StringVar(&url, "url", "", "origin của web app (vd http://localhost:3327)")                                         //znf:allow-lang
-	c.Flags().IntVar(&port, "port", 0, "port web app trên localhost")                                                             //znf:allow-lang
-	c.Flags().StringVar(&role, "role", "", "role tài khoản E2E (broker, hoặc file ZNF_E2E_ACCOUNTS_FILE), ghi state-<role>.json") //znf:allow-lang
+	c.Flags().StringVar(&url, "url", "", "origin của web app: localhost/loopback, hoặc https://<label>.<domain env local> (vd http://localhost:3327)") //znf:allow-lang
+	c.Flags().IntVar(&port, "port", 0, "port web app trên localhost")                                                                                  //znf:allow-lang
+	c.Flags().StringVar(&role, "role", "", "role tài khoản E2E (broker, hoặc file ZNF_E2E_ACCOUNTS_FILE), ghi state-<role>.json")                      //znf:allow-lang
 	return c
 }
 
@@ -412,8 +420,8 @@ func newE2eCmd() *cobra.Command {
 			return runE2eRun(runner, lookup, runtime.GOOS, resolveRepo(), port, baseURL, out)
 		},
 	}
-	run.Flags().BoolVar(&local, "local", false, "chạy trên Playwright của host thay vì Docker (chỉ nhận app loopback)")          //znf:allow-lang
-	run.Flags().BoolVar(&prepare, "prepare", false, "với --local: chuẩn bị harness (npm + chromium) rồi thoát, không chạy test") //znf:allow-lang
+	run.Flags().BoolVar(&local, "local", false, "chạy trên Playwright của host thay vì Docker (chỉ nhận app loopback hoặc https://<label>.<domain env local>)") //znf:allow-lang
+	run.Flags().BoolVar(&prepare, "prepare", false, "với --local: chuẩn bị harness (npm + chromium) rồi thoát, không chạy test")                                //znf:allow-lang
 	lint := &cobra.Command{
 		Use:   "lint",
 		Short: "Chặn cơ học journey 'hợt' (thiếu re-fetch/assert/cleanup, dùng anti-pattern)", //znf:allow-lang

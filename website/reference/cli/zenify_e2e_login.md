@@ -30,7 +30,7 @@ Lệnh ghi storage state vào `~/.zenify/playwright/state.json` (quyền 0600), 
 
 | Cờ | Ý nghĩa |
 |---|---|
-| `--url` | Origin của web app; chỉ nhận `localhost`, `*.localhost` hoặc IP loopback (`127.0.0.1`, `::1`), origin khác bị từ chối. Phải có đúng một trong `--url` và `--port`. |
+| `--url` | Origin của web app; chỉ nhận `localhost`, `*.localhost` hoặc IP loopback (`127.0.0.1`, `::1`); máy có env infra local (`~/.zenify/infra/state.json`) thì nhận thêm `https://<label>.<domain>` (vd `https://web-x.zenify.test`, không nhận http), origin khác bị từ chối. Phải có đúng một trong `--url` và `--port`. |
 | `--port` | Port web app trên localhost (1..65535), tương đương `--url http://localhost:<port>`. |
 | `--role` | Role tài khoản E2E xin từ broker: `administrator`, `supervisor`, `team_leader`, `agent`, `sale`, `sale_team_leader`. Ghi state vào `~/.zenify/playwright/state-<role>.json`. Cần manifest khai báo `broker:` hoặc `ZNF_E2E_ACCOUNTS_FILE`; không có cả hai thì lệnh thoát mã 2 với "--role cần broker". |
 

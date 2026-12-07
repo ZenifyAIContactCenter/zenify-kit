@@ -38,6 +38,8 @@ type LoginOptions struct {
 	Run      func(dir, name string, args []string, extraEnv []string) error
 	Stdout   io.Writer
 	LockWait time.Duration // 0 = 120s
+	// LocalDomain is the local infra env domain ("" = loopback origins only).
+	LocalDomain string
 }
 
 func playwrightDir(home string) string { return filepath.Join(home, ".zenify", "playwright") }
@@ -246,9 +248,11 @@ func hasChromium(dir, harness string) bool {
 	return found == len(need)
 }
 
-// CheckLoopbackURL refuses any origin that is not a local app: the harness types
-// real credentials into whatever page it is pointed at.
-func CheckLoopbackURL(raw string) error {
+// CheckLocalURL refuses any origin that is not a local app: the harness types
+// real credentials into whatever page it is pointed at. A local app is a
+// loopback origin, or, when localDomain is set (the local infra env), an
+// https origin whose host is a label under that domain.
+func CheckLocalURL(raw, localDomain string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return exitcode.New(exitcode.BadArgs, fmt.Errorf("login needs an http(s) origin of a local app; got %q", raw))
@@ -260,7 +264,16 @@ func CheckLoopbackURL(raw string) error {
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return nil
 	}
-	return exitcode.New(exitcode.BadArgs, fmt.Errorf("login only targets a local app (localhost/loopback); got host %s", host))
+	rule := "localhost/loopback"
+	if localDomain != "" {
+		domain := strings.ToLower(localDomain)
+		rule += " or *." + domain
+		if label, ok := strings.CutSuffix(host, "."+domain); ok && u.Scheme == "https" &&
+			label != "" && !strings.HasPrefix(label, ".") && !strings.Contains(label, "..") {
+			return nil
+		}
+	}
+	return exitcode.New(exitcode.BadArgs, fmt.Errorf("login only targets a local app (%s); got host %s", rule, host))
 }
 
 // Login runs the harness setup project on the host and atomically writes the
@@ -269,7 +282,7 @@ func Login(o LoginOptions) (string, error) {
 	if o.Role != "" && !slices.Contains(api.E2ERoles, o.Role) {
 		return "", exitcode.New(exitcode.BadArgs, fmt.Errorf("unknown role %q", o.Role))
 	}
-	if err := CheckLoopbackURL(o.BaseURL); err != nil {
+	if err := CheckLocalURL(o.BaseURL, o.LocalDomain); err != nil {
 		return "", err
 	}
 	for _, k := range []string{"E2E_DOMAIN", "E2E_EMAIL", "E2E_PASSWORD"} {

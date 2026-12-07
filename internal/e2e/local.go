@@ -13,12 +13,14 @@ import (
 // LocalOptions configures RunLocal: journeys run on the host Playwright harness
 // (the one `e2e login` uses) instead of Docker.
 type LocalOptions struct {
-	RepoDir  string // repo whose .znf/e2e holds the journeys
-	BaseURL  string // loopback origin of the app under test
-	Env      []string
-	Run      func(dir, name string, args []string, env []string) error
-	Home     string
-	LockWait time.Duration
+	RepoDir string // repo whose .znf/e2e holds the journeys
+	BaseURL string // local origin of the app under test (loopback or under LocalDomain)
+	// LocalDomain is the local infra env domain ("" = loopback origins only).
+	LocalDomain string
+	Env         []string
+	Run         func(dir, name string, args []string, env []string) error
+	Home        string
+	LockWait    time.Duration
 }
 
 func (o LocalOptions) paths() (root, harness string) {
@@ -43,7 +45,7 @@ func PrepareLocal(o LocalOptions) error {
 // `npx playwright test` there, all under harness.lock. The journeys are copied, not symlinked: they import
 // '../../fixtures', and a symlink may resolve outside the harness.
 func RunLocal(o LocalOptions) error {
-	if err := CheckLoopbackURL(o.BaseURL); err != nil {
+	if err := CheckLocalURL(o.BaseURL, o.LocalDomain); err != nil {
 		return err
 	}
 	root, harness := o.paths()

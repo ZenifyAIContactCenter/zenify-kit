@@ -440,3 +440,45 @@ func TestLockHarness_UnlinkedFileIsNotTheLock(t *testing.T) {
 		t.Fatalf("B must not hold the harness while C does, got %v", berr)
 	}
 }
+
+func TestCheckLocalURL(t *testing.T) {
+	cases := []struct {
+		name, raw, domain string
+		wantErr           bool
+	}{
+		{"env host https", "https://web-x.zenify.test", "zenify.test", false},
+		{"env host mixed case", "https://WEB.Zenify.Test/login", "zenify.test", false},
+		{"localhost kept", "http://localhost:3000", "zenify.test", false},
+		{"loopback ip kept", "http://127.0.0.1:1", "zenify.test", false},
+		{"env host over http", "http://web-x.zenify.test", "zenify.test", true},
+		{"bare env domain", "https://zenify.test", "zenify.test", true},
+		{"env domain as middle of host", "https://web-x.zenify.test.evil.example", "zenify.test", true},
+		{"lookalike suffix", "https://evil-zenify.test", "zenify.test", true},
+		{"foreign host", "https://evil.example", "zenify.test", true},
+		{"ftp scheme", "ftp://web.zenify.test", "zenify.test", true},
+		{"no domain: env host refused", "https://web-x.zenify.test", "", true},
+		{"no domain: localhost ok", "http://localhost:3000", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := CheckLocalURL(c.raw, c.domain)
+			if !c.wantErr {
+				if err != nil {
+					t.Fatalf("CheckLocalURL(%q, %q) = %v, want nil", c.raw, c.domain, err)
+				}
+				return
+			}
+			if exitcode.Code(err) != exitcode.BadArgs {
+				t.Fatalf("CheckLocalURL(%q, %q) = %v, want BadArgs", c.raw, c.domain, err)
+			}
+		})
+	}
+}
+
+func TestCheckLocalURLMessageNamesHostAndRule(t *testing.T) {
+	err := CheckLocalURL("https://evil.example", "zenify.test")
+	if err == nil || !strings.Contains(err.Error(), "evil.example") ||
+		!strings.Contains(err.Error(), "local app (localhost/loopback or *.zenify.test)") {
+		t.Fatalf("err = %v", err)
+	}
+}
