@@ -1,7 +1,7 @@
 ---
 name: run
 description: Launch the app and produce real output from the real code path, so a change is verified rather than asserted. Use when a change is behavioural and no test covers it, before claiming it works, and before dispatching znf:ui-verifier (which needs the URL this produces).
-allowed-tools: Read Grep Glob Bash(git *) Bash(rg *) Bash(cat *) Bash(nc *) Bash(curl *) Bash(node *) Bash(tail *) Bash(grep *)
+allowed-tools: Read Grep Glob Bash(git *) Bash(rg *) Bash(cat *) Bash(nc *) Bash(curl *) Bash(node *) Bash(tail *) Bash(grep *) Bash(zenify infra *)
 ---
 
 `CLAUDE.md` rule #3: *"When there are no tests, produce output from the real code path and show
@@ -9,6 +9,8 @@ it."* This skill is how: it makes output exist, it does not judge it. Why a skil
 line: `references/why-this-skill-exists.md`.
 
 ## Step 1: The port is already decided — read it, never hunt for it
+
+First run `zenify infra target --json`; `use: infra` or a non-zero exit → `references/infra-env.md`, not this flow.
 
 Under `ZNF_AUTONOMOUS=1` read `references/autonomous-sandbox.md` first; its ports override `wt.port`.
 
@@ -56,20 +58,7 @@ points at staging, a local backend serves nobody (same reference).
 **Which shape a repo is, is a project fact — read it in that repo's `CLAUDE.md`, never carry it
 between projects.**
 
-**For the third shape, write a gitignored per-worktree override — never reach for an env var.**
-node-config loads `local.EXT` after `default.EXT` (`node_modules/config/lib/config.js:457`), and
-nothing creates that file for you: **this is `/run`'s job on every launch**.
-
-```bash
-# write it when absent, or when it disagrees with the port wt allocated
-printf 'service:\n  hub:\n    port: %s\n' "$(git config --get wt.port)" > config/local.yml
-NODE_ENV=development node -e 'console.log(require("config").get("service.hub.port"))'
-```
-
-Check `git status --porcelain` — if the override shows as a change it is **not** gitignored here
-and would dirty the branch; stop and say so. Confirm at the config layer *and* at the socket.
-**Never teach the config library to read env variables** — that is a deployment change disguised as
-a dev fix (`references/port-wiring-rationale.md`).
+Third shape → `references/third-shape-override.md`.
 
 Before running an app whose port shape you have not read this session:
 
