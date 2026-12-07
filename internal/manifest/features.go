@@ -11,7 +11,7 @@ import (
 )
 
 // KnownFeatures lists the feature keys the personal overlay's `features:` map accepts.
-var KnownFeatures = []string{"github.issues", "track", "track.feedback"}
+var KnownFeatures = []string{"github.issues", "track", "track.feedback", "infra"}
 
 // featureDefaults holds the features that are on until the overlay says otherwise.
 var featureDefaults = map[string]bool{"track": true}

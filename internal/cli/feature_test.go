@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -19,7 +20,7 @@ func TestFeatureCmd_OnThenList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "github.issues on\ntrack on\ntrack.feedback off\n" {
+	if out != "github.issues on\ntrack on\ntrack.feedback off\ninfra off\n" {
 		t.Fatalf("list output = %q", out)
 	}
 }
@@ -29,7 +30,7 @@ func TestFeatureCmd_Defaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "github.issues off\ntrack on\ntrack.feedback off\n" {
+	if out != "github.issues off\ntrack on\ntrack.feedback off\ninfra off\n" {
 		t.Fatalf("output = %q", out)
 	}
 }
@@ -60,7 +61,23 @@ func TestFeatureCmd_TrackOnThenList(t *testing.T) {
 		t.Fatalf("set output = %q err %v", out, err)
 	}
 	out, _, err = execCmd(newFeatureCmd(), "--workspace", ws)
-	if err != nil || out != "github.issues off\ntrack on\ntrack.feedback off\n" {
+	if err != nil || out != "github.issues off\ntrack on\ntrack.feedback off\ninfra off\n" {
 		t.Fatalf("list output = %q err %v", out, err)
+	}
+}
+
+func TestFeature_InfraDefaultOff(t *testing.T) {
+	ws := t.TempDir()
+	out, _, err := execCmd(newFeatureCmd(), "--workspace", ws)
+	if err != nil || !strings.Contains(out, "infra off\n") {
+		t.Fatalf("default output = %q err %v", out, err)
+	}
+	out, _, err = execCmd(newFeatureCmd(), "infra", "on", "--workspace", ws)
+	if err != nil || out != "infra on\n" {
+		t.Fatalf("set output = %q err %v", out, err)
+	}
+	out, _, err = execCmd(newFeatureCmd(), "--workspace", ws)
+	if err != nil || !strings.Contains(out, "infra on\n") {
+		t.Fatalf("list after on = %q err %v", out, err)
 	}
 }
