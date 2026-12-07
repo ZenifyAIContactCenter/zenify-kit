@@ -17,7 +17,7 @@ fp
 
 Stamp each check with its `fp`; step 7 needs all current.
 
-**Plan has a `## Stack` block** → steps 2–7 per `references/stacked-ship.md`; below is the one-PR flow.
+**Plan has a `## Stack` block** → steps 2–7 per `references/stacked-ship.md`.
 
 ## Steps
 
@@ -27,7 +27,7 @@ Stamp each check with its `fp`; step 7 needs all current.
 
 3. **Contract gate**: anything shared touched (collection, endpoint, queue, pub/sub channel) → run the project's contract gate and report the repos it found. Never judge a change "local".
 
-4. **Behavioural verification**: affected tests (`references/test-scope.md`), else **`Skill(znf:run)`**, which reports the URL `znf:ui-verifier` needs — "it builds" ≠ "it works".
+4. **Behavioural verification**: affected tests (`references/test-scope.md`), else **`Skill(znf:run)`**, which reports the URL `znf:ui-verifier` needs.
 
    ```bash
    zenify ui-verify files --base "$(zenify wt base)" --count
@@ -36,7 +36,7 @@ Stamp each check with its `fp`; step 7 needs all current.
    Command error = BLOCKED, never zero. Non-zero → dispatch **`znf:ui-verifier`**; **never drive the browser yourself**. Zero (literally, never a judgement) → "nothing renders in this diff". **A non-zero with no verdict = BLOCKED (❌, Shippable NO).** Setup (flag ON, seed, FE+BE up) is your work, never a skip; cannot → BLOCKED, naming what is missing. `ZNF_AUTONOMOUS=1`: `references/autonomous-ui.md`.
 
    - **`.znf/visual/routes.json` present → `zenify visual check --repo <path> --port <P>` FIRST**, a hard gate on non-zero exit; still dispatch `znf:ui-verifier` after. `.znf/e2e/` → `zenify e2e lint`.
-   - The verifier logs itself in (`zenify e2e login --role <r>`, also on `visual check`: a role the screen needs, never admin by default); require **both** a screenshot **and** a `getBoundingClientRect` of the changed element against its container. `--repo` = this worktree; it records via `zenify ui-verify record`. One session name per verifier.
+   - The verifier logs itself in (`zenify e2e login --role <r>`, also on `visual check`: a role the screen needs, never admin by default); require **both** a screenshot **and** a `getBoundingClientRect` of the changed element against its container. `--repo` = this worktree; it records via `zenify ui-verify record`. One session name per verifier. Brief: `Design:` links or a reference screen.
    - **A negative result that lets you proceed is no evidence** until a second mechanism agrees.
 
    **Three data checks, triggered mechanically** — trigger commands, tenant and pagination rules in
@@ -101,7 +101,7 @@ Then push, `zenify docs sync` (fails open).
 ## References
 
 - `references/gate-evidence.md` — board template.
-- `references/ui-verification-notes.md` — verifier stalls or logs out.
+- `references/ui-verification-notes.md` — verifier brief; verifier stalls or logs out.
 - `references/false-green-and-data.md`
 - `references/ship-pack-rationale.md`
 - `references/pr-message-language.md`

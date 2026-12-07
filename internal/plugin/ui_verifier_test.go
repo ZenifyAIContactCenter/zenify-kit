@@ -144,3 +144,21 @@ func TestUIVerifierBashCoveredByKitAllowRules(t *testing.T) {
 		}
 	}
 }
+
+// The verifier compares the rendered screen with the cached design or a reference screen, and
+// ship and cook hand it that reference; a difference is reported, never a FAIL on its own.
+func TestUIVerifierComparesWithDesignReference(t *testing.T) {
+	assertContainsAll(t, "ui-verifier.md", readAsset(t, "assets/znf/agents/ui-verifier.md"), []string{
+		"## Design reference", "zenify figma status --json '<link>'", "each link single-quoted", "screenshot.png", "Reference screen:",
+		"getComputedStyle", "Design: not compared, not cached: <link>", "never call a design server",
+		"never changes PASS to FAIL", "never passed to `ui-verify record`",
+	})
+	assertContainsAll(t, "ship/SKILL.md", readAsset(t, "assets/znf/skills/ship/SKILL.md"), []string{
+		"Brief: `Design:` links or a reference screen", "verifier brief",
+	})
+	assertContainsAll(t, "ui-verification-notes.md", readAsset(t, "assets/znf/skills/ship/references/ui-verification-notes.md"), []string{
+		"Design: <link>", "Reference screen: <route>", "design differs:", "does not block",
+	})
+	assertContainsAll(t, "gate-evidence.md", readAsset(t, "assets/znf/skills/ship/references/gate-evidence.md"), []string{"design differs:"})
+	assertContainsAll(t, "cook/SKILL.md", readAsset(t, "assets/znf/skills/cook/SKILL.md"), []string{"design link in its brief"})
+}
