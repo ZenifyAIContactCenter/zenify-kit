@@ -1,7 +1,7 @@
 ---
 name: run
 description: Launch the app and produce real output from the real code path, so a change is verified rather than asserted. Use when a change is behavioural and no test covers it, before claiming it works, and before dispatching znf:ui-verifier (which needs the URL this produces).
-allowed-tools: Read Grep Glob Bash(git *) Bash(rg *) Bash(cat *) Bash(nc *) Bash(curl *) Bash(node *) Bash(tail *) Bash(grep *) Bash(zenify infra *)
+allowed-tools: Read Grep Glob Bash(git *) Bash(rg *) Bash(cat *) Bash(nc *) Bash(curl *) Bash(node *) Bash(tail *) Bash(grep *) Bash(zenify infra target *) Bash(zenify infra deploy *)
 ---
 
 `CLAUDE.md` rule #3: *"When there are no tests, produce output from the real code path and show

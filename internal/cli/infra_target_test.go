@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
@@ -264,5 +265,31 @@ func TestInfraTarget_PlainLine(t *testing.T) {
 	}
 	if out != "host (feature off)\n" {
 		t.Errorf("stdout = %q, want %q", out, "host (feature off)\n")
+	}
+}
+
+// A hung cluster API must not hang znf:run: the status probe has a deadline
+// and its expiry is reported as unhealthy, never as a host fallback.
+func TestInfraTarget_StatusProbeHasDeadline(t *testing.T) {
+	f := newTargetFixture(t)
+	old := targetStatusTimeout
+	targetStatusTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { targetStatusTimeout = old })
+	f.d.status = func(ctx context.Context, _ infra.Runner, _ infra.Workspace, _, _ string) (infra.Report, error) {
+		<-ctx.Done()
+		return infra.Report{}, ctx.Err()
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := runInfra(f.d, "target", "--json")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if exitcode.Code(err) == exitcode.OK || !strings.Contains(err.Error(), "deadline exceeded") {
+			t.Fatalf("err = %v, want a non-zero unhealthy exit naming the deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("infra target did not return: the status probe has no deadline")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -70,6 +71,10 @@ func (d infraDeps) runTarget(ctx context.Context, out io.Writer, asJSON bool) er
 	return nil
 }
 
+// targetStatusTimeout bounds the platform probe: znf:run calls target before
+// every verification, so a hung cluster API must fail it rather than hang it.
+var targetStatusTimeout = 20 * time.Second
+
 func (d infraDeps) decideTarget(ctx context.Context) (targetResult, error) {
 	if d.getenv("ZNF_AUTONOMOUS") == "1" {
 		return targetResult{Use: "host", Reason: "autonomous"}, nil
@@ -108,7 +113,9 @@ func (d infraDeps) decideTarget(ctx context.Context) (targetResult, error) {
 	if err != nil {
 		return targetResult{}, err
 	}
-	rep, err := d.status(ctx, d.runner, w.ForProfile(profile), home, st.Domain)
+	sctx, cancel := context.WithTimeout(ctx, targetStatusTimeout)
+	defer cancel()
+	rep, err := d.status(sctx, d.runner, w.ForProfile(profile), home, st.Domain)
 	if err != nil {
 		return targetResult{}, unhealthy(err.Error())
 	}

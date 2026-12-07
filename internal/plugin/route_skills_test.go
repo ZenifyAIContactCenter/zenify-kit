@@ -159,7 +159,7 @@ func TestRunSkillInfraBranch(t *testing.T) {
 		t.Fatalf("run over cap: %d bytes, %d lines", len(s), strings.Count(s, "\n"))
 	}
 	assertContainsAll(t, "run/SKILL.md", s, []string{
-		"zenify infra target --json", "references/infra-env.md", "references/third-shape-override.md", "Bash(zenify infra *)",
+		"zenify infra target --json", "references/infra-env.md", "references/third-shape-override.md", "Bash(zenify infra target *) Bash(zenify infra deploy *)",
 	})
 	e := syncedAsset(t, "skills/run/references/infra-env.md")
 	assertContainsAll(t, "infra-env.md", e, []string{"zenify infra deploy --local --json", "urls.web", "tree", "/znf:doctor --infra"})
