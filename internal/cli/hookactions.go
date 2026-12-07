@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/brokerclient"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/gitstate"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/gitx"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/manifest"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/observe"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/plugin"
@@ -135,6 +137,9 @@ func featuresLine(wsRoot string, w io.Writer) {
 	if feats["github.issues"] {
 		fmt.Fprintln(w, "features: github.issues on — znf:ship links a GitHub issue (Closes #N) before opening a PR")
 	}
+	if feats["infra"] {
+		infraLine(w)
+	}
 	if feats["track"] {
 		fmt.Fprintf(w, "features: track on — read %s first: cook/fix/hotfix/ship/ci-watch record to zenify track, and znf:ship watches CI after opening a PR (as --watch); next task / backlog → zenify track stats --brief first (track.md#Backlog); plan today → track.md#Daily plan\n", znfSkillFile("_shared", "track.md"))
 		now := time.Now()
@@ -145,6 +150,45 @@ func featuresLine(wsRoot string, w io.Writer) {
 		}
 		trackSummaryLine(wsRoot, w, now)
 	}
+}
+
+// sessionInfraEnvApps lists the env Application names for the infra line; a
+// seam so tests need no kubectl.
+var sessionInfraEnvApps = func(ctx context.Context) ([]string, error) {
+	return infra.EnvApps(ctx, infra.ExecRunner())
+}
+
+// infraLine announces the devbox env workflow. It prints nothing without a
+// devbox state; a state read error goes to stderr. A kubectl failure still
+// prints the line with "? env" and notes the error on stderr.
+func infraLine(w io.Writer) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		ui.New(os.Stderr).Note(fmt.Sprintf("znf infra line: home dir: %v", err))
+		return
+	}
+	st, err := infra.LoadState(home)
+	if err != nil {
+		ui.New(os.Stderr).Note(fmt.Sprintf("znf infra line: %v", err))
+		return
+	}
+	if st == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	envs := "? env"
+	apps, err := sessionInfraEnvApps(ctx)
+	if err != nil {
+		ui.New(os.Stderr).Note(fmt.Sprintf("znf infra line: list envs: %v", err))
+	} else {
+		slugs := infra.EnvSlugs(apps)
+		envs = fmt.Sprintf("%d env", len(slugs))
+		if len(slugs) > 0 {
+			envs += " (" + strings.Join(slugs, ", ") + ")"
+		}
+	}
+	fmt.Fprintf(w, "features: infra on — devbox %s, %s; znf:run deploys to https://web-<slug>.%s\n", st.Domain, envs, st.Domain)
 }
 
 // trackOnboardLine reminds the dev to onboard when log.md has no `onboard` row. A missing log.md means not onboarded; any other read error goes to stderr
