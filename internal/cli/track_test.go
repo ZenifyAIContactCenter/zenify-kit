@@ -1083,3 +1083,70 @@ func TestTrackEnd_NoLedgerNoCopy(t *testing.T) {
 		t.Fatalf("ledgers/ has %d files, want none", len(entries))
 	}
 }
+
+func TestTrackStatsInfraField(t *testing.T) {
+	infraStats := func(t *testing.T, ws string) map[string]any {
+		t.Helper()
+		out, err := runTrack(t, ws, "stats", "--json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("not JSON: %v\n%s", err, out)
+		}
+		inf, ok := got["infra"].(map[string]any)
+		if !ok {
+			t.Fatalf("infra field missing or not an object: %v", got["infra"])
+		}
+		return inf
+	}
+	writeState := func(t *testing.T, home, body string) {
+		t.Helper()
+		dir := filepath.Join(home, ".zenify", "infra")
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("state present and feature off", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		writeState(t, home, `{"domain":"dev.example"}`)
+		inf := infraStats(t, trackWS(t, true))
+		if inf["state"] != true || inf["on"] != false {
+			t.Fatalf("infra = %v, want state=true on=false", inf)
+		}
+	})
+	t.Run("state present and feature on", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		writeState(t, home, `{"domain":"dev.example"}`)
+		ws := t.TempDir()
+		if err := os.WriteFile(filepath.Join(ws, ".zenify-overlay.yaml"), []byte("features:\n  track: true\n  infra: true\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		inf := infraStats(t, ws)
+		if inf["state"] != true || inf["on"] != true {
+			t.Fatalf("infra = %v, want state=true on=true", inf)
+		}
+	})
+	t.Run("no state", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		inf := infraStats(t, trackWS(t, true))
+		if inf["state"] != false || inf["on"] != false {
+			t.Fatalf("infra = %v, want state=false on=false", inf)
+		}
+	})
+	t.Run("corrupt state counts as present", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		writeState(t, home, `{not json`)
+		inf := infraStats(t, trackWS(t, true))
+		if inf["state"] != true {
+			t.Fatalf("infra = %v, want state=true", inf)
+		}
+	})
+}

@@ -35,6 +35,7 @@ export const COPY = {
   tipPane: 'Tip: see today\'s work in the track pane — type "/track-pane"',
   // FR-11.4 (track-metrics): unfinished work from earlier days.
   tipNoPlan: 'Tip: no plan today — type "plan my day"',
+  tipInfraOff: 'Tip: devbox env is off for agents — type "zenify feature infra on"',
   tipFeedback: 'Tip: get kit improvement ideas at day close — turn on "Track feedback" in /config',
   tipCarried: 'Tip: {N} items carried over — type "hey claude continue"',
   noWorkspace: 'not in a zenify workspace',
@@ -203,6 +204,7 @@ function tipFor(s: TrackStats, mine: TrackItem | undefined, now: number, session
   const open = s.today?.prsWaiting ?? 0
   if (open > 0) return COPY.tipPr.replace('{N}', String(open))
   if (paneInvite) return COPY.tipPane
+  if (s.infra?.state && !s.infra.on) return COPY.tipInfraOff
   return FUN_TIPS[Math.floor(now / FUN_TIP_MS) % FUN_TIPS.length]
 }
 
