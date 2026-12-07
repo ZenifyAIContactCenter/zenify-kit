@@ -24,7 +24,7 @@ type RunConfig struct {
 	Port         int    // dev-server port on the host (ignored when BaseURL is set)
 	// BaseURL, when set, replaces the host.docker.internal URL: the app is a local env URL.
 	BaseURL string
-	// DNS, when set, is the resolver the container uses (--dns), so env hostnames resolve.
+	// DNS, when set, is the resolver the container uses (--dns): it must resolve env hostnames and public names (npm install).
 	DNS string
 	// IgnoreHTTPSErrors lets the browser accept the local env's private-CA certificate.
 	IgnoreHTTPSErrors bool

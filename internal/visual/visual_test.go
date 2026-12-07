@@ -50,10 +50,10 @@ func TestBuildArgs_EnvBaseURL(t *testing.T) {
 	o := Options{GOOS: "linux", Getenv: func(string) string { return "" }}
 	args := BuildArgs(o, RunConfig{
 		HarnessDir: "/tmp/h", SnapshotsDir: "/repo/.znf/visual",
-		BaseURL: "https://web-x.zenify.test", DNS: "10.43.200.53", IgnoreHTTPSErrors: true,
+		BaseURL: "https://web-x.zenify.test", DNS: "10.43.0.10", IgnoreHTTPSErrors: true,
 	})
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--dns 10.43.200.53", "BASE_URL=https://web-x.zenify.test", "ZNF_IGNORE_HTTPS_ERRORS=1"} {
+	for _, want := range []string{"--dns 10.43.0.10", "BASE_URL=https://web-x.zenify.test", "ZNF_IGNORE_HTTPS_ERRORS=1"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args missing %q: %q", want, joined)
 		}
@@ -85,7 +85,7 @@ func TestBuildArgs_EnvOptionsIgnoredWithoutBaseURL(t *testing.T) {
 	o := Options{GOOS: "linux", Getenv: func(string) string { return "" }}
 	base := RunConfig{HarnessDir: "/tmp/h", SnapshotsDir: "/repo/.znf/visual", Port: 3327}
 	withEnv := base
-	withEnv.DNS, withEnv.IgnoreHTTPSErrors = "10.43.200.53", true
+	withEnv.DNS, withEnv.IgnoreHTTPSErrors = "10.43.0.10", true
 	if !slices.Equal(BuildArgs(o, base), BuildArgs(o, withEnv)) {
 		t.Errorf("DNS/IgnoreHTTPSErrors must be ignored when BaseURL is empty: %q", BuildArgs(o, withEnv))
 	}

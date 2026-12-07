@@ -112,7 +112,7 @@ func execVisualCheck(ctx context.Context, in visualCheckInput) error {
 			return exitcode.New(exitcode.BadArgs, fmt.Errorf(
 				"--base-url must be a local env URL (https://*.%s); for a host dev server use --port", domain))
 		}
-		o.baseURL, o.dns, o.ignoreHTTPSErrors = in.baseURL, infra.DNSClusterIP, true
+		o.baseURL, o.dns, o.ignoreHTTPSErrors = in.baseURL, infra.ClusterDNSIP, true
 	}
 	resolve, err := e2eLocalResolver(ctx, in.role)
 	if err != nil {

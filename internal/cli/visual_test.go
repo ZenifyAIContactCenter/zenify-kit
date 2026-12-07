@@ -145,7 +145,7 @@ func TestVisualCheck_EnvBaseURLRunsWithDNS(t *testing.T) {
 		t.Fatalf("execVisualCheck: %v", err)
 	}
 	joined := strings.Join(gotArgs, " ")
-	for _, want := range []string{"--dns " + infra.DNSClusterIP, "BASE_URL=https://web-x.zenify.test", "ZNF_IGNORE_HTTPS_ERRORS=1"} {
+	for _, want := range []string{"--dns " + infra.ClusterDNSIP, "BASE_URL=https://web-x.zenify.test", "ZNF_IGNORE_HTTPS_ERRORS=1"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("runner args missing %q: %q", want, joined)
 		}
