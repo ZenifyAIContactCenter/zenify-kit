@@ -388,23 +388,20 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 		pw = w.Seed.PasswordHint
 	}
 	fmt.Fprintf(out, "seed login: email %s, domain %s, password %s\n", rep.Login.Email, rep.Login.Domain, pw)
-	return d.writeEnvAccounts(ctx, out, errW, home, slug, tg.domain, w, rep)
+	return writeEnvAccounts(out, errW, home, slug, w, rep)
 }
 
-// writeEnvAccounts makes every E2E role log in on env slug and writes the
-// accounts file; on any error it writes none. No seed password skips it.
-func (d infraDeps) writeEnvAccounts(ctx context.Context, out, errW io.Writer, home, slug, domain string, w infra.Workspace, rep *deployReport) error {
+// writeEnvAccounts writes the env's accounts file from seed.accounts and
+// seed.password, warning about the E2E roles the seed has no account for. No
+// seed password, no file.
+func writeEnvAccounts(out, errW io.Writer, home, slug string, w infra.Workspace, rep *deployReport) error {
 	if w.Seed.Password == "" {
 		fmt.Fprintln(errW, "accounts: seed.password is not set, no accounts file")
 		return nil
 	}
-	if w.Seed.TenantID == "" || w.Seed.GroupID == "" {
-		fmt.Fprintln(errW, "accounts: seed.tenantId/groupId not set, only seed roles written")
-	}
-	app := d.accountApp("https://"+infra.Host("hub", slug, domain), "https://"+infra.Host("be", slug, domain), w.Seed, seedAdminEmail(w))
-	accounts, err := ensureEnvAccounts(ctx, app, w)
-	if err != nil {
-		return failStep("accounts", err)
+	accounts, missing := envAccounts(w)
+	if len(missing) > 0 {
+		fmt.Fprintf(errW, "accounts: seed.accounts has no %s\n", strings.Join(missing, ", "))
 	}
 	b, err := json.MarshalIndent(accounts, "", "  ") //nolint:gosec // G117 -- the accounts file exists to hold these passwords (0600)
 	if err != nil {
@@ -417,16 +414,6 @@ func (d infraDeps) writeEnvAccounts(ctx context.Context, out, errW io.Writer, ho
 	rep.AccountsFile = path
 	fmt.Fprintf(out, "accounts: %s\n", path)
 	return nil
-}
-
-// seedAdminEmail is the seed administrator, else the first seed account.
-func seedAdminEmail(w infra.Workspace) string {
-	for _, a := range w.Seed.Accounts {
-		if a.Role == "administrator" {
-			return a.Email
-		}
-	}
-	return w.Seed.Accounts[0].Email
 }
 
 // envTargets keeps the targets the env runs: bases and the seed (built

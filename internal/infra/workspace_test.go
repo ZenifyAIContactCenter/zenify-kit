@@ -1,7 +1,6 @@
 package infra
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -108,53 +107,5 @@ func TestWorkspaceValidateListsAllErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want %s", err, want)
 		}
-	}
-}
-
-// seed.tenantId and seed.groupId pin the seeded tenant for the local e2e
-// users; they are optional, but one without the other is useless.
-func TestParseWorkspace_SeedTenantGroup(t *testing.T) {
-	base, err := os.ReadFile("testdata/infra.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	const anchor = `"tenant": "demotenant",`
-	if !strings.Contains(string(base), anchor) {
-		t.Fatalf("fixture lacks %s", anchor)
-	}
-	with := func(extra string) []byte {
-		return []byte(strings.Replace(string(base), anchor, anchor+extra, 1))
-	}
-	const (
-		tid = "6af2eec2e0b8b179cc743d08"
-		gid = "6af2eec2e0b8b179cc743d21"
-	)
-	cases := []struct {
-		name, extra, want string
-		tenantID, groupID string
-	}{
-		{"absent stays empty", "", "", "", ""},
-		{"both present", `"tenantId":"` + tid + `","groupId":"` + gid + `",`, "", tid, gid},
-		{"tenantId only", `"tenantId":"` + tid + `",`, "seed.tenantId and seed.groupId", "", ""},
-		{"groupId only", `"groupId":"` + gid + `",`, "seed.tenantId and seed.groupId", "", ""},
-		{"tenantId not hex", `"tenantId":"abc","groupId":"` + gid + `",`, "24 hex", "", ""},
-		{"groupId uppercase", `"tenantId":"` + tid + `","groupId":"` + strings.ToUpper(gid) + `",`, "24 hex", "", ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			w, err := ParseWorkspace(with(c.extra), "infra.json")
-			if c.want != "" {
-				if err == nil || !strings.Contains(err.Error(), c.want) {
-					t.Fatalf("err = %v, want %q", err, c.want)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if w.Seed.TenantID != c.tenantID || w.Seed.GroupID != c.groupID {
-				t.Errorf("seed ids = %q, %q; want %q, %q", w.Seed.TenantID, w.Seed.GroupID, c.tenantID, c.groupID)
-			}
-		})
 	}
 }

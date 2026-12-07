@@ -15,7 +15,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	bre2e "github.com/ZenifyAIContactCenter/zenify-kit/internal/broker/e2e"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
 )
@@ -786,33 +785,28 @@ func TestInfraDeploy_TreeErrorFailsDeploy(t *testing.T) {
 	}
 }
 
-// accountsDeploy is fakeDeploy with a seed password, tenantId/groupId and a
-// fake hub/be behind accountApp.
-func accountsDeploy(t *testing.T, tenantID string) (deployFixture, *fakeAccountApp) {
+// accountsDeploy is fakeDeploy with a seed password and, besides the
+// fixture's administrator and agent, seed accounts for extra roles.
+func accountsDeploy(t *testing.T, extra ...infra.SeedAccount) deployFixture {
 	t.Helper()
 	f := fakeDeploy(t)
-	app := newFakeAccountApp()
 	f.d.spec = func(string) (infra.Workspace, error) {
 		w := testWorkspace(t)
-		w.Seed.Password, w.Seed.TenantID = "Seed-pass1!", tenantID
-		if tenantID != "" {
-			w.Seed.GroupID = "bbbbbbbbbbbbbbbbbbbbbbbb"
-		}
+		w.Seed.Password = "Seed-pass1!"
+		w.Seed.Accounts = append(w.Seed.Accounts, extra...)
 		return w, nil
 	}
-	f.d.accountApp = func(hubURL, beURL string, seed infra.WorkspaceSeed, adminEmail string) bre2e.App {
-		if hubURL != "https://hub-x.zenify.test" || beURL != "https://be-x.zenify.test" || adminEmail != "admin@demo.example" || seed.Tenant != "demotenant" {
-			t.Errorf("accountApp(%s, %s, %s, %s)", hubURL, beURL, seed.Tenant, adminEmail)
-		}
-		return app
-	}
-	return f, app
+	return f
 }
 
 // FR-10.4: deploy leaves an accounts file that e2e's ZNF_E2E_ACCOUNTS_FILE
-// reader takes as is, and the password shows nowhere but in it.
+// reader takes as is, and the password shows nowhere in the JSON report.
 func TestInfraDeploy_WritesAccountsFile(t *testing.T) {
-	f, _ := accountsDeploy(t, "aaaaaaaaaaaaaaaaaaaaaaaa")
+	f := accountsDeploy(t,
+		infra.SeedAccount{Role: "supervisor", Email: "sup@demo.example"},
+		infra.SeedAccount{Role: "team_leader", Email: "tl@demo.example"},
+		infra.SeedAccount{Role: "sale", Email: "sale@demo.example"},
+		infra.SeedAccount{Role: "sale_team_leader", Email: "stl@demo.example"})
 	out, errOut, err := runInfra(f.d, "deploy", "--local", "--json")
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, errOut)
@@ -828,41 +822,24 @@ func TestInfraDeploy_WritesAccountsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lookup("E2E_EMAIL") != "e2e-sale@demotenant.zenify.local" || lookup("E2E_DOMAIN") != "demotenant" || lookup("E2E_PASSWORD") != "Seed-pass1!" {
+	if lookup("E2E_EMAIL") != "sale@demo.example" || lookup("E2E_DOMAIN") != "demotenant" || lookup("E2E_PASSWORD") != "Seed-pass1!" {
 		t.Errorf("sale account: email %s domain %s", lookup("E2E_EMAIL"), lookup("E2E_DOMAIN"))
 	}
 	if !strings.Contains(errOut, "accounts: "+rep.AccountsFile) {
 		t.Errorf("no accounts line on stderr:\n%s", errOut)
+	}
+	if strings.Contains(errOut, "seed.accounts has no") {
+		t.Errorf("warning with every role present:\n%s", errOut)
 	}
 	if strings.Contains(out, "Seed-pass1!") {
 		t.Error("password in the JSON report")
 	}
 }
 
-// Review focus 5: a failed user creation fails deploy, naming role and step,
-// and leaves no accounts file behind.
-func TestInfraDeploy_AccountErrorWritesNoFile(t *testing.T) {
-	f, app := accountsDeploy(t, "aaaaaaaaaaaaaaaaaaaaaaaa")
-	app.failOp = "CreateUser"
-	out, _, err := runInfra(f.d, "deploy", "--local", "--json")
-	if exitcode.Code(err) == 0 {
-		t.Fatal("want non-zero exit")
-	}
-	var rep deployReport
-	if jerr := json.Unmarshal([]byte(out), &rep); jerr != nil {
-		t.Fatalf("stdout is not JSON: %v\n%s", jerr, out)
-	}
-	if rep.Status != "failed" || !strings.Contains(rep.Error, "supervisor") || !strings.Contains(rep.Error, "create user") || rep.AccountsFile != "" {
-		t.Errorf("report = %+v", rep)
-	}
-	if _, serr := os.Stat(filepath.Join(f.home, ".zenify", "infra", "envs", "x", "accounts.json")); !os.IsNotExist(serr) {
-		t.Errorf("accounts file exists: %v", serr)
-	}
-}
-
-// Without seed.tenantId only the seed roles are written, with a warning.
-func TestInfraDeploy_NoTenantIDWritesSeedRoles(t *testing.T) {
-	f, app := accountsDeploy(t, "")
+// Roles the seed lacks are named in one warning, in api.E2ERoles order, and
+// the file still holds the roles the seed has.
+func TestInfraDeploy_MissingRolesWarned(t *testing.T) {
+	f := accountsDeploy(t)
 	out, errOut, err := runInfra(f.d, "deploy", "--local", "--json")
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, errOut)
@@ -882,11 +859,32 @@ func TestInfraDeploy_NoTenantIDWritesSeedRoles(t *testing.T) {
 	if len(accounts) != 2 || accounts["administrator"] == nil || accounts["agent"] == nil {
 		t.Errorf("roles = %d, want administrator and agent", len(accounts))
 	}
-	if !strings.Contains(errOut, "accounts: seed.tenantId/groupId not set, only seed roles written") {
+	if !strings.Contains(errOut, "accounts: seed.accounts has no supervisor, team_leader, sale, sale_team_leader\n") {
 		t.Errorf("no warning on stderr:\n%s", errOut)
 	}
-	if len(app.calls) != 0 {
-		t.Errorf("hub/be called: %v", app.ops())
+}
+
+// A file that cannot be written fails deploy (status failed), naming the step.
+func TestInfraDeploy_AccountsWriteErrorFails(t *testing.T) {
+	f := accountsDeploy(t)
+	infraDir := filepath.Join(f.home, ".zenify", "infra")
+	if err := os.MkdirAll(infraDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// a file where the envs directory should be
+	if err := os.WriteFile(filepath.Join(infraDir, "envs"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := runInfra(f.d, "deploy", "--local", "--json")
+	if exitcode.Code(err) == 0 {
+		t.Fatal("want non-zero exit")
+	}
+	var rep deployReport
+	if jerr := json.Unmarshal([]byte(out), &rep); jerr != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", jerr, out)
+	}
+	if rep.Status != "failed" || !strings.HasPrefix(rep.Error, "accounts: ") || rep.AccountsFile != "" {
+		t.Errorf("report = %+v", rep)
 	}
 }
 
