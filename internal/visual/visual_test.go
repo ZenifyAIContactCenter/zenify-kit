@@ -1,6 +1,7 @@
 package visual
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -64,13 +65,28 @@ func TestBuildArgs_EnvBaseURL(t *testing.T) {
 
 func TestBuildArgs_PortUnchanged(t *testing.T) {
 	o := Options{GOOS: "linux", Getenv: func(string) string { return "" }}
-	joined := strings.Join(BuildArgs(o, RunConfig{HarnessDir: "/tmp/h", SnapshotsDir: "/repo/.znf/visual", Port: 3327}), " ")
-	if !strings.Contains(joined, "BASE_URL=http://host.docker.internal:3327") {
-		t.Errorf("port mode must keep the host.docker.internal URL: %q", joined)
+	got := BuildArgs(o, RunConfig{HarnessDir: "/tmp/h", SnapshotsDir: "/repo/.znf/visual", Port: 3327})
+	// Exact slice origin/main produced for --port: a reorder would change what docker runs.
+	want := []string{
+		"run", "--rm", "-w", "/harness", "--add-host=host.docker.internal:host-gateway",
+		"-v", "/tmp/h:/harness", "-v", "/repo/.znf/visual:/harness/.znf/visual",
+		"-e", "BASE_URL=http://host.docker.internal:3327",
+		"-e", "E2E_DOMAIN", "-e", "E2E_EMAIL", "-e", "E2E_PASSWORD",
+		"-e", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1",
+		Image(), "sh", "-c", "npm install --no-audit --no-fund --no-save --silent && npx playwright test",
 	}
-	for _, bad := range []string{"--dns", "ZNF_IGNORE_HTTPS_ERRORS"} {
-		if strings.Contains(joined, bad) {
-			t.Errorf("port mode must not carry %q: %q", bad, joined)
-		}
+	if !slices.Equal(got, want) {
+		t.Errorf("port-mode args changed:\n got %q\nwant %q", got, want)
+	}
+}
+
+// DNS and IgnoreHTTPSErrors without a BaseURL must not leak into a --port run.
+func TestBuildArgs_EnvOptionsIgnoredWithoutBaseURL(t *testing.T) {
+	o := Options{GOOS: "linux", Getenv: func(string) string { return "" }}
+	base := RunConfig{HarnessDir: "/tmp/h", SnapshotsDir: "/repo/.znf/visual", Port: 3327}
+	withEnv := base
+	withEnv.DNS, withEnv.IgnoreHTTPSErrors = "10.43.200.53", true
+	if !slices.Equal(BuildArgs(o, base), BuildArgs(o, withEnv)) {
+		t.Errorf("DNS/IgnoreHTTPSErrors must be ignored when BaseURL is empty: %q", BuildArgs(o, withEnv))
 	}
 }

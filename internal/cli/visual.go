@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -99,6 +100,10 @@ func execVisualCheck(ctx context.Context, in visualCheckInput) error {
 		domain, err := localInfraDomain()
 		if err != nil {
 			return err
+		}
+		if domain == "" {
+			return exitcode.New(exitcode.BadArgs, errors.New(
+				"--base-url needs a local env (no ~/.zenify/infra/state.json on this machine); for a host dev server use --port"))
 		}
 		if err := e2e.CheckLocalURL(in.baseURL, domain); err != nil {
 			return err

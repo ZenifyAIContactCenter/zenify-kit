@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
 )
 
 func TestVisualCmd_Registered(t *testing.T) {
@@ -105,21 +106,6 @@ func runVisualCmd(t *testing.T, args ...string) error {
 	return root.Execute()
 }
 
-func TestVisualCheck_BaseURLRejectsNonEnvOrigin(t *testing.T) {
-	envVisualHome(t, "zenify.test")
-	repo := visualRepo(t)
-	for _, u := range []string{"http://localhost:3000", "https://evil.example", "http://web-x.zenify.test"} {
-		err := runVisualCmd(t, "--repo", repo, "--base-url", u)
-		if exitcode.Code(err) != exitcode.BadArgs {
-			t.Errorf("--base-url %s: want BadArgs, got %v", u, err)
-		}
-	}
-	err := runVisualCmd(t, "--repo", repo, "--base-url", "http://localhost:3000")
-	if err == nil || !strings.Contains(err.Error(), "--base-url must be a local env URL (https://*.zenify.test); for a host dev server use --port") {
-		t.Errorf("loopback --base-url must point at --port, got %v", err)
-	}
-}
-
 func TestVisualCheck_NeedsExactlyOneOfPortOrBaseURL(t *testing.T) {
 	envVisualHome(t, "zenify.test")
 	repo := visualRepo(t)
@@ -159,7 +145,7 @@ func TestVisualCheck_EnvBaseURLRunsWithDNS(t *testing.T) {
 		t.Fatalf("execVisualCheck: %v", err)
 	}
 	joined := strings.Join(gotArgs, " ")
-	for _, want := range []string{"--dns 10.43.200.53", "BASE_URL=https://web-x.zenify.test", "ZNF_IGNORE_HTTPS_ERRORS=1"} {
+	for _, want := range []string{"--dns " + infra.DNSClusterIP, "BASE_URL=https://web-x.zenify.test", "ZNF_IGNORE_HTTPS_ERRORS=1"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("runner args missing %q: %q", want, joined)
 		}
@@ -169,19 +155,43 @@ func TestVisualCheck_EnvBaseURLRunsWithDNS(t *testing.T) {
 	}
 }
 
-func TestVisualCheck_BadOriginNeverReachesRunner(t *testing.T) {
-	envVisualHome(t, "zenify.test")
-	called := false
-	err := execVisualCheck(t.Context(), visualCheckInput{
-		repo: visualRepo(t), baseURL: "http://localhost:3000", goos: "linux",
-		preflight: func() error { called = true; return nil },
+// rejectVisual runs execVisualCheck with a preflight and runner that fail the test if reached,
+// so a BadArgs can only come from the origin check running first.
+func rejectVisual(t *testing.T, baseURL string) error {
+	t.Helper()
+	return execVisualCheck(t.Context(), visualCheckInput{
+		repo: visualRepo(t), baseURL: baseURL, goos: "linux",
+		preflight: func() error { t.Errorf("%s: preflight reached before the origin check", baseURL); return nil },
 		newRunner: func(func(string) string) func(string, []string) error {
-			called = true
+			t.Errorf("%s: runner reached for a rejected origin", baseURL)
 			return func(string, []string) error { return nil }
 		},
 		out: &bytes.Buffer{},
 	})
-	if exitcode.Code(err) != exitcode.BadArgs || called {
-		t.Errorf("want BadArgs before preflight/runner, got err=%v called=%v", err, called)
+}
+
+func TestVisualCheck_BadOriginNeverReachesPreflightOrRunner(t *testing.T) {
+	envVisualHome(t, "zenify.test")
+	for _, u := range []string{"http://localhost:3000", "https://evil.example", "http://web-x.zenify.test"} {
+		if err := rejectVisual(t, u); exitcode.Code(err) != exitcode.BadArgs {
+			t.Errorf("--base-url %s: want BadArgs, got %v", u, err)
+		}
+	}
+	err := rejectVisual(t, "http://localhost:3000")
+	if err == nil || !strings.Contains(err.Error(), "--base-url must be a local env URL (https://*.zenify.test); for a host dev server use --port") {
+		t.Errorf("loopback --base-url must point at --port, got %v", err)
+	}
+}
+
+func TestVisualCheck_BaseURLWithoutLocalInfra(t *testing.T) {
+	home := t.TempDir() // no ~/.zenify/infra/state.json
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	err := rejectVisual(t, "https://web-x.zenify.test")
+	if exitcode.Code(err) != exitcode.BadArgs {
+		t.Fatalf("want BadArgs, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "no ~/.zenify/infra/state.json on this machine") || strings.Contains(err.Error(), "*.") {
+		t.Errorf("message must say there is no local infra, got %q", err)
 	}
 }

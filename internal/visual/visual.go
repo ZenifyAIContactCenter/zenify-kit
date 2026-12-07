@@ -36,19 +36,20 @@ type RunConfig struct {
 // resolve; Docker Desktop (darwin/windows) provides it already, so it is NOT added.
 func BuildArgs(o Options, cfg RunConfig) []string {
 	args := pwdocker.BaseArgs(o.GOOS)
-	if cfg.DNS != "" {
-		args = append(args, "--dns", cfg.DNS)
-	}
 	baseURL := fmt.Sprintf("http://host.docker.internal:%d", cfg.Port)
-	if cfg.BaseURL != "" {
+	envURL := cfg.BaseURL != "" // DNS and the TLS relaxation only make sense for a local env URL
+	if envURL {
 		baseURL = cfg.BaseURL
+		if cfg.DNS != "" {
+			args = append(args, "--dns", cfg.DNS)
+		}
 	}
 	args = append(args,
 		"-v", cfg.HarnessDir+":/harness",
 		"-v", cfg.SnapshotsDir+":/harness/.znf/visual",
 		"-e", "BASE_URL="+baseURL,
 	)
-	if cfg.IgnoreHTTPSErrors {
+	if envURL && cfg.IgnoreHTTPSErrors {
 		args = append(args, "-e", "ZNF_IGNORE_HTTPS_ERRORS=1")
 	}
 	args = append(args, pwdocker.AuthEnvArgs()...)
