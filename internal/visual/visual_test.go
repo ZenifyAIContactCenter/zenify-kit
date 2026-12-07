@@ -1,6 +1,7 @@
 package visual
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -42,5 +43,50 @@ func TestBuildArgs_UpdateFlag(t *testing.T) {
 func TestImage_UsesVersion(t *testing.T) {
 	if !strings.Contains(Image(), PlaywrightVersion) {
 		t.Errorf("Image() must embed PlaywrightVersion, got %q", Image())
+	}
+}
+
+func TestBuildArgs_EnvBaseURL(t *testing.T) {
+	o := Options{GOOS: "linux", Getenv: func(string) string { return "" }}
+	args := BuildArgs(o, RunConfig{
+		HarnessDir: "/tmp/h", SnapshotsDir: "/repo/.znf/visual",
+		BaseURL: "https://web-x.zenify.test", DNS: "10.43.0.10", IgnoreHTTPSErrors: true,
+	})
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"--dns 10.43.0.10", "BASE_URL=https://web-x.zenify.test", "ZNF_IGNORE_HTTPS_ERRORS=1"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("args missing %q: %q", want, joined)
+		}
+	}
+	if strings.Contains(joined, "BASE_URL=http://host.docker.internal") {
+		t.Errorf("env base URL must replace the host.docker.internal URL: %q", joined)
+	}
+}
+
+func TestBuildArgs_PortUnchanged(t *testing.T) {
+	o := Options{GOOS: "linux", Getenv: func(string) string { return "" }}
+	got := BuildArgs(o, RunConfig{HarnessDir: "/tmp/h", SnapshotsDir: "/repo/.znf/visual", Port: 3327})
+	// Exact slice origin/main produced for --port: a reorder would change what docker runs.
+	want := []string{
+		"run", "--rm", "-w", "/harness", "--add-host=host.docker.internal:host-gateway",
+		"-v", "/tmp/h:/harness", "-v", "/repo/.znf/visual:/harness/.znf/visual",
+		"-e", "BASE_URL=http://host.docker.internal:3327",
+		"-e", "E2E_DOMAIN", "-e", "E2E_EMAIL", "-e", "E2E_PASSWORD",
+		"-e", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1",
+		Image(), "sh", "-c", "npm install --no-audit --no-fund --no-save --silent && npx playwright test",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("port-mode args changed:\n got %q\nwant %q", got, want)
+	}
+}
+
+// DNS and IgnoreHTTPSErrors without a BaseURL must not leak into a --port run.
+func TestBuildArgs_EnvOptionsIgnoredWithoutBaseURL(t *testing.T) {
+	o := Options{GOOS: "linux", Getenv: func(string) string { return "" }}
+	base := RunConfig{HarnessDir: "/tmp/h", SnapshotsDir: "/repo/.znf/visual", Port: 3327}
+	withEnv := base
+	withEnv.DNS, withEnv.IgnoreHTTPSErrors = "10.43.0.10", true
+	if !slices.Equal(BuildArgs(o, base), BuildArgs(o, withEnv)) {
+		t.Errorf("DNS/IgnoreHTTPSErrors must be ignored when BaseURL is empty: %q", BuildArgs(o, withEnv))
 	}
 }

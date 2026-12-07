@@ -33,7 +33,15 @@ Mọi image được build xong rồi mới apply: một image lỗi thì lệnh
 
 Profile (`core` hoặc `full`) lấy theo thứ tự: `--profile`, profile đã lưu ở env (annotation `zenify.dev/profile` trên Application gốc `env-<slug>`), rồi `core`. `deploy` không bao giờ ghi `state.json` và không đụng env `base`.
 
-Xong lệnh in `ready:` kèm URL các app và dòng `seed login:` (email, tenant domain, mật khẩu). Với `--json`, stdout chỉ có một object `{slug, namespace, profile, urls:{<svc>:<url>}, images:{<repo>:{tag,source}}, tree:{<repo>:<fp>}, login:{email,domain}, status, error}`; `tree` là fingerprint 10 ký tự của worktree (HEAD + diff + file untracked) cho mỗi repo có `source: worktree`, trùng giá trị ship tính trong worktree đó; `status` là `ready` hoặc `failed` (kèm `error`), các bước in ra stderr.
+Xong lệnh in `ready:` kèm URL các app và dòng `seed login:` (email, tenant domain, mật khẩu).
+
+Sau đó lệnh ghi file `~/.zenify/infra/envs/<slug>/accounts.json` (quyền `0600`, thư mục `0700`) và in dòng `accounts: <path>`. File có dạng `{<role>:{domain,email,password}}`, đúng định dạng `ZNF_E2E_ACCOUNTS_FILE` của `zenify e2e login`/`e2e run --local`. Mỗi role lấy từ `seed.accounts` (tài khoản đầu tiên của role đó), với domain `seed.tenant` và mật khẩu `seed.password`; lệnh không gọi API nào để tạo user, nên user phải có sẵn trong dữ liệu seed.
+
+- Thiếu `seed.password`: bỏ qua bước này, in cảnh báo `accounts: seed.password is not set, no accounts file` ra stderr, không có `accountsFile`.
+- Role E2E (`administrator`, `supervisor`, `team_leader`, `agent`, `sale`, `sale_team_leader`) không có trong `seed.accounts`: in một cảnh báo nêu các role thiếu theo thứ tự trên, ví dụ `accounts: seed.accounts has no supervisor, team_leader, sale, sale_team_leader`, rồi vẫn ghi file với các role đang có.
+- Không ghi được file: deploy thất bại (`status: failed`, `error` bắt đầu bằng `accounts:`). Bước này không in mật khẩu ra log, lỗi hay JSON; mật khẩu chỉ nằm trong file.
+
+Với `--json`, stdout chỉ có một object `{slug, namespace, profile, urls:{<svc>:<url>}, images:{<repo>:{tag,source}}, tree:{<repo>:<fp>}, login:{email,domain}, status, error, accountsFile}`; `accountsFile` là đường dẫn tuyệt đối của file accounts (vắng khi không ghi file); `tree` là fingerprint 10 ký tự của worktree (HEAD + diff + file untracked) cho mỗi repo có `source: worktree`, trùng giá trị ship tính trong worktree đó; `status` là `ready` hoặc `failed` (kèm `error`), các bước in ra stderr.
 
 Laptop chưa tự có `/etc/hosts` cho env mới (sẽ có ở lát sau); trên devbox thì DNS đã phân giải sẵn mọi host dưới `<domain>`.
 

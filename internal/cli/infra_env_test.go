@@ -784,3 +784,136 @@ func TestInfraDeploy_TreeErrorFailsDeploy(t *testing.T) {
 		t.Errorf("report = %+v", rep)
 	}
 }
+
+// accountsDeploy is fakeDeploy with a seed password and, besides the
+// fixture's administrator and agent, seed accounts for extra roles.
+func accountsDeploy(t *testing.T, extra ...infra.SeedAccount) deployFixture {
+	t.Helper()
+	f := fakeDeploy(t)
+	f.d.spec = func(string) (infra.Workspace, error) {
+		w := testWorkspace(t)
+		w.Seed.Password = "Seed-pass1!"
+		w.Seed.Accounts = append(w.Seed.Accounts, extra...)
+		return w, nil
+	}
+	return f
+}
+
+// FR-10.4: deploy leaves an accounts file that e2e's ZNF_E2E_ACCOUNTS_FILE
+// reader takes as is, and the password shows nowhere in the JSON report.
+func TestInfraDeploy_WritesAccountsFile(t *testing.T) {
+	f := accountsDeploy(t,
+		infra.SeedAccount{Role: "supervisor", Email: "sup@demo.example"},
+		infra.SeedAccount{Role: "team_leader", Email: "tl@demo.example"},
+		infra.SeedAccount{Role: "sale", Email: "sale@demo.example"},
+		infra.SeedAccount{Role: "sale_team_leader", Email: "stl@demo.example"})
+	out, errOut, err := runInfra(f.d, "deploy", "--local", "--json")
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, errOut)
+	}
+	var rep deployReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", err, out)
+	}
+	if want := filepath.Join(f.home, ".zenify", "infra", "envs", "x", "accounts.json"); rep.AccountsFile != want {
+		t.Fatalf("accountsFile = %q, want %q", rep.AccountsFile, want)
+	}
+	lookup, err := fileLookup(rep.AccountsFile, "sale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lookup("E2E_EMAIL") != "sale@demo.example" || lookup("E2E_DOMAIN") != "demotenant" || lookup("E2E_PASSWORD") != "Seed-pass1!" {
+		t.Errorf("sale account: email %s domain %s", lookup("E2E_EMAIL"), lookup("E2E_DOMAIN"))
+	}
+	if !strings.Contains(errOut, "accounts: "+rep.AccountsFile) {
+		t.Errorf("no accounts line on stderr:\n%s", errOut)
+	}
+	if strings.Contains(errOut, "seed.accounts has no") {
+		t.Errorf("warning with every role present:\n%s", errOut)
+	}
+	if strings.Contains(out, "Seed-pass1!") {
+		t.Error("password in the JSON report")
+	}
+}
+
+// Roles the seed lacks are named in one warning, in api.E2ERoles order, and
+// the file still holds the roles the seed has.
+func TestInfraDeploy_MissingRolesWarned(t *testing.T) {
+	f := accountsDeploy(t)
+	out, errOut, err := runInfra(f.d, "deploy", "--local", "--json")
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, errOut)
+	}
+	var rep deployReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(rep.AccountsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accounts map[string]json.RawMessage
+	if err := json.Unmarshal(b, &accounts); err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) != 2 || accounts["administrator"] == nil || accounts["agent"] == nil {
+		t.Errorf("roles = %d, want administrator and agent", len(accounts))
+	}
+	if !strings.Contains(errOut, "accounts: seed.accounts has no supervisor, team_leader, sale, sale_team_leader\n") {
+		t.Errorf("no warning on stderr:\n%s", errOut)
+	}
+}
+
+// A file that cannot be written fails deploy (status failed), naming the step.
+func TestInfraDeploy_AccountsWriteErrorFails(t *testing.T) {
+	f := accountsDeploy(t)
+	infraDir := filepath.Join(f.home, ".zenify", "infra")
+	if err := os.MkdirAll(infraDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// a file where the envs directory should be
+	if err := os.WriteFile(filepath.Join(infraDir, "envs"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := runInfra(f.d, "deploy", "--local", "--json")
+	if exitcode.Code(err) == 0 {
+		t.Fatal("want non-zero exit")
+	}
+	var rep deployReport
+	if jerr := json.Unmarshal([]byte(out), &rep); jerr != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", jerr, out)
+	}
+	if rep.Status != "failed" || !strings.HasPrefix(rep.Error, "accounts: ") || rep.AccountsFile != "" {
+		t.Errorf("report = %+v", rep)
+	}
+}
+
+// Without a seed password no account can be written: deploy warns and goes on.
+func TestInfraDeploy_NoSeedPasswordSkipsAccounts(t *testing.T) {
+	f := fakeDeploy(t)
+	out, errOut, err := runInfra(f.d, "deploy", "--local", "--json")
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, errOut)
+	}
+	var rep deployReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.AccountsFile != "" || !strings.Contains(errOut, "accounts: seed.password is not set, no accounts file") {
+		t.Errorf("accountsFile = %q, stderr:\n%s", rep.AccountsFile, errOut)
+	}
+}
+
+// rm --apply also drops the env's accounts file.
+func TestInfraRm_ApplyRemovesAccountsFile(t *testing.T) {
+	f := rmFixture(t, "env-base", "env-x")
+	if _, err := infra.SaveEnvAccounts(f.home, "x", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runInfra(f.d, "rm", "x", "--local", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".zenify", "infra", "envs", "x")); !os.IsNotExist(err) {
+		t.Errorf("envs/x still there: %v", err)
+	}
+}

@@ -6,6 +6,9 @@ const (
 	TraefikClusterIP = "10.43.200.80"
 	// DNSClusterIP is the fixed ClusterIP of the cluster DNS for the local domain.
 	DNSClusterIP = "10.43.200.53"
+	// ClusterDNSIP is the k3s default cluster DNS (CoreDNS): it resolves the env domain through
+	// local-dns and public names upstream, unlike DNSClusterIP which answers only the env zones.
+	ClusterDNSIP = "10.43.0.10"
 	// RegistryClusterIP is the fixed ClusterIP of the in-cluster image registry.
 	RegistryClusterIP = "10.43.200.10"
 	// RegistryHost is the registry alias (host:port) images are tagged and pulled with.

@@ -47,8 +47,10 @@ and report which repo, the `tree` value and your `fp`.
 
 - The URL handed to the caller (`znf:ui-verifier`, `visual check`, e2e) is `urls.web`.
 - The seed login is `login`.
-- `zenify e2e login --url` accepts only localhost hosts for now, so a verifier that must log in on
-  `urls.web` returns BLOCKED: report that verdict as is; never swap in a dev server to get past it.
+- To log in on `urls.web`, set `ZNF_E2E_ACCOUNTS_FILE=<accountsFile>` (the deploy JSON's `accountsFile`)
+  on `zenify e2e login --url <urls.web> --role <r>`, `zenify e2e run --local --base-url <urls.web>` and
+  `zenify visual check --base-url <urls.web>`. No `accountsFile` → relay the deploy's warning as is;
+  never invent an account.
 - `zenify browser` on the host already trusts the env's CA, so `znf:ui-verifier` opens `urls.web`
   directly — no proxy, no certificate flag.
 

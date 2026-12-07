@@ -15,9 +15,10 @@ Mỗi route khai `name`, `path`, tùy chọn `waitFor` là selector cần chờ 
 
 | Cờ | Ý nghĩa |
 |---|---|
-| `--port` | Port dev server trên máy bạn. Bắt buộc. |
+| `--port` | Port dev server trên máy bạn. Phải có đúng một trong `--port` hoặc `--base-url`. |
+| `--base-url` | URL app trên env local, dạng `https://*.<domain>` với `<domain>` ghi trong `~/.zenify/infra/state.json`. Container dùng DNS của env và bỏ qua lỗi chứng chỉ riêng của env. URL loopback hay domain khác bị từ chối với mã 2; dev server trên host dùng `--port`. |
 | `--repo` | Đường dẫn repo. Mặc định thư mục hiện tại. |
-| `--role` | Role tài khoản E2E xin từ broker (`administrator`, `supervisor`, `team_leader`, `agent`, `sale`, `sale_team_leader`). Cần manifest khai báo `broker:`; không có broker thì lệnh thoát mã 2. Thông tin đăng nhập chỉ đi vào tiến trình `docker`. |
+| `--role` | Role tài khoản E2E xin từ broker (`administrator`, `supervisor`, `team_leader`, `agent`, `sale`, `sale_team_leader`). Cần manifest khai báo `broker:` hoặc `ZNF_E2E_ACCOUNTS_FILE`; không có cả hai thì lệnh thoát mã 2. Thông tin đăng nhập chỉ đi vào tiến trình `docker`. Khi `ZNF_E2E_ACCOUNTS_FILE` khác rỗng, tài khoản của role đọc từ file JSON đó, không gọi broker. |
 | `--update` | Chụp lại baseline thay cho so. Dùng khi giao diện đổi có chủ ý, rồi commit ảnh mới. |
 
 ## Ví dụ
@@ -25,6 +26,7 @@ Mỗi route khai `name`, `path`, tùy chọn `waitFor` là selector cần chờ 
 ```bash
 zenify visual check --repo repos/contact-center-web --port 3312
 zenify visual check --repo repos/contact-center-web --port 3312 --update
+zenify visual check --repo repos/contact-center-web --base-url https://web-x.zenify.test
 ```
 
 ## Lưu ý

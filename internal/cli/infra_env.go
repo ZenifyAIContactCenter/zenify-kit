@@ -38,6 +38,8 @@ type deployReport struct {
 	Login  deployLogin       `json:"login"`
 	Status string            `json:"status"`
 	Error  string            `json:"error,omitempty"`
+	// AccountsFile is the per-role E2E accounts file (ZNF_E2E_ACCOUNTS_FILE format).
+	AccountsFile string `json:"accountsFile,omitempty"`
 }
 
 // deployImage is the tag a repo runs in the env and where it comes from.
@@ -386,6 +388,31 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 		pw = w.Seed.PasswordHint
 	}
 	fmt.Fprintf(out, "seed login: email %s, domain %s, password %s\n", rep.Login.Email, rep.Login.Domain, pw)
+	return writeEnvAccounts(out, errW, home, slug, w, rep)
+}
+
+// writeEnvAccounts writes the env's accounts file from seed.accounts and
+// seed.password, warning about the E2E roles the seed has no account for. No
+// seed password, no file.
+func writeEnvAccounts(out, errW io.Writer, home, slug string, w infra.Workspace, rep *deployReport) error {
+	if w.Seed.Password == "" {
+		fmt.Fprintln(errW, "accounts: seed.password is not set, no accounts file")
+		return nil
+	}
+	accounts, missing := envAccounts(w)
+	if len(missing) > 0 {
+		fmt.Fprintf(errW, "accounts: seed.accounts has no %s\n", strings.Join(missing, ", "))
+	}
+	b, err := json.MarshalIndent(accounts, "", "  ") //nolint:gosec // G117 -- the accounts file exists to hold these passwords (0600)
+	if err != nil {
+		return failStep("accounts", err)
+	}
+	path, err := infra.SaveEnvAccounts(home, slug, append(b, '\n'))
+	if err != nil {
+		return failStep("accounts", err)
+	}
+	rep.AccountsFile = path
+	fmt.Fprintf(out, "accounts: %s\n", path)
 	return nil
 }
 
@@ -733,6 +760,9 @@ func (d infraDeps) runRm(ctx context.Context, out io.Writer, slug string, orphan
 			}
 			// Also clears a namespace left behind by an earlier rm that stopped half way.
 			if err := d.deleteNamespace(ctx, d.runner, ns); err != nil {
+				return failStep("rm "+s, err)
+			}
+			if err := infra.RemoveEnvAccounts(home, s); err != nil {
 				return failStep("rm "+s, err)
 			}
 			if hasApp {
