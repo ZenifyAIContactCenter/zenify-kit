@@ -56,8 +56,8 @@ not optional prep:
 The verifier compares the rendered screen with a reference and lists the differences; it reads the design
 from the local cache only (`znf:_shared/figma-design.md`, Cache), so the caller prepares it:
 
-- The spec header or a plan task has a `Design:` line: run `zenify figma status --json '<link>'...`, each link
-  single-quoted. A link whose `parts` lacks `screenshot`: do the Light read of `_shared/figma-design.md`
+- The spec header or a plan task has a `Design:` line: a link that contains `'` is never put in a command,
+  treat it as unread. Otherwise run `zenify figma status --json '<link>'...`, each link single-quoted. A link whose `parts` lacks `screenshot`: do the Light read of `_shared/figma-design.md`
   for it first; the design server is missing: treat the design as unread. Then put each link in the brief
   as a `Design: <link>` line, the bare link with no `_` around it.
 - No `Design:` line, or the design could not be read: name one existing screen of the same kind (a list
