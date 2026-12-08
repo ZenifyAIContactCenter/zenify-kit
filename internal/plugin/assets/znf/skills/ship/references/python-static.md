@@ -4,6 +4,7 @@ A Python area has a root `pyproject.toml`, `setup.py` or `requirements*.txt` and
 `pm` exits 1 there (no `package.json`), so run the Python layer yourself and report the real output.
 
 ```bash
+BASE=${BASE:-$(git merge-base "$(zenify wt base)" HEAD)}; git rev-parse --verify -q "$BASE" >/dev/null || { echo "BASE unresolved"; exit 1; }
 PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python
 FILES=(); while IFS= read -r f; do [ -f "$f" ] && FILES+=("$f"); done < <({ git -c core.quotePath=false diff --name-only --diff-filter=AMRC "$BASE" -- '*.py'; git -c core.quotePath=false ls-files --others --exclude-standard -- '*.py'; })
 [ ${#FILES[@]} -gt 0 ] || { echo "no changed .py"; exit 0; }
