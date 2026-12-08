@@ -5,7 +5,8 @@ A Python area has a root `pyproject.toml`, `setup.py` or `requirements*.txt` and
 
 ```bash
 PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python
-mapfile -t FILES < <({ git -c core.quotePath=false diff --name-only --diff-filter=AMRC "$BASE" -- '*.py'; git -c core.quotePath=false ls-files --others --exclude-standard -- '*.py'; } | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)
+FILES=(); while IFS= read -r f; do [ -f "$f" ] && FILES+=("$f"); done < <({ git -c core.quotePath=false diff --name-only --diff-filter=AMRC "$BASE" -- '*.py'; git -c core.quotePath=false ls-files --others --exclude-standard -- '*.py'; })
+[ ${#FILES[@]} -gt 0 ] || { echo "no changed .py"; exit 0; }
 PYTHONPYCACHEPREFIX="${TMPDIR:-/tmp}/znf-ship-pycache" $PY -m compileall -q "${FILES[@]}"
 ```
 
