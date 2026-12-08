@@ -334,11 +334,11 @@ func TestGate_PythonLayerIndependentOfNodeChain(t *testing.T) {
 // A renamed .py file that also gained a syntax error must still be compiled (--diff-filter keeps R).
 func TestGate_PythonRenamedFileIsCompiled(t *testing.T) {
 	pyAvailable(t)
-	dir, base := gitInit(t)
+	dir, _ := gitInit(t)
 	writeFile(t, dir, "requirements.txt", "fastapi\n")
 	writeFile(t, dir, "old_name.py", "import os\n\n\ndef keep():\n    return os.getcwd()\n\n\ndef keep2():\n    return 2\n")
 	gitCommitAll(t, dir)
-	base = strings.TrimSpace(gitOut(t, dir, "rev-parse", "HEAD"))
+	base := strings.TrimSpace(gitOut(t, dir, "rev-parse", "HEAD"))
 	gitOut(t, dir, "mv", "old_name.py", "new name.py")
 	writeFile(t, dir, "new name.py", "import os\n\n\ndef keep():\n    return os.getcwd()\n\n\ndef keep2():\n    return 2\n\ndef broken(:\n")
 	gitCommitAll(t, dir)
