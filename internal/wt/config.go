@@ -46,6 +46,8 @@ type Config struct {
 
 	// Plane is the repo's declared Plane project; nil = not declared (Zenify repos: ZEN/OPS only).
 	Plane *PlaneConfig
+	// PlaneErr is why a present "plane" stanza was ignored; a bad stanza never fails Load.
+	PlaneErr string
 }
 
 // PlaneConfig is the optional "plane" stanza: the Plane project the repo's work items live in and
@@ -158,7 +160,7 @@ func Load(repoRoot string) (*Config, error) {
 	if raw.Plane != nil {
 		pc, err := normalizePlane(raw.Plane)
 		if err != nil {
-			return nil, fmt.Errorf("wt: %s plane: %w", path, err)
+			c.PlaneErr = err.Error()
 		}
 		c.Plane = pc
 	}

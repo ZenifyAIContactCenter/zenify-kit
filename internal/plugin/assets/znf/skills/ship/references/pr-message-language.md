@@ -16,7 +16,7 @@ A PR carries two audiences in one artifact. Keep them apart:
   (case-insensitive; `<declared key>` is the project key from `zenify plane declared`, e.g. `ai`, so `u/feat/ai-57-replay` matches; at a slug boundary, for example `u/fix/zen-123-foo` or `u/feat/ops-38-alerts`; `frozen-12-x`, `citizen-3` and
   `dozen-5` do not match; if several match, the first wins), that key, if any, is the first one. Then add every key on the `**Việc Plane:**` line of the spec or plan
   (`/cook`) or of the ship-pack `## Intent` (`/fix`, `/hotfix`); see `znf:_shared/plane-key`. Drop
-  duplicates, branch key first; with no branch key, the line's keys are the title keys. The title becomes `<type>(<scope>): <KEY>-<a>, <KEY>-<b> <description>` (`<KEY>` is `ZEN` or `OPS`; for example `ZEN-<n>`),
+  duplicates, branch key first; with no branch key, the line's keys are the title keys. The title becomes `<type>(<scope>): <KEY>-<a>, <KEY>-<b> <description>` (`<KEY>` is `ZEN`, `OPS` or the declared key, e.g. `AI`; for example `ZEN-<n>`, `AI-57`),
   keys in uppercase, right after the colon, never at the end. Example: branch `natepxn/fix/zen-305-capi`
   plus `**Việc Plane:** ZEN-305, ZEN-306` gives `fix(capi): ZEN-305, ZEN-306 …`; branch `u/feat/ops-38-alerts` plus `**Việc Plane:** OPS-38, OPS-32` gives `feat(workflow): OPS-38, OPS-32 …`. Do not scan for `ZEN-n`
   anywhere else: a spec with `**Việc Plane:** ZEN-305` and `**Liên quan:** ZEN-12` yields only `ZEN-305`.

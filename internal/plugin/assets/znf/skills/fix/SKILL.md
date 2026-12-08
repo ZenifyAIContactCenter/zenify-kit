@@ -21,7 +21,7 @@ parallel hypotheses) — criteria in `references/why-diagnosis-first.md`. State 
 
 **Input:** no argument (latest `*.log` + `pm test`), a description, or a GitHub Actions URL
 (`gh run view --log-failed`) — `references/feedback-loop.md` § Inputs.
-A Plane key → read the item first; none, repo declares Plane → `plane auto` (`_shared/plane-key.md`).
+A Plane key → read the item first; none → `plane auto` after Step 2 (`_shared/plane-key.md`).
 
 **Prod/staging symptom (any input):** pull evidence in order: Loki, Tempo,
 `zenify db-read`/`redis-read`, PostHog — recipes: `references/feedback-loop.md`.

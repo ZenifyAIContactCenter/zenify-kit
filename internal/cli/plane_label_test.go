@@ -47,27 +47,28 @@ func TestPlaneKeys(t *testing.T) {
 		}
 	}
 	write(`{}`)
-	if got := strings.Join(planeKeys(declaredPlane(repo)), ","); got != "ZEN,OPS" {
+	if got := strings.Join(planeKeysFor(repo), ","); got != "ZEN,OPS" {
 		t.Errorf("undeclared keys = %s", got)
 	}
 	write(`{"plane":{"project":"AI","labels":{"product":"lumi"}}}`)
-	if got := strings.Join(planeKeys(declaredPlane(repo)), ","); got != "ZEN,OPS,AI" {
+	if got := strings.Join(planeKeysFor(repo), ","); got != "ZEN,OPS,AI" {
 		t.Errorf("declared keys = %s", got)
 	}
 	write(`{"plane":{"project":"zen"}}`)
-	if got := strings.Join(planeKeys(declaredPlane(repo)), ","); got != "ZEN,OPS" {
+	if got := strings.Join(planeKeysFor(repo), ","); got != "ZEN,OPS" {
 		t.Errorf("zen declared keys = %s", got)
 	}
 }
 
 // fakePlaneLabels serves projects ZEN and AI, a label list and label/work-item creation.
 type fakePlaneLabels struct {
-	mu          sync.Mutex
-	labels      []map[string]any
-	posted      []map[string]any
-	items       []map[string]any
-	failLabels  bool
-	withParents bool
+	mu               sync.Mutex
+	labels           []map[string]any
+	posted           []map[string]any
+	items            []map[string]any
+	failLabels       bool
+	rejectItemLabels bool
+	withParents      bool
 }
 
 func newFakePlaneLabels(t *testing.T, f *fakePlaneLabels) {
@@ -101,6 +102,10 @@ func newFakePlaneLabels(t *testing.T, f *fakePlaneLabels) {
 		case r.Method == http.MethodPost && r.URL.Path == base+"p-ai/work-items/":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if f.rejectItemLabels && body["labels"] != nil {
+				http.Error(w, "bad labels", http.StatusBadRequest)
+				return
+			}
 			f.items = append(f.items, body)
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"id":"wi-1","sequence_id":57}`)
@@ -221,6 +226,13 @@ func TestPlaneAuto_FailsOpen(t *testing.T) {
 	if err != nil || !strings.Contains(out, "auto-create skipped") || strings.Contains(out, "AI-") {
 		t.Errorf("no PAT: err=%v out=%q", err, out)
 	}
+	// Empty title and a bad stanza: still exit 0.
+	if out, err := runPlane(ws, "auto", " ", "--repo", declaredRepo(t, aiRepo)); err != nil || !strings.Contains(out, "auto-create skipped") {
+		t.Errorf("empty title: err=%v out=%q", err, out)
+	}
+	if out, err := runPlane(ws, "auto", "T", "--repo", declaredRepo(t, `{"plane":{"project":"A I"}}`)); err != nil || !strings.Contains(out, "auto-create skipped") {
+		t.Errorf("bad stanza: err=%v out=%q", err, out)
+	}
 	// Unknown project in Plane: still exit 0.
 	out, err = runPlane(ws, "auto", "T", "--repo", declaredRepo(t, `{"plane":{"project":"NOPE"}}`))
 	if err != nil || !strings.Contains(out, "auto-create skipped") {
@@ -275,5 +287,36 @@ func TestPlaneDeclared(t *testing.T) {
 	out, _ = run("--repo", declaredRepo(t, `{}`))
 	if strings.TrimSpace(out) != `{"project":"","keys":["ZEN","OPS"],"labels":[]}` {
 		t.Errorf("undeclared = %s", out)
+	}
+}
+
+// The key goes to stdout and every warning to stderr, so KEY=$(zenify plane auto ...) is just the key.
+func TestPlaneAuto_StdoutIsOnlyTheKey(t *testing.T) {
+	f := &fakePlaneLabels{failLabels: true}
+	newFakePlaneLabels(t, f)
+	ws := planeTrackWS(t, "pat-1")
+	root := NewRootCmd()
+	var so, se bytes.Buffer
+	root.SetOut(&so)
+	root.SetErr(&se)
+	root.SetArgs([]string{"plane", "auto", "T", "--repo", declaredRepo(t, aiRepo), "--workspace", ws})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(so.String()) != "AI-57" || !strings.Contains(se.String(), "warning") {
+		t.Errorf("stdout=%q stderr=%q", so.String(), se.String())
+	}
+}
+
+func TestPlaneCreate_ItemRefusesLabels_RetriesWithout(t *testing.T) {
+	f := &fakePlaneLabels{withParents: true, rejectItemLabels: true}
+	newFakePlaneLabels(t, f)
+	ws := planeTrackWS(t, "pat-1")
+	out, err := runPlane(ws, "auto", "T", "--repo", declaredRepo(t, aiRepo))
+	if err != nil || !strings.Contains(out, "AI-57") {
+		t.Fatalf("err=%v out=%q", err, out)
+	}
+	if len(f.items) != 1 || f.items[0]["labels"] != nil {
+		t.Errorf("items = %v, want one without labels", f.items)
 	}
 }

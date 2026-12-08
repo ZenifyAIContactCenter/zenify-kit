@@ -30,21 +30,27 @@ func newPlaneCmd() *cobra.Command {
 const defaultPlaneProject = "ZEN"
 
 // declaredPlane reads the "plane" stanza of <repo>/.claude/worktree.json. repo "" = the git root of
-// cwd. Fails open: no repo, no file or a bad file all mean "not declared" (nil), so Zenify repos
-// keep their ZEN/OPS behaviour.
-func declaredPlane(repo string) *wt.Config {
+// cwd. Fails open: no repo, no file or a bad stanza all mean "not declared" (nil), so Zenify repos
+// keep their ZEN/OPS behaviour. why is non-empty when something was wrong rather than merely absent.
+func declaredPlane(repo string) (cfg *wt.Config, why string) {
 	if repo == "" {
 		r, err := repoRoot()
 		if err != nil {
-			return nil
+			return nil, "not inside a git repo (pass --repo)"
 		}
 		repo = r
 	}
 	cfg, err := wt.Load(repo)
-	if err != nil || cfg.Plane == nil {
-		return nil
+	if err != nil {
+		return nil, ""
 	}
-	return cfg
+	if cfg.PlaneErr != "" {
+		return nil, "ignored the plane stanza in " + repo + "/.claude/worktree.json: " + cfg.PlaneErr
+	}
+	if cfg.Plane == nil {
+		return nil, ""
+	}
+	return cfg, ""
 }
 
 // planeKeys lists the project keys a slug, branch or PR title may carry: ZEN, OPS and the repo's own.
@@ -61,6 +67,12 @@ func planeKeys(cfg *wt.Config) []string {
 	return keys
 }
 
+// planeKeysFor is planeKeys for the repo at root, failing open.
+func planeKeysFor(root string) []string {
+	cfg, _ := declaredPlane(root)
+	return planeKeys(cfg)
+}
+
 func newPlaneDeclaredCmd() *cobra.Command {
 	var repo string
 	c := &cobra.Command{
@@ -70,12 +82,13 @@ func newPlaneDeclaredCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg := declaredPlane(repo)
+			cfg, why := declaredPlane(repo)
 			out := struct {
 				Project string   `json:"project"`
 				Keys    []string `json:"keys"`
 				Labels  []string `json:"labels"`
-			}{Keys: planeKeys(cfg), Labels: []string{}}
+				Error   string   `json:"error,omitempty"`
+			}{Keys: planeKeys(cfg), Labels: []string{}, Error: why}
 			if cfg != nil {
 				out.Project = cfg.Plane.Project
 				out.Labels = cfg.PlaneLabels()
@@ -102,7 +115,7 @@ func newPlaneCreateCmd() *cobra.Command {
 				return badTrack("expected 1 argument (the title), got %d", len(args))
 			}
 			proj, lbls := project, labels
-			if cfg := declaredPlane(repo); cfg != nil && (proj == "" || strings.EqualFold(proj, cfg.Plane.Project)) {
+			if cfg, _ := declaredPlane(repo); cfg != nil && (proj == "" || strings.EqualFold(proj, cfg.Plane.Project)) {
 				proj = cfg.Plane.Project
 				lbls = append(cfg.PlaneLabels(), labels...)
 			}
@@ -150,10 +163,13 @@ func newPlaneAutoCmd() *cobra.Command {
 				return nil
 			}
 			if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-				return badTrack("expected 1 argument (the title), got %d", len(args))
+				return skip("expected 1 non-empty argument (the title)")
 			}
-			cfg := declaredPlane(repo)
+			cfg, why := declaredPlane(repo)
 			if cfg == nil {
+				if why != "" {
+					return skip(why)
+				}
 				return nil // repo declares no Plane project: nothing to do, say nothing
 			}
 			item, err := planeCreateFromCwd(ws, cfg.Plane.Project, args[0], description, append(cfg.PlaneLabels(), labels...))
@@ -255,7 +271,15 @@ func planeCreate(p planeAPI, c *planeConn, project, title, description string, l
 	var wi struct {
 		SequenceID int `json:"sequence_id"`
 	}
-	if err := p.do(http.MethodPost, wsPath+url.PathEscape(id)+"/work-items/", body, &wi); err != nil {
+	err = p.do(http.MethodPost, wsPath+url.PathEscape(id)+"/work-items/", body, &wi)
+	if err != nil && body["labels"] != nil {
+		// Labels are best effort: a Plane that refuses them must not cost the item.
+		delete(body, "labels")
+		out.Labels = []string{}
+		out.Warnings = append(out.Warnings, fmt.Sprintf("item refused with labels, created without them: %v", err))
+		err = p.do(http.MethodPost, wsPath+url.PathEscape(id)+"/work-items/", body, &wi)
+	}
+	if err != nil {
 		return planeCreated{}, err
 	}
 	if wi.SequenceID == 0 {
@@ -342,7 +366,7 @@ func resolvePlaneLabels(p planeAPI, path string, names []string) (ids, applied, 
 		if len(parts) == 2 {
 			pid, err := ensure(strings.TrimSpace(parts[0]), "")
 			if err != nil {
-				warns = append(warns, fmt.Sprintf("label %q skipped: %v", raw, err))
+				warns = append(warns, fmt.Sprintf("label %q not attached: %v", raw, err))
 				continue
 			}
 			parent = pid

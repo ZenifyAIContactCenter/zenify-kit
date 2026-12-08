@@ -39,11 +39,17 @@ Progress hook (`planeSlugRe`: ZEN, OPS and the repo's declared key). Without the
 
 Applies when the request carries no key AND `zenify plane declared --repo repos/<repo>` prints a non-empty `project`
 (the repo's `.claude/worktree.json` has a `plane` stanza). A repo with no stanza never auto-creates: "No key, no
-warning" below holds. Before `wt new` (and before the spec in `/cook`):
+warning" below holds. Create the item only once a change is planned and the repo is known: `/cook` after Step 1
+(before the spec), `/fix` after the cause is confirmed, right before `wt new`. Never for a question, an
+investigation, a run that stops for lack of a reproduction, or a production bug handed to `/hotfix` (that one
+keeps whatever key `/fix` was given). Always pass `--repo`: a session at the workspace root is not in a repo.
 
 ```bash
-KEY=$(zenify plane auto "<title: one line from the request>" --description "<the request, in the user's words>" --repo repos/<repo>)
+KEY=$(zenify plane auto '<title: one line from the request>' --description '<the request, in the user's words>' --repo repos/<repo>)
 ```
+
+Single-quote both texts and drop any single quote, `$` or backtick from them (a request can carry shell syntax).
+Warnings go to stderr, so `KEY` is only the key; use it only if it matches `^[A-Za-z][A-Za-z0-9]*-[0-9]+$`.
 
 Add `--label core/<name>` only when the request obviously touches one shared core; otherwise none (the repo's
 declared product label is added by the command). Then:
@@ -53,7 +59,7 @@ declared product label is added by the command). Then:
 - `KEY` empty (no declaration, no PAT, Plane down; the command exits 0 and printed one `plane: auto-create skipped` line):
   proceed without a key and without asking. Never block, never retry in a loop, never invent a key.
 - Works the same under `ZNF_AUTONOMOUS=1`: it needs no human.
-- Not for a request that is only a question or an investigation with no change planned.
+
 
 ## No key, no warning
 

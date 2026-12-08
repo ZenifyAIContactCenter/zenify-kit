@@ -234,6 +234,7 @@ func TestLoad_PlaneAbsentOrEmpty(t *testing.T) {
 }
 
 func TestLoad_PlaneInvalid(t *testing.T) {
+	// A bad stanza never breaks Load (wt new must keep working); it is ignored and reported in PlaneErr.
 	for _, body := range []string{
 		`{"plane":{"project":"A I"}}`,
 		`{"plane":{"project":"1AI"}}`,
@@ -243,8 +244,13 @@ func TestLoad_PlaneInvalid(t *testing.T) {
 	} {
 		root := t.TempDir()
 		writeWorktreeJSON(t, root, body)
-		if _, err := Load(root); err == nil || !strings.Contains(err.Error(), "plane") {
-			t.Errorf("%s: err = %v, want a plane error", body, err)
+		c, err := Load(root)
+		if err != nil {
+			t.Errorf("%s: Load failed: %v", body, err)
+			continue
+		}
+		if c.Plane != nil || c.PlaneErr == "" {
+			t.Errorf("%s: plane=%+v err=%q, want ignored with PlaneErr", body, c.Plane, c.PlaneErr)
 		}
 	}
 }
