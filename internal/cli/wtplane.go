@@ -17,15 +17,27 @@ import (
 // planeHookTimeoutVar bounds the whole hook, all requests together.
 var planeHookTimeoutVar = 8 * time.Second
 
-// zenSlugRe picks the project (ZEN or OPS) and work item number out of a `wt new` slug.
-var zenSlugRe = regexp.MustCompile(`^(zen|ops)-(\d+)`)
+// planeSlugRe picks the project key and work item number out of a `wt new` slug. ZEN and OPS are
+// always accepted; extra adds the repo's declared project key (e.g. AI). `zenify-12` never matches:
+// the digits must follow the key and a dash directly.
+func planeSlugRe(extra ...string) *regexp.Regexp {
+	alts := []string{"zen", "ops"}
+	for _, k := range extra {
+		k = strings.ToLower(strings.TrimSpace(k))
+		if k != "" && !slices.Contains(alts, k) {
+			alts = append(alts, regexp.QuoteMeta(k))
+		}
+	}
+	return regexp.MustCompile(`^(` + strings.Join(alts, "|") + `)-(\d+)`)
+}
 
-// planeStartHook is wt.NewOptions.OnStart: for a zen-<n> or ops-<n> slug it moves ZEN-<n> or OPS-<n>
+// planeStartHook is wt.NewOptions.OnStart: for a zen-<n>, ops-<n> or <declared key>-<n> slug it moves that item
 // on Plane to In Progress with the developer's PAT (spec workflow-state-notify
 // §2G). The returned string is a warning; "" means done or nothing to do.
-func planeStartHook(getenv func(string) string, ws string, client *http.Client) func(slug string) string {
+func planeStartHook(getenv func(string) string, ws string, client *http.Client, extraKeys ...string) func(slug string) string {
+	slugRe := planeSlugRe(extraKeys...)
 	return func(slug string) string {
-		m := zenSlugRe.FindStringSubmatch(slug)
+		m := slugRe.FindStringSubmatch(slug)
 		if m == nil {
 			return ""
 		}

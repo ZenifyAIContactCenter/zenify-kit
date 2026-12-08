@@ -203,3 +203,48 @@ func TestHotfixBase(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_PlaneStanza(t *testing.T) {
+	root := t.TempDir()
+	writeWorktreeJSON(t, root, `{"plane":{"project":"ai","labels":{"product":"lumi"}}}`)
+	c, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Plane == nil || c.Plane.Project != "AI" {
+		t.Fatalf("plane = %+v, want project AI", c.Plane)
+	}
+	if got := c.PlaneLabels(); len(got) != 1 || got[0] != "product/lumi" {
+		t.Errorf("labels = %v", got)
+	}
+}
+
+func TestLoad_PlaneAbsentOrEmpty(t *testing.T) {
+	for _, body := range []string{`{}`, `{"plane":{}}`, `{"plane":{"project":" "}}`, `{"plane":null}`} {
+		root := t.TempDir()
+		writeWorktreeJSON(t, root, body)
+		c, err := Load(root)
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if c.Plane != nil || c.PlaneLabels() != nil {
+			t.Errorf("%s: plane = %+v, want undeclared", body, c.Plane)
+		}
+	}
+}
+
+func TestLoad_PlaneInvalid(t *testing.T) {
+	for _, body := range []string{
+		`{"plane":{"project":"A I"}}`,
+		`{"plane":{"project":"1AI"}}`,
+		`{"plane":{"project":"AI","labels":{"product":"a/b"}}}`,
+		`{"plane":{"project":"AI","labels":{"":"x"}}}`,
+		`{"plane":{"project":"AI","labels":{"product":""}}}`,
+	} {
+		root := t.TempDir()
+		writeWorktreeJSON(t, root, body)
+		if _, err := Load(root); err == nil || !strings.Contains(err.Error(), "plane") {
+			t.Errorf("%s: err = %v, want a plane error", body, err)
+		}
+	}
+}

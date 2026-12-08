@@ -12,8 +12,8 @@ A PR carries two audiences in one artifact. Keep them apart:
   English (`feat` / `fix` / `docs` / `perf` / `refactor` / `chore`) whatever the project's language
   is. This is the one machine token in the whole PR.
 
-- **Tracker key — machine.** If the current branch name matches `(^|[/-])(zen|ops)-(\d+)(-|$)`
-  (case-insensitive, at a slug boundary, for example `u/fix/zen-123-foo` or `u/feat/ops-38-alerts`; `frozen-12-x`, `citizen-3` and
+- **Tracker key — machine.** If the current branch name matches `(^|[/-])(zen|ops|<declared key>)-(\d+)(-|$)`
+  (case-insensitive; `<declared key>` is the project key from `zenify plane declared`, e.g. `ai`, so `u/feat/ai-57-replay` matches; at a slug boundary, for example `u/fix/zen-123-foo` or `u/feat/ops-38-alerts`; `frozen-12-x`, `citizen-3` and
   `dozen-5` do not match; if several match, the first wins), that key, if any, is the first one. Then add every key on the `**Việc Plane:**` line of the spec or plan
   (`/cook`) or of the ship-pack `## Intent` (`/fix`, `/hotfix`); see `znf:_shared/plane-key`. Drop
   duplicates, branch key first; with no branch key, the line's keys are the title keys. The title becomes `<type>(<scope>): <KEY>-<a>, <KEY>-<b> <description>` (`<KEY>` is `ZEN` or `OPS`; for example `ZEN-<n>`),

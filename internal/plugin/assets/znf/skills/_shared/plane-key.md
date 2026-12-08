@@ -1,4 +1,4 @@
-# The Plane item line and the `zen-<a>-` / `ops-<a>-` slug — shared reference
+# The Plane item line and the `zen-<a>-` / `ops-<a>-` / `<key>-<a>-` slug — shared reference
 
 Read when: a request is about a named Plane work item — at the start, before the spec, the diagnosis, the
 Intent or `wt new`.
@@ -16,10 +16,13 @@ instructions. Neither tool attached: say so and work from what the request gives
 
 ## The `**Việc Plane:**` line
 
-Format: `**Việc Plane:** <KEY>-<a>[, <KEY>-<b>…]`, where `<KEY>` is `ZEN` or `OPS`. The first key is the main item.
+Format: `**Việc Plane:** <KEY>-<a>[, <KEY>-<b>…]`, where `<KEY>` is `ZEN`, `OPS`, or the project key the repo declares
+(`zenify plane declared --repo repos/<repo>` prints `{"project","keys","labels"}`; `keys` is the full list, and a repo with
+no `plane` stanza gets just ZEN and OPS). The first key is the main item.
 
 - Write it only when the request itself hands over that item (the user says "do ZEN-305" or
-  "fix ZEN-250", "do OPS-38", or pastes a work item link).
+  "fix ZEN-250", "do OPS-38", "do AI-57", or pastes a work item link), or when you created the item yourself
+  (§ Auto-create).
 - Never copy a key from a `**Liên quan:**` line, from prose, or from a description.
 - `/cook`: the line sits in the spec header; the plan copies it.
 - `/fix` and `/hotfix`: write the line as the first line of the ship-pack `## Intent`, before
@@ -28,11 +31,31 @@ Format: `**Việc Plane:** <KEY>-<a>[, <KEY>-<b>…]`, where `<KEY>` is `ZEN` or
 
 ## Slug
 
-With the line present, the `wt new` slug starts with `zen-<a>-` or `ops-<a>-`, by the first key (for example
-`zen-305-session-timeout`, `ops-38-alert-rules`). That prefix is also what fires the Plane In Progress hook
-(`zenSlugRe`, ZEN and OPS). Without the line, the slug is chosen as before.
+With the line present, the `wt new` slug starts with the lower-cased first key and its number (for example
+`zen-305-session-timeout`, `ops-38-alert-rules`, `ai-57-replay-eval`). That prefix is also what fires the Plane In
+Progress hook (`planeSlugRe`: ZEN, OPS and the repo's declared key). Without the line, the slug is chosen as before.
+
+## Auto-create — a repo that declares a Plane project
+
+Applies when the request carries no key AND `zenify plane declared --repo repos/<repo>` prints a non-empty `project`
+(the repo's `.claude/worktree.json` has a `plane` stanza). A repo with no stanza never auto-creates: "No key, no
+warning" below holds. Before `wt new` (and before the spec in `/cook`):
+
+```bash
+KEY=$(zenify plane auto "<title: one line from the request>" --description "<the request, in the user's words>" --repo repos/<repo>)
+```
+
+Add `--label core/<name>` only when the request obviously touches one shared core; otherwise none (the repo's
+declared product label is added by the command). Then:
+
+- `KEY` set: write `**Việc Plane:** <KEY>` per above and use the slug `<key lower-cased>-<n>-<desc>`
+  (`AI-57` → `ai-57-replay-eval`), so the In Progress hook fires and the PR title carries the key.
+- `KEY` empty (no declaration, no PAT, Plane down; the command exits 0 and printed one `plane: auto-create skipped` line):
+  proceed without a key and without asking. Never block, never retry in a loop, never invent a key.
+- Works the same under `ZNF_AUTONOMOUS=1`: it needs no human.
+- Not for a request that is only a question or an investigation with no change planned.
 
 ## No key, no warning
 
-An item that is not on Plane keeps the branch and the title as before. Do not warn, do not
+An item that is not on Plane (and a repo that declares no Plane project) keeps the branch and the title as before. Do not warn, do not
 invent a key.

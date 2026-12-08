@@ -163,7 +163,7 @@ func newWtNewCmd() *cobra.Command {
 				Runner:       gitx.ExecRunner(),
 				RemoteRunner: gitx.TimeoutRunner(wt.RemoteTimeout),
 				Stderr:       cmd.ErrOrStderr(),
-				OnStart:      planeStartHook(os.Getenv, ws, planeClient),
+				OnStart:      planeStartHook(os.Getenv, ws, planeClient, planeKeys(declaredPlane(root))...),
 			})
 		},
 		SilenceUsage:  true,

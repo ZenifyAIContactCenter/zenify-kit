@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,7 +43,20 @@ type Config struct {
 	// applied when no --variant is passed; empty = no variant, plain checkout.
 	Variants       map[string]Variant
 	DefaultVariant string
+
+	// Plane is the repo's declared Plane project; nil = not declared (Zenify repos: ZEN/OPS only).
+	Plane *PlaneConfig
 }
+
+// PlaneConfig is the optional "plane" stanza: the Plane project the repo's work items live in and
+// the labels every item created for this repo carries ({"product":"lumi"} = label "product/lumi").
+type PlaneConfig struct {
+	Project string            `json:"project"`
+	Labels  map[string]string `json:"labels"`
+}
+
+// planeProjectRe is a Plane project identifier: letters and digits, starting with a letter.
+var planeProjectRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,9}$`)
 
 // Variant is one entry of the variants map: how `wt new` shapes the checkout.
 type Variant struct {
@@ -84,6 +98,7 @@ type rawConfig struct {
 	Gate           rawGate             `json:"gate"`
 	Variants       map[string]Variant  `json:"variants"`
 	DefaultVariant string              `json:"defaultVariant"`
+	Plane          *PlaneConfig        `json:"plane"`
 }
 
 // rawHotfix mirrors the on-disk "hotfix" stanza.
@@ -140,7 +155,48 @@ func Load(repoRoot string) (*Config, error) {
 	if err := validateVariants(c); err != nil {
 		return nil, fmt.Errorf("wt: %s: %w", path, err)
 	}
+	if raw.Plane != nil {
+		pc, err := normalizePlane(raw.Plane)
+		if err != nil {
+			return nil, fmt.Errorf("wt: %s plane: %w", path, err)
+		}
+		c.Plane = pc
+	}
 	return c, nil
+}
+
+// normalizePlane validates the "plane" stanza and upper-cases the project key. A stanza with no
+// project is treated as undeclared (nil).
+func normalizePlane(p *PlaneConfig) (*PlaneConfig, error) {
+	proj := strings.TrimSpace(p.Project)
+	if proj == "" {
+		return nil, nil
+	}
+	if !planeProjectRe.MatchString(proj) {
+		return nil, fmt.Errorf("project %q must be a Plane identifier (letters and digits, starting with a letter)", proj)
+	}
+	out := &PlaneConfig{Project: strings.ToUpper(proj), Labels: map[string]string{}}
+	for k, v := range p.Labels {
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if k == "" || v == "" || strings.Contains(k, "/") || strings.Contains(v, "/") {
+			return nil, fmt.Errorf("labels entry %q: %q must be a non-empty group and a non-empty name without a slash", k, v)
+		}
+		out.Labels[k] = v
+	}
+	return out, nil
+}
+
+// PlaneLabels returns the declared labels as sorted "group/name" strings.
+func (c *Config) PlaneLabels() []string {
+	if c == nil || c.Plane == nil {
+		return nil
+	}
+	out := make([]string, 0, len(c.Plane.Labels))
+	for g, n := range c.Plane.Labels {
+		out = append(out, g+"/"+n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // validateVariants rejects a defaultVariant that names no variant and any
