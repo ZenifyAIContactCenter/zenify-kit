@@ -24,7 +24,7 @@ import (
 // conventionally holds screens/components. The segment is anchored (a whole
 // directory name, so `svc_comment_review/` is not `view/`) and the file must be
 // front-end source (a `pages/x.py` is not UI). FR-2.1 — keep in sync with the brief.
-var renderRe = regexp.MustCompile(`\.(tsx|jsx|vue|svelte|css|scss|less)$|(^|/)(components?|pages?|views?)/.*\.(js|jsx|mjs|cjs|ts|tsx|vue|svelte|html?|hbs|ejs|pug|sass|css|scss|less)$`)
+var renderRe = regexp.MustCompile(`\.(tsx|jsx|vue|svelte|css|scss|less)$|(^|/)(components?|pages?|views?)/.*\.(js|jsx|mjs|cjs|ts|tsx|vue|svelte|html?|hbs|handlebars|ejs|pug|jinja2?|j2|njk|twig|erb|liquid|mustache|sass|css|scss|less)$`)
 
 // testFileRe matches a test file: it renders nothing a person sees, so it never
 // requires a UI verdict even when it sits under a UI directory or ends in .tsx.

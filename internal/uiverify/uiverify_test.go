@@ -62,6 +62,8 @@ func TestRenderSet_PathTable(t *testing.T) {
 		{"frontend/src/views/Home.vue", true},
 		{"src/views/home.html", true},
 		{"admin/pages/index.js", true},
+		{"app/views/page.jinja2", true},
+		{"app/templates/views/page.j2", true},
 	}
 	var diffNames []string
 	for _, c := range cases {

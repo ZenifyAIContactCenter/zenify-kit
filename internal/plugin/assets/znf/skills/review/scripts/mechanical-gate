@@ -65,7 +65,7 @@ if [ -f pyproject.toml ] || [ -f setup.py ] || [ -f setup.cfg ] || ls requiremen
   pyfiles=()
   while IFS= read -r f; do
     [ -n "$f" ] && [ -f "$f" ] && pyfiles+=("$f")
-  done < <({ git -c core.quotePath=false diff --name-only --diff-filter=AM "$BASE" -- '*.py'
+  done < <({ git -c core.quotePath=false diff --name-only --diff-filter=AMRC "$BASE" -- '*.py'
     git -c core.quotePath=false ls-files --others --exclude-standard -- '*.py'; } 2>/dev/null || true)
   if [ ${#pyfiles[@]} -gt 0 ]; then
     if [ -z "$PY" ]; then
