@@ -10,7 +10,7 @@ Pick every row whose signal appears in the task's files or diff. Several rows ma
 | Signal in the task / diff | Skill |
 |---|---|
 | Reads or writes a Mongo document: `.find(`, `.aggregate(`, `.collection(`, `$match`/`$lookup` stages, `updateOne`/`insertMany` | `znf:mongo-data-safety` |
-| SQL through a pool or query builder: `knex`, `mysql2`, `pool.query`, raw `SELECT`/`UPDATE` strings, `DESCRIBE` | `znf:sql-data-safety` |
+| SQL through a pool or query builder: `knex`, `mysql2`, `pool.query`, raw `SELECT`/`UPDATE` strings, `DESCRIBE`; Python SQLAlchemy / raw SQL: `sqlalchemy`, `text(`, `session.execute(`, `op.execute(`, `.query(`, `cursor.execute(` | `znf:sql-data-safety` |
 | Declares or changes a Mongoose schema, index or model: `new Schema(`, `mongoose.model(`, `@Schema()`, `@Prop(`, `schemas/*`, a backfill | `znf:mongoose-modeling` |
 | Crosses a service boundary: Redis pub/sub `publish`/`subscribe`, a BullMQ queue/job, an HTTP call between services, a change-stream event | `znf:service-integration` |
 | Express controller / service / middleware / route file (`app/controller`, `app/services`, `app/routes`, `router.get(`) | `znf:express-service-patterns` |
@@ -28,7 +28,10 @@ Write the result as one bullet in the task's Interfaces block, under `_Requireme
 ```
 
 `zenify analyze` flags a task with no `_Skills:` line (`missing-skills`, HIGH) and a value that is
-neither `none`, `znf:<skill>` nor `<repo>-conventions` (`unknown-skill`, HIGH). Advisory.
+neither `none`, `znf:<skill>`, `<repo>-conventions` nor a skill of the target repo (`unknown-skill`,
+HIGH). A repo skill counts when `<repo>/.claude/skills/<name>/` exists and the repo's `CLAUDE.md`
+names it in a table row; `analyze` infers the repo from `docs/plans/<repo>/` or takes `--repo <path>`.
+Advisory.
 
 ## "Unknown skill" — the skill is not registered yet
 

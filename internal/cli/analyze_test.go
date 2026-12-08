@@ -105,3 +105,29 @@ func TestAnalyzeJSON_CleanAndValidUnderBothColorModes(t *testing.T) {
 		check(t, run(t))
 	})
 }
+
+// A plan under <ws>/docs/plans/<repo>/ resolves <ws>/repos/<repo>'s routed skills: no unknown-skill.
+func TestRunAnalyze_InfersRepoSkillsFromPlanPath(t *testing.T) {
+	ws := t.TempDir()
+	write := func(rel, body string) string {
+		p := filepath.Join(ws, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	write("repos/lumi-agent/CLAUDE.md", "| Touching | Skill |\n|---|---|\n| MA2 replay | `ma2-eval-replay` |\n")
+	write("repos/lumi-agent/.claude/skills/ma2-eval-replay/SKILL.md", "x")
+	spec := write("docs/specs/lumi-agent/s.md", "**FR-1.** X\n")
+	plan := write("docs/plans/lumi-agent/p.md", "### Task 1\n_Requirements: FR-1_\n_Skills: ma2-eval-replay_\n")
+	var out, errb bytes.Buffer
+	if err := runAnalyze(spec, plan, true, os.ReadFile, &out, &errb); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "unknown-skill") {
+		t.Fatalf("repo skill must resolve via inferred repo: %s", out.String())
+	}
+}

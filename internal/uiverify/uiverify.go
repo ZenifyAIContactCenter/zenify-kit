@@ -20,9 +20,11 @@ import (
 )
 
 // renderRe matches a path that renders UI: an extension known to be a
-// component/style file, or a directory segment that conventionally holds
-// screens/components. FR-2.1 — keep this exact pattern in sync with the brief.
-var renderRe = regexp.MustCompile(`\.(tsx|jsx|vue|svelte|css|scss|less)$|components?/|pages?/|views?/`)
+// component/style file, or a front-end file under a directory segment that
+// conventionally holds screens/components. The segment is anchored (a whole
+// directory name, so `svc_comment_review/` is not `view/`) and the file must be
+// front-end source (a `pages/x.py` is not UI). FR-2.1 — keep in sync with the brief.
+var renderRe = regexp.MustCompile(`\.(tsx|jsx|vue|svelte|css|scss|less)$|(^|/)(components?|pages?|views?)/.*\.(js|jsx|mjs|cjs|ts|tsx|vue|svelte|html?|hbs|ejs|pug|sass|css|scss|less)$`)
 
 // testFileRe matches a test file: it renders nothing a person sees, so it never
 // requires a UI verdict even when it sits under a UI directory or ends in .tsx.

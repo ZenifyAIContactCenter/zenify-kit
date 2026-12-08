@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -71,6 +72,7 @@ func TestReviewDerivesCriticalFromPaths(t *testing.T) {
 		"migration/20261101-add-index.js", "apps/auth/src/auth.service.ts", "app/services/iam/role.js",
 		"src/modules/permissions/permissions.service.ts", "app/migrations/001.js", "src/Tenant/x.go",
 		"app/middleware/permission.js", "src/modules/mcp/oauth/token.ts", "apps/auth/src/security/jwt.ts",
+		"alembic/versions/a28e7c1d4f90_add_col.py", "svc_qa/alembic/versions/abc.py", "alembic/env.py",
 	} {
 		if !re.MatchString(p) {
 			t.Errorf("%s must be a sensitive area", p)
@@ -85,4 +87,94 @@ func TestReviewDerivesCriticalFromPaths(t *testing.T) {
 			t.Errorf("%s must not be a sensitive area", p)
 		}
 	}
+}
+
+const lumiRiskPaths = `{
+  "auth": ["app/core/security.py", "app/main.py"],
+  "billing": [],
+  "migration": ["alembic/versions/**", "scripts/backfill_*", "svc_vector/app/scripts/migrate_*"],
+  "schema": ["app/models/**", "svc_comment_review/app/models.py", "web/[id]/**"],
+  "extra": ["after/bracket.py"]
+}`
+
+func runRiskPaths(t *testing.T, riskJSON string, paths ...string) string {
+	t.Helper()
+	dir, base := gitInit(t)
+	if riskJSON != "" {
+		if err := os.MkdirAll(filepath.Join(dir, ".github"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, dir, ".github/risk-paths.json", riskJSON)
+		gitCommitAll(t, dir)
+		base = strings.TrimSpace(gitOut(t, dir, "rev-parse", "HEAD"))
+	}
+	script, err := filepath.Abs(filepath.Join("assets", "znf", "skills", "review", "scripts", "risk-paths-match"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", append([]string{script, base}, paths...)...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("risk-paths-match: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// The repo's own `.github/risk-paths.json` (lumi-agent's shape) forces CRITICAL for its risky paths.
+func TestRiskPathsMatch(t *testing.T) {
+	for _, p := range []string{
+		"alembic/versions/abc.py", "app/models/user.py", "app/models/sub/y.py", "app/main.py",
+		"scripts/backfill_botfood.py", "svc_comment_review/app/models.py",
+		"web/[id]/page.py", "after/bracket.py", // a `]` inside a glob must not drop later globs
+	} {
+		if got := runRiskPaths(t, lumiRiskPaths, p); got != "1" {
+			t.Errorf("%s: got %s, want 1", p, got)
+		}
+	}
+	for _, p := range []string{
+		"svc_comment_review/app/x.py", "app/services/srv_chat/x.py", "app/main_other.py", "app/models.py",
+		"scripts/other.py", "xalembic/versions/a.py",
+	} {
+		if got := runRiskPaths(t, lumiRiskPaths, p); got != "0" {
+			t.Errorf("%s: got %s, want 0", p, got)
+		}
+	}
+}
+
+// No file at BASE, or a broken one, never forces CRITICAL (the built-in regex stays the floor).
+func TestRiskPathsMatchAbsentOrMalformedIsZero(t *testing.T) {
+	if got := runRiskPaths(t, "", "alembic/versions/abc.py"); got != "0" {
+		t.Errorf("no risk-paths.json: got %s, want 0", got)
+	}
+	if got := runRiskPaths(t, "{not json", "alembic/versions/abc.py"); got != "0" {
+		t.Errorf("malformed risk-paths.json: got %s, want 0", got)
+	}
+}
+
+// Step 1 of review must call the matcher after the built-in regex, and only when CRITICAL is still 0.
+func TestReviewStep1ReadsRiskPaths(t *testing.T) {
+	skill := syncedAsset(t, "skills/review/SKILL.md")
+	assertContainsAll(t, "review/SKILL.md", skill, []string{
+		`[ "$CRITICAL" = 1 ] || CRITICAL=$(bash`, "scripts/risk-paths-match", ".github/risk-paths.json",
+	})
+}
+
+// Python SQL must route to sql-data-safety, which must say it covers SQLAlchemy.
+func TestSQLRoutingCoversSQLAlchemy(t *testing.T) {
+	assertContainsAll(t, "skill-routing.md", syncedAsset(t, "skills/_shared/skill-routing.md"),
+		[]string{"sqlalchemy", "session.execute(", "op.execute(", "znf:sql-data-safety"})
+	assertContainsAll(t, "sql-data-safety/SKILL.md", syncedAsset(t, "skills/sql-data-safety/SKILL.md"),
+		[]string{"SQLAlchemy", "session.execute()"})
 }
