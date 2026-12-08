@@ -15,6 +15,7 @@ type World = {
   repos?: string[]
   gitThrows?: boolean
   gitCalls?: string[][]
+  symlinks?: string[]
 }
 
 const SKILL = (name: string, desc: string) => `---\nname: ${name}\ndescription: ${desc}\n---\nbody`
@@ -39,6 +40,7 @@ function engine(on: any, world: World) {
   on('ui.toast', () => ({ value: undefined }))
   on('fs.stat', (_: unknown, e: { path: string }) => {
     if (e.path === MARKER || (world.repos ?? []).some(r => e.path === `${WS}/repos/${r}`)) return { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } }
+    if (world.files?.[e.path] !== undefined) return { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: (world.symlinks ?? []).includes(e.path) } }
     return { deny: `ENOENT: no such file, stat '${e.path}'` }
   })
   on('fs.read', (_: unknown, e: { path: string }) => {
@@ -89,17 +91,24 @@ test('reposTouched finds repos in every form', () => {
   expect(reposTouched({ tool: 'Bash', command: 'git -C repos/a log && git -C repos/b log' })).toEqual(['a', 'b'])
   expect(reposTouched({ tool: 'Bash', command: 'ls myrepos/x docs/repos-notes' })).toEqual([])
   expect(reposTouched({ tool: 'Bash', command: 'ls', tool_use_id: 'repos/zzz' })).toEqual([])
+  // content of a Write/Edit or an Agent prompt is not a touch
+  expect(reposTouched({ tool: 'Write', file_path: '/w/docs/a.md', content: 'see repos/lumi' })).toEqual([])
+  expect(reposTouched({ tool: 'Agent', prompt: 'look at repos/lumi' })).toEqual([])
+  expect(reposTouched({ tool: 'Bash', command: 'ls repos/lumi.' })).toEqual(['lumi'])
 })
 
 test('isRepoRead is true only for a Read inside that repo', () => {
   expect(isRepoRead({ tool: 'Read', file_path: '/w/repos/lumi/app/main.py' }, 'lumi')).toBe(true)
   expect(isRepoRead({ tool: 'Read', file_path: '/w/repos/lumi2/app/main.py' }, 'lumi')).toBe(false)
   expect(isRepoRead({ tool: 'Bash' }, 'lumi')).toBe(false)
+  // a Read under .claude/ registers no skills, so it is not a natural load
+  expect(isRepoRead({ tool: 'Read', file_path: '/w/repos/lumi/.claude/skills/x/SKILL.md' }, 'lumi')).toBe(false)
 })
 
 test('parseSkill reads single-line and folded descriptions', () => {
   expect(parseSkill('---\nname: a\ndescription: one line\n---\nx', 'p')).toEqual({ name: 'a', description: 'one line', path: 'p' })
   expect(parseSkill('---\nname: b\ndescription: >\n  folded\n  text\nother: 1\n---\n', 'p')?.description).toBe('folded text')
+  expect(parseSkill('---\nname: c\ndescription: plain\n  continued\n---\n', 'p')?.description).toBe('plain continued')
   expect(parseSkill('no front matter', 'p')).toBeUndefined()
 })
 
@@ -196,4 +205,32 @@ test('a new session.start (compact, clear) injects again', async ($, on) => {
   expect(ctxOf(await $.tool.call({ tool: 'Bash', command: 'ls repos/lumi' } as any))).toHaveLength(1)
   await start($, clock)
   expect(ctxOf(await $.tool.call({ tool: 'Bash', command: 'ls repos/lumi' } as any))).toHaveLength(1)
+})
+
+test('a CLAUDE.md symlink in the working tree is never read; a leading-dash baseRef is ignored', async ($, on) => {
+  const world = lumi()
+  world.git = {}
+  world.files = { '/w/repos/lumi/.claude/worktree.json': '{"baseRef":"-Ofoo"}', '/w/repos/lumi/CLAUDE.md': 'SECRET VIA SYMLINK' }
+  world.symlinks = ['/w/repos/lumi/CLAUDE.md']
+  world.gitCalls = []
+  engine(on, world)
+  const clock = mock.clock(on)
+  await start($, clock)
+  const r: any = await $.tool.call({ tool: 'Bash', command: 'ls repos/lumi' } as any)
+  expect(ctxOf(r)).toHaveLength(0)
+  expect(world.gitCalls!.some(a => a.some(x => x.startsWith('-Ofoo')))).toBe(false)
+})
+
+test('at most 30 skills are fetched and the rest is counted', async ($, on) => {
+  const world = lumi()
+  const names = Array.from({ length: 40 }, (_, i) => `s${i}`)
+  world.git = { 'origin/staging:CLAUDE.md': 'md', 'origin/staging tree': names.map(n => `.claude/skills/${n}/SKILL.md\n`).join('') }
+  for (const n of names) world.git[`origin/staging:.claude/skills/${n}/SKILL.md`] = SKILL(n, 'd')
+  world.gitCalls = []
+  engine(on, world)
+  const clock = mock.clock(on)
+  await start($, clock)
+  const r: any = await $.tool.call({ tool: 'Bash', command: 'ls repos/lumi' } as any)
+  expect(ctxOf(r)[0]).toContain('… 10 more')
+  expect(world.gitCalls!.filter(a => a[3] === 'show' && a[4].includes('SKILL.md'))).toHaveLength(30)
 })

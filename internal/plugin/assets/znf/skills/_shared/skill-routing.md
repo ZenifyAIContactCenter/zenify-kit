@@ -18,7 +18,7 @@ Pick every row whose signal appears in the task's files or diff. Several rows ma
 | React **web** component, hook, form or route (`.tsx`/`.jsx` in a Vite/browser app, `useState`, `useQuery`, a form schema) | `znf:react-patterns` |
 | React Native app code: a repo with a `react-native` dependency and `ios/` `android/` folders (`StyleSheet.create`, `NativeModules`, a permission request, a native module) | `znf:react-native-patterns` |
 | Any edit inside repo X that has `X/.claude/skills/<x>-conventions/` | `<x>-conventions` (e.g. `be-conventions`) |
-| Repo X's `CLAUDE.md` has a skill routing table (task kind → `X/.claude/skills/<name>/`) | every skill that table maps to the task, written `repo:<name>` (e.g. `repo:chat-node-prompt-config`); not only `<x>-conventions` — lumi has none |
+| Repo X's `CLAUDE.md` has a skill routing table (task kind → `X/.claude/skills/<name>/`) | every skill that table maps to the task, written `repo:<name>` (kebab-case, e.g. `repo:chat-node-prompt-config`); not only `<x>-conventions` — lumi has none |
 | None of the above (Go, shell, docs, config, kit assets) | `none` |
 
 Write the result as one bullet in the task's Interfaces block, under `_Requirements:`:
@@ -42,7 +42,7 @@ not count). So, in order:
 0. A `repo:<name>` entry is invoked as `<name>` (drop the `repo:` prefix).
 1. Read one real source file of the repo (its `package.json`, an entry point) — or `repos/<repo>/CLAUDE.md` itself,
    which also registers the repo's skills; `git show`/`git grep` do not.
-2. Invoke the skill. Still `Unknown skill` → Read `repos/<repo>/.claude/skills/<x>-conventions/SKILL.md`
+2. Invoke the skill. Still `Unknown skill` → Read `repos/<repo>/.claude/skills/<name>/SKILL.md`
    directly; its content is the guidance, the registration is only a shortcut.
 3. Record in the task report which skills were invoked, or "no skills routed" for `none`.
 

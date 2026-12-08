@@ -548,8 +548,9 @@ async function withRepoContext($: $, e: any, r: any): Promise<any> {
     const fresh = reposTouched(e).filter(repo => !repoSeen.has(`${e.agentId ?? 'main'}|${repo}`))
     if (fresh.length === 0) return r
     const ctx: string[] = []
+    // All keys before the first await: a parallel call of this agent must not inject the same repo twice.
+    for (const repo of fresh) repoSeen.add(`${e.agentId ?? 'main'}|${repo}`)
     for (const repo of fresh) {
-      repoSeen.add(`${e.agentId ?? 'main'}|${repo}`)
       // The harness loads the main loop's own Read of a repo file; nothing to add.
       if (!e.agentId && isRepoRead(e, repo)) continue
       const workspace = await findWorkspace($)

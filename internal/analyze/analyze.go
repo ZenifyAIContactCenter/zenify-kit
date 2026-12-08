@@ -191,7 +191,7 @@ func Analyze(specText, planText string) Result {
 				continue
 			}
 			r.add(Finding{Severity: High, Kind: "unknown-skill", ID: s, Location: b.title,
-				Message: "skill name is neither none, znf:<skill> <repo>-conventions nor repo:<skill>"})
+				Message: "skill name is neither none, znf:<skill>, <repo>-conventions nor repo:<skill>"})
 		}
 	}
 	// --- dangling ref (HIGH): plan cites an FR the spec never declares ---
