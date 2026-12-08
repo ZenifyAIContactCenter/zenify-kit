@@ -23,7 +23,7 @@ Stamp each check with its `fp`; step 7 needs all current.
 
 1. **Scope**: list the changed areas from the changed files.
 
-2. **Static checks**: per changed area run lint and build/typecheck, reporting the real output — no pass without it. **Never assume `npm`**: `pm run lint`/`build`. Then `zenify rules lint ~/.zenify/knowledge/.config/rules` (kit repo: `zenify rules lint --include-go` too).
+2. **Static checks**: per changed area run lint and build/typecheck, reporting the real output — no pass without it. **Never `npm`**: `pm run lint`/`build`. **Python repo**: no `pm`, `references/python-static.md`. Then `zenify rules lint ~/.zenify/knowledge/.config/rules` (kit repo: `zenify rules lint --include-go` too).
 
 3. **Contract gate**: anything shared touched (collection, endpoint, queue, pub/sub channel) → run the project's contract gate and report the repos it found. Never judge a change "local".
 
@@ -100,13 +100,13 @@ Then push, `zenify docs sync` (fails open).
 
 ## References
 
-- `references/gate-evidence.md` — board template.
+- `references/gate-evidence.md`
 - `references/ui-verification-notes.md` — verifier stalls or logs out.
 - `references/false-green-and-data.md`
 - `references/ship-pack-rationale.md`
 - `references/pr-message-language.md`
 - `references/stacked-ship.md`
-- `references/autonomous-ui.md` — step 4 under `ZNF_AUTONOMOUS=1`.
 - `references/github-issues.md`
 - `references/test-scope.md`
 - `references/project-review.md`
+- `references/autonomous-ui.md`

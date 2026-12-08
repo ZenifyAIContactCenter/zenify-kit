@@ -32,7 +32,9 @@ SHARED=$({ git diff "$BASE" -- ':(exclude)*.json' ':(exclude)*.md' ':(exclude)*.
 # Only a caller's CRITICAL=1 overrides it; any other value is re-derived.
 [ "${CRITICAL:-}" = 1 ] || CRITICAL=$({ git -c core.quotePath=false diff --no-renames --name-only "$BASE"; printf '%s\n' "$NEW"; } \
   | grep -vE '\.(md|json|lock|snap)$' \
-  | rg -qi '(^|/)(auth|iam|oauth|security|permissions?|tenants?|migrations?)(/|\.[^/]*$|$)' && echo 1 || echo 0)
+  | rg -qi '(^|/)(auth|iam|oauth|security|permissions?|tenants?|migrations?)(/|\.[^/]*$|$)|(^|/)alembic/' && echo 1 || echo 0)
+# Or a path matching the repo's `.github/risk-paths.json` (read at BASE).
+[ "$CRITICAL" = 1 ] || CRITICAL=$(bash "${ZENIFY_HOME:-$HOME/.zenify}/plugin-marketplace/plugins/znf/skills/review/scripts/risk-paths-match" "$BASE")
 ```
 
 ## Step 1b — PRE mechanical-gate (short-circuit)
@@ -43,7 +45,7 @@ echo "$GATE"   # {"verdict":"pass|block","findings":[...]}
 ```
 
 `STATIC_OK=1` when **ship** calls (build/lint passed); standalone `/review` leaves `0` so the gate
-runs them.
+runs them. `STATIC_OK=1` never skips the Python layer (compileall, ruff).
 
 - `verdict=block` (build/lint fail, conflict-marker) → **STOP**: gate `findings` into the report,
   `shippable:false`, print the reason, do NOT dispatch REVIEW.

@@ -8,6 +8,7 @@ package analyze
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -94,7 +95,11 @@ func topLevel(id string) string {
 	return id
 }
 
-func Analyze(specText, planText string) Result {
+// Analyze is AnalyzeWith without repo skills.
+func Analyze(specText, planText string) Result { return AnalyzeWith(specText, planText, nil) }
+
+// AnalyzeWith also accepts each name in repoSkills (see RepoSkills) as a routed skill.
+func AnalyzeWith(specText, planText string, repoSkills []string) Result {
 	r := Result{
 		Coverage:       map[string][]string{},
 		SeverityCounts: map[string]int{},
@@ -187,7 +192,7 @@ func Analyze(specText, planText string) Result {
 			continue
 		}
 		for _, s := range b.skills {
-			if s == "none" || skillNameRe.MatchString(s) {
+			if s == "none" || skillNameRe.MatchString(s) || slices.Contains(repoSkills, s) {
 				continue
 			}
 			r.add(Finding{Severity: High, Kind: "unknown-skill", ID: s, Location: b.title,
