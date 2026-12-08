@@ -18,17 +18,19 @@ Pick every row whose signal appears in the task's files or diff. Several rows ma
 | React **web** component, hook, form or route (`.tsx`/`.jsx` in a Vite/browser app, `useState`, `useQuery`, a form schema) | `znf:react-patterns` |
 | React Native app code: a repo with a `react-native` dependency and `ios/` `android/` folders (`StyleSheet.create`, `NativeModules`, a permission request, a native module) | `znf:react-native-patterns` |
 | Any edit inside repo X that has `X/.claude/skills/<x>-conventions/` | `<x>-conventions` (e.g. `be-conventions`) |
+| Repo X's `CLAUDE.md` has a skill routing table (task kind → `X/.claude/skills/<name>/`) | every skill that table maps to the task, written `repo:<name>` (kebab-case, e.g. `repo:search-tuning`); not only `<x>-conventions` |
 | None of the above (Go, shell, docs, config, kit assets) | `none` |
 
 Write the result as one bullet in the task's Interfaces block, under `_Requirements:`:
 
 ```
 - `_Skills: znf:mongo-data-safety, be-conventions_`
+- `_Skills: repo:search-tuning_`
 - `_Skills: none_`
 ```
 
 `zenify analyze` flags a task with no `_Skills:` line (`missing-skills`, HIGH) and a value that is
-neither `none`, `znf:<skill>` nor `<repo>-conventions` (`unknown-skill`, HIGH). Advisory.
+neither `none`, `znf:<skill>`, `<repo>-conventions` nor `repo:<skill>` (`unknown-skill`, HIGH). Advisory.
 
 ## "Unknown skill" — the skill is not registered yet
 
@@ -37,8 +39,10 @@ in the repo and registers lazily: the harness discovers `repos/<repo>/.claude/sk
 first Read or Edit of a **project file** under that repo (a Read of a path under `.claude/` does
 not count). So, in order:
 
-1. Read one real source file of the repo (its `package.json`, an entry point).
-2. Invoke the skill. Still `Unknown skill` → Read `repos/<repo>/.claude/skills/<x>-conventions/SKILL.md`
+0. A `repo:<name>` entry is invoked as `<name>` (drop the `repo:` prefix).
+1. Read one real source file of the repo (its `package.json`, an entry point) — or `repos/<repo>/CLAUDE.md` itself,
+   which also registers the repo's skills; `git show`/`git grep` do not.
+2. Invoke the skill. Still `Unknown skill` → Read `repos/<repo>/.claude/skills/<name>/SKILL.md`
    directly; its content is the guidance, the registration is only a shortcut.
 3. Record in the task report which skills were invoked, or "no skills routed" for `none`.
 
