@@ -128,7 +128,8 @@ export async function repoContext($: $, workspace: string, repo: string): Promis
   let tree: string | undefined
   for (const cand of baseRef ? [baseRef, 'HEAD'] : ['HEAD']) {
     ;[tree, claudeMd] = await Promise.all([git($, dir, ['ls-tree', '-r', '--name-only', cand, '.claude/skills']), git($, dir, ['show', `${cand}:CLAUDE.md`])])
-    if (tree !== undefined || claudeMd !== undefined) {
+    // An empty tree with no CLAUDE.md at this ref says nothing: try the next candidate (HEAD).
+    if (claudeMd !== undefined || (tree !== undefined && tree.trim() !== '')) {
       ref = cand
       break
     }
