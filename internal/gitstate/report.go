@@ -63,7 +63,7 @@ func Report(states []RepoState, mode Mode) string {
 		b.WriteString("Clean but parked on a task branch: " + strings.Join(parked, " ") + "\n")
 	}
 	if len(stale) > 0 {
-		b.WriteString("Local base branch behind remote (since last fetch — re-fetch, and read origin/<base>, NOT the working tree, when grounding):\n" + strings.Join(stale, "\n") + "\n")
+		b.WriteString("Local base branch behind remote (since last fetch — re-fetch, and read origin/<base>, NOT the working tree, when grounding; before the first `git show`/`git grep` into a repo, Read its repos/<repo>/CLAUDE.md with the Read tool — that loads its path rules and registers its repo skills):\n" + strings.Join(stale, "\n") + "\n")
 	}
 	if len(dirty) > 0 || len(parked) > 0 {
 		b.WriteString("Rule #8: a NEW task starting in one of those repos needs `wt new`, not `checkout -b`.\n")
