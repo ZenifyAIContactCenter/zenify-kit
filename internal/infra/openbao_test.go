@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -187,5 +189,78 @@ func TestBaoExecTokenOnStdin(t *testing.T) {
 	}
 	if strings.Contains(r.calls[0].line(), "BAO_TOKEN") {
 		t.Fatalf("BAO_TOKEN set without a token: %q", r.calls[0].line())
+	}
+}
+
+// cancelAwareRunner fails a call whose ctx is done, as exec.CommandContext does.
+type cancelAwareRunner struct{ *fakeRunner }
+
+func (c cancelAwareRunner) Run(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return c.fakeRunner.Run(ctx, stdin, name, args...)
+}
+
+// Business rule: a Ctrl-C right after init must not lose the root token —
+// the Secret save runs even though the run was canceled.
+func TestEnsureOpenBaoCanceledAfterInitStillSavesSecret(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	o := &openBaoFake{sealed: true, mounts: mountsBare, auths: authsTokenOnly}
+	r := &fakeRunner{respond: func(c call) ([]byte, error) {
+		if strings.Contains(c.args[len(c.args)-1], "bao operator init") {
+			cancel() // Ctrl-C lands while init returns
+		}
+		return o.respond(c)
+	}}
+	if _, err := EnsureOpenBao(ctx, cancelAwareRunner{r}); err == nil {
+		t.Fatal("want the cancel to surface after the save")
+	}
+	if !o.secret {
+		t.Fatalf("Secret %s not saved after cancel: %v", OpenBaoRootSecret, r.calls)
+	}
+}
+
+// Business rule: the server may still be starting (connection refused) when
+// the pod is Running; status is retried before up fails.
+func TestEnsureOpenBaoStatusRetriesWhileStarting(t *testing.T) {
+	old := baoStatusRetry
+	baoStatusRetry = time.Millisecond
+	defer func() { baoStatusRetry = old }()
+	o := &openBaoFake{initialized: true, secret: true, mounts: mountsWithEnv, auths: authsWithK8s}
+	fails := 0
+	r := &fakeRunner{respond: func(c call) ([]byte, error) {
+		if strings.Contains(c.args[len(c.args)-1], "bao status") && fails < 2 {
+			fails++
+			return nil, exitErr(1)
+		}
+		return o.respond(c)
+	}}
+	if _, err := EnsureOpenBao(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count("bao status"); n != 3 {
+		t.Errorf("status ran %d times, want 3", n)
+	}
+}
+
+// Business rule: a server that never answers fails up with the last error.
+func TestEnsureOpenBaoStatusGivesUp(t *testing.T) {
+	old := baoStatusRetry
+	baoStatusRetry = time.Millisecond
+	defer func() { baoStatusRetry = old }()
+	r := &fakeRunner{respond: func(c call) ([]byte, error) {
+		if strings.Contains(c.args[len(c.args)-1], "bao status") {
+			return nil, exitErr(1)
+		}
+		return nil, nil
+	}}
+	_, err := EnsureOpenBao(context.Background(), r)
+	if err == nil || !strings.Contains(err.Error(), "openbao status") {
+		t.Fatalf("err = %v", err)
+	}
+	if n := r.count("bao status"); n != baoStatusAttempts {
+		t.Errorf("status ran %d times, want %d", n, baoStatusAttempts)
 	}
 }

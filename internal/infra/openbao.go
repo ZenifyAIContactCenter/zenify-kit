@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // baoSealedExit is the exit code of `bao status` for a sealed server: its
@@ -34,10 +35,30 @@ type baoStatus struct {
 	Sealed      bool `json:"sealed"`
 }
 
+// baoStatusAttempts and baoStatusRetry bound how long readBaoStatus waits for
+// a server that is still starting (about 30s; tests shorten the interval).
+const baoStatusAttempts = 15
+
+var baoStatusRetry = 2 * time.Second
+
+// readBaoStatus reads `bao status`, retrying failures other than "sealed"
+// (connection refused while the server starts) before giving up.
 func readBaoStatus(ctx context.Context, r Runner) (baoStatus, error) {
-	out, err := baoExec(ctx, r, nil, "bao status -format=json")
-	if err != nil && exitCode(err) != baoSealedExit {
-		return baoStatus{}, fmt.Errorf("openbao status: %w", err)
+	var out []byte
+	var err error
+	for i := range baoStatusAttempts {
+		if out, err = baoExec(ctx, r, nil, "bao status -format=json"); err == nil || exitCode(err) == baoSealedExit {
+			break
+		}
+		if i == baoStatusAttempts-1 {
+			return baoStatus{}, fmt.Errorf("openbao status: %w", err)
+		}
+		report(ctx, "waiting openbao server: %v", err)
+		select {
+		case <-ctx.Done():
+			return baoStatus{}, fmt.Errorf("openbao status: %w", errors.Join(err, ctx.Err()))
+		case <-time.After(baoStatusRetry):
+		}
 	}
 	var s baoStatus
 	if jerr := json.Unmarshal(out, &s); jerr != nil {
@@ -99,7 +120,8 @@ func initOpenBao(ctx context.Context, r Runner) error {
 	if res.RootToken == "" || len(res.RecoveryKeys) == 0 {
 		return errors.New("openbao is initialized but its init output has no root token or recovery key (the token is lost; reset with zenify infra down --apply)")
 	}
-	if err := saveRootSecret(ctx, r, res.RootToken, res.RecoveryKeys[0]); err != nil {
+	// a Ctrl-C now would leave OpenBao initialized with its token nowhere: save regardless
+	if err := saveRootSecret(context.WithoutCancel(ctx), r, res.RootToken, res.RecoveryKeys[0]); err != nil {
 		msg := strings.ReplaceAll(strings.ReplaceAll(err.Error(), res.RootToken, "***"), res.RecoveryKeys[0], "***")
 		return fmt.Errorf("openbao is initialized but saving its root token to secret %s/%s failed (the token is lost; reset with zenify infra down --apply): %s",
 			PlatformNamespace, OpenBaoRootSecret, msg)
