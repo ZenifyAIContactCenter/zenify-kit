@@ -55,12 +55,20 @@ func TestRepoRoot(t *testing.T) {
 	}
 }
 
+// Non-ASCII file names, spelled with escapes: langgate flags a literal
+// diacritic in Go source. The test needs them because git quotes such names
+// unless asked for NUL-separated output.
+const (
+	accentedDir  = "\u00fcn\u00ef/c\u00f6d\u00e9.py"
+	accentedFile = "\u00fcn\u00ef.py"
+)
+
 func TestListFiles(t *testing.T) {
 	dir := newRepo(t)
 	put(t, dir, ".gitignore", "ignored/\n")
 	put(t, dir, "tracked.py", "x")
 	put(t, dir, "gone.py", "x")
-	put(t, dir, "ünï/cödé.py", "x")
+	put(t, dir, accentedDir, "x")
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-q", "-m", "base")
 	put(t, dir, "new/untracked.py", "x")
@@ -72,7 +80,7 @@ func TestListFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ".gitignore,new/untracked.py,tracked.py,ünï/cödé.py"
+	want := ".gitignore,new/untracked.py,tracked.py," + accentedDir
 	if strings.Join(got, ",") != want {
 		t.Errorf("ListFiles = %v, want %s", got, want)
 	}
@@ -90,7 +98,7 @@ func TestChangedFiles(t *testing.T) {
 	put(t, dir, "keep.py", "changed")
 	git(t, dir, "mv", "old/name.py", "new_name.py")
 	git(t, dir, "rm", "-q", "del.py")
-	put(t, dir, "ünï.py", "x")
+	put(t, dir, accentedFile, "x")
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-q", "-m", "work")
 	// A commit on the base after the branch point must not show up.
@@ -104,7 +112,7 @@ func TestChangedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "del.py,keep.py,new_name.py,old/name.py,ünï.py"
+	want := "del.py,keep.py,new_name.py,old/name.py," + accentedFile
 	if strings.Join(got, ",") != want {
 		t.Errorf("ChangedFiles = %v, want %s", got, want)
 	}
