@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -142,8 +144,9 @@ func SeedAppName(w Workspace, slug string) string {
 }
 
 // appValues returns the values the kit owns for app a: for the seed app its
-// slug, domain and seed.tag; for an app with an image its image.tag and the
-// ingress hosts lists; nothing for a datastore.
+// slug, domain and seed.tag; for an app with an image its image.tag, the
+// ingress hosts lists and its podAnnotations (config revision, plus the
+// OpenBao injector ones for a repo in InjectRepos); nothing for a datastore.
 func appValues(w Workspace, a WorkspaceApp, slug, domain, configRev string, images map[string]string, kept map[string]string) (map[string]any, error) {
 	if a.Seed {
 		tag := images[w.Seed.Repo]
@@ -163,9 +166,16 @@ func appValues(w Workspace, a WorkspaceApp, slug, domain, configRev string, imag
 		return nil, fmt.Errorf("no image tag for %s", a.Repo)
 	}
 	v := map[string]any{"image": map[string]any{"tag": tag}}
+	ann := map[string]any{}
 	if configRev != "" {
 		// a new helm commit changes the pod template, so the pods roll with their config
-		v["podAnnotations"] = map[string]any{ConfigRevisionAnnotation: configRev}
+		ann[ConfigRevisionAnnotation] = configRev
+	}
+	if slices.Contains(InjectRepos, a.Repo) {
+		maps.Copy(ann, injectorAnnotations(slug, a.Repo))
+	}
+	if len(ann) > 0 {
+		v["podAnnotations"] = ann
 	}
 	for _, in := range a.Ingress {
 		hosts := []any{map[string]any{
@@ -177,6 +187,23 @@ func appValues(w Workspace, a WorkspaceApp, slug, domain, configRev string, imag
 		}
 	}
 	return v, nil
+}
+
+// injectorAnnotations make the OpenBao agent injector render KV
+// env/<slug>/<repo> as K=V lines into /vault/secrets/.env in an init
+// container (no sidecar), logged in with role env-<slug>.
+func injectorAnnotations(slug, repo string) map[string]any {
+	secret := "env/data/" + slug + "/" + repo
+	return map[string]any{
+		"vault.hashicorp.com/agent-inject":            "true",
+		"vault.hashicorp.com/agent-pre-populate-only": "true",
+		"vault.hashicorp.com/role":                    EnvAppName(slug),
+		"vault.hashicorp.com/service":                 OpenBaoAddr,
+		"vault.hashicorp.com/agent-inject-secret-env": secret,
+		"vault.hashicorp.com/agent-inject-file-env":   ".env",
+		"vault.hashicorp.com/agent-inject-template-env": `{{ with secret "` + secret + `" }}{{ range $k, $v := .Data.data }}{{ $k }}={{ $v }}
+{{ end }}{{ end }}`,
+	}
 }
 
 // RenderEnvApp renders the root Application env-<slug> (charts/app-of-apps

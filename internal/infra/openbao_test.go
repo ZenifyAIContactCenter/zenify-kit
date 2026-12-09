@@ -264,3 +264,165 @@ func TestEnsureOpenBaoStatusGivesUp(t *testing.T) {
 		t.Errorf("status ran %d times, want %d", n, baoStatusAttempts)
 	}
 }
+
+// envBaoFake simulates the OpenBao state of one env: its KV keys, role and
+// policy. A missing path answers exit 3, the code baoOrAbsent maps
+// bao's "No value found" to.
+type envBaoFake struct {
+	noPod        bool
+	keys         []string // KV keys under env/<slug>/
+	role, policy bool
+	readErr      error // failure of kv metadata get / kv list other than absent
+}
+
+func (o *envBaoFake) respond(c call) ([]byte, error) {
+	line := c.line()
+	script := c.args[len(c.args)-1]
+	switch {
+	case strings.Contains(line, " get pod "+OpenBaoPod):
+		if o.noPod {
+			return nil, nil
+		}
+		return []byte("pod/" + OpenBaoPod + "\n"), nil
+	case strings.Contains(line, " get secret "+OpenBaoRootSecret):
+		enc := base64.StdEncoding.EncodeToString
+		return []byte(`{"data":{"root-token":"` + enc([]byte(fakeRootToken)) + `"}}`), nil
+	case strings.Contains(script, "bao kv metadata get"), strings.Contains(script, "bao kv list"):
+		if o.readErr != nil {
+			return nil, o.readErr
+		}
+		if strings.Contains(script, "bao kv list") {
+			if len(o.keys) == 0 {
+				return nil, exitErr(3)
+			}
+			return []byte("Keys\n----\n" + strings.Join(o.keys, "\n") + "\n"), nil
+		}
+		for _, k := range o.keys {
+			if strings.Contains(script, "/"+k+" ") || strings.HasSuffix(script, "/"+k) {
+				return []byte("{}"), nil
+			}
+		}
+		return nil, exitErr(3)
+	case strings.Contains(script, "bao kv put"):
+		o.keys = append(o.keys, "put")
+	case strings.Contains(script, "bao kv metadata delete"):
+		o.keys = o.keys[1:]
+	case strings.Contains(script, "bao policy write"):
+		o.policy = true
+	case strings.Contains(script, "bao write auth/kubernetes/role/"):
+		o.role = true
+	case strings.Contains(script, "bao delete auth/kubernetes/role/"):
+		o.role = false // bao deletes are idempotent: a missing role is a success
+	case strings.Contains(script, "bao policy delete"):
+		o.policy = false
+	}
+	return nil, nil
+}
+
+func noTokenInArgv(t *testing.T, r *fakeRunner) {
+	t.Helper()
+	for _, c := range r.calls {
+		if strings.Contains(c.line(), fakeRootToken) {
+			t.Fatalf("token in argv: %s", c.line())
+		}
+	}
+}
+
+// Business rule (FR-12.2, SC-27): env x gets a policy reading only its own
+// KV subtree, a role bound to namespace env-x, and a placeholder KV per
+// injected repo so the injector has something to render.
+func TestEnsureEnvBaoCreatesPolicyRoleAndPlaceholder(t *testing.T) {
+	o := &envBaoFake{}
+	r := &fakeRunner{respond: o.respond}
+	if err := EnsureEnvBao(context.Background(), r, "x", []string{"contact-center-be"}); err != nil {
+		t.Fatal(err)
+	}
+	noTokenInArgv(t, r)
+	if r.count(`path "env/data/x/*" { capabilities = ["read"] }`) != 1 || r.count("bao policy write env-x -") != 1 {
+		t.Errorf("policy not written: %v", r.calls)
+	}
+	if r.count("bao write auth/kubernetes/role/env-x bound_service_account_names='*' bound_service_account_namespaces=env-x policies=env-x ttl=1h") != 1 {
+		t.Errorf("role not written: %v", r.calls)
+	}
+	if n := r.count("bao kv put env/x/contact-center-be ZNF_ENV=x"); n != 1 {
+		t.Errorf("placeholder put %d times: %v", n, r.calls)
+	}
+}
+
+// Business rule (SC-42): values a developer put in the env KV survive every
+// later up/deploy: an existing KV is never written.
+func TestEnsureEnvBaoKeepsExistingKV(t *testing.T) {
+	o := &envBaoFake{keys: []string{"contact-center-be"}}
+	r := &fakeRunner{respond: o.respond}
+	if err := EnsureEnvBao(context.Background(), r, "x", []string{"contact-center-be"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count("bao kv put"); n != 0 {
+		t.Errorf("kv put ran %d times on an existing KV: %v", n, r.calls)
+	}
+}
+
+// Business rule (SC-42): a KV read that fails for another reason than
+// "absent" must stop, never fall through to a put over real values.
+func TestEnsureEnvBaoReadErrorNeverPuts(t *testing.T) {
+	o := &envBaoFake{readErr: exitErr(2)}
+	r := &fakeRunner{respond: o.respond}
+	if err := EnsureEnvBao(context.Background(), r, "x", []string{"contact-center-be"}); err == nil {
+		t.Fatal("want the read error")
+	}
+	if n := r.count("bao kv put"); n != 0 {
+		t.Errorf("kv put ran after a read error: %v", r.calls)
+	}
+}
+
+// Business rule (FR-12.7): rm leaves nothing of the env in OpenBao.
+func TestRemoveEnvBaoDeletesEverything(t *testing.T) {
+	o := &envBaoFake{keys: []string{"contact-center-be", "other-repo"}, role: true, policy: true}
+	r := &fakeRunner{respond: o.respond}
+	if err := RemoveEnvBao(context.Background(), r, "x"); err != nil {
+		t.Fatal(err)
+	}
+	noTokenInArgv(t, r)
+	for _, want := range []string{"bao kv metadata delete env/x/contact-center-be", "bao kv metadata delete env/x/other-repo",
+		"bao delete auth/kubernetes/role/env-x", "bao policy delete env-x"} {
+		if r.count(want) != 1 {
+			t.Errorf("missing %q: %v", want, r.calls)
+		}
+	}
+	if o.role || o.policy || len(o.keys) != 0 {
+		t.Errorf("left behind: %+v", o)
+	}
+}
+
+// Business rule: rm reruns after a half-done rm; what is already gone is not an error.
+func TestRemoveEnvBaoAlreadyGoneIsOK(t *testing.T) {
+	o := &envBaoFake{}
+	r := &fakeRunner{respond: o.respond}
+	if err := RemoveEnvBao(context.Background(), r, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if r.count("bao kv metadata delete") != 0 {
+		t.Errorf("deleted a KV that is not there: %v", r.calls)
+	}
+}
+
+// Business rule: a cluster without OpenBao (set up by an older kit) has no
+// env secrets to remove; rm still works.
+func TestRemoveEnvBaoWithoutOpenBaoIsOK(t *testing.T) {
+	o := &envBaoFake{noPod: true}
+	r := &fakeRunner{respond: o.respond}
+	if err := RemoveEnvBao(context.Background(), r, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if r.count(" exec ") != 0 {
+		t.Errorf("exec without an OpenBao pod: %v", r.calls)
+	}
+}
+
+// Business rule: a list failure other than "absent" stops rm loudly.
+func TestRemoveEnvBaoListErrorFails(t *testing.T) {
+	o := &envBaoFake{readErr: exitErr(2)}
+	if err := RemoveEnvBao(context.Background(), &fakeRunner{respond: o.respond}, "x"); err == nil {
+		t.Fatal("want the list error")
+	}
+}

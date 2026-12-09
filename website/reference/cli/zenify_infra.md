@@ -58,7 +58,7 @@ zenify infra status --local --json
 - [zenify infra down](./zenify_infra_down): Gỡ các env và platform khỏi devbox k3s cục bộ; `--purge` gỡ luôn k3s, CA và DNS.
 - [zenify infra logs](./zenify_infra_logs): Xem log của một svc trong env (mặc định env của worktree hiện tại, ngoài worktree là `base`).
 - [zenify infra ls](./zenify_infra_ls): Liệt kê các env trên devbox k3s cục bộ kèm profile, trạng thái sync/health, URL web và env mồ côi.
-- [zenify infra rm](./zenify_infra_rm): Xoá một env (Application, namespace và volume); `--orphans` xoá mọi env không còn worktree. Mặc định chỉ preview.
+- [zenify infra rm](./zenify_infra_rm): Xoá một env (Application, namespace, volume và secret OpenBao); `--orphans` xoá mọi env không còn worktree. Mặc định chỉ preview.
 - [zenify infra show](./zenify_infra_show): In thông tin để dùng env trên devbox k3s cục bộ: domain, file CA, URL, repo, image tag của từng app, tài khoản seed và cách vào cluster.
 - [zenify infra status](./zenify_infra_status): In trạng thái devbox k3s cục bộ: k3s, ArgoCD, platform, các env, DNS và CA.
 - [zenify infra target](./zenify_infra_target): Quyết định agent verify trên env local của devbox hay trên dev server ở host, theo feature `infra`, `state.json` và sức khoẻ platform.

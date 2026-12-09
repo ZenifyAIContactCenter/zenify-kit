@@ -206,7 +206,7 @@ func (d infraDeps) deploy(ctx context.Context, out, errW io.Writer, o deployOpts
 			fmt.Fprintf(errW, "warning: close run log: %v\n", cerr)
 		}
 	}()
-	steps := []string{"target", "env", "scan", "ca", "env-ca", "env-phase-1", "env-phase-2"}
+	steps := []string{"target", "env", "scan", "ca", "env-ca", "env-openbao", "env-phase-1", "env-phase-2"}
 	v := newStepView(out, "zenify infra deploy", deployResume(slug, o), steps, o.verbose, logFile, logPath)
 
 	var unlock func() error
@@ -666,7 +666,7 @@ func (d infraDeps) rmCmd() *cobra.Command {
 	var local, apply, orphans bool
 	cmd := &cobra.Command{
 		Use:   "rm [slug]",
-		Short: "Xoá env (application + namespace + volume); --orphans xoá các env không còn worktree", //znf:allow-lang
+		Short: "Xoá env (application + namespace + volume + secret OpenBao); --orphans xoá các env không còn worktree", //znf:allow-lang
 		Args: func(cmd *cobra.Command, args []string) error {
 			check := cobra.ExactArgs(1)
 			if orphans {
@@ -751,7 +751,7 @@ func (d infraDeps) runRm(ctx context.Context, out io.Writer, slug string, orphan
 		case !apply && !hasApp:
 			fmt.Fprintf(out, "no env %s\n", s)
 		case !apply:
-			fmt.Fprintf(out, "would delete application %s and namespace %s (and its volumes); rerun with --apply\n", name, ns)
+			fmt.Fprintf(out, "would delete application %s and namespace %s (and its volumes) and its openbao policy, role and kv env/%s/; rerun with --apply\n", name, ns, s)
 		default:
 			if hasApp {
 				if err := d.deleteApp(ctx, d.runner, name, true); err != nil {
@@ -760,6 +760,9 @@ func (d infraDeps) runRm(ctx context.Context, out io.Writer, slug string, orphan
 			}
 			// Also clears a namespace left behind by an earlier rm that stopped half way.
 			if err := d.deleteNamespace(ctx, d.runner, ns); err != nil {
+				return failStep("rm "+s, err)
+			}
+			if err := d.removeEnvBao(ctx, d.runner, s); err != nil {
 				return failStep("rm "+s, err)
 			}
 			if err := infra.RemoveEnvAccounts(home, s); err != nil {

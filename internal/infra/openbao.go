@@ -212,3 +212,124 @@ func enableOpenBaoMounts(ctx context.Context, r Runner, token []byte) (changed b
 	}
 	return changed, nil
 }
+
+// InjectRepos are the repos whose pods get their .env from OpenBao
+// (env/<slug>/<repo>, rendered by the injector into /vault/secrets/.env).
+var InjectRepos = []string{"contact-center-be"}
+
+// OpenBaoAddr is the in-cluster address of the platform OpenBao.
+const OpenBaoAddr = "http://openbao." + PlatformNamespace + ".svc:8200"
+
+// baoAbsentExit is the exit code a baoOrAbsent script gives a missing path.
+const baoAbsentExit = 3
+
+// baoOrAbsent wraps a bao command so that "No value found" (a missing path,
+// which bao reports with exit 2 like any other failure) exits baoAbsentExit;
+// stdout passes through, other failures keep their stderr and exit code.
+func baoOrAbsent(cmd string) string {
+	return fmt.Sprintf(`{ e=$(%s 2>&1 1>&3 3>&-); rc=$?; } 3>&1; [ "$rc" -eq 0 ] && exit 0; `+
+		`case "$e" in *'No value found'*) exit %d;; esac; printf '%%s\n' "$e" >&2; exit "$rc"`, cmd, baoAbsentExit)
+}
+
+// envPolicy is policy env-<slug>: read only the env's own KV subtree.
+func envPolicy(slug string) string {
+	return fmt.Sprintf(`path "env/data/%s/*" { capabilities = ["read"] }`, slug)
+}
+
+// EnsureEnvBao writes policy and kubernetes role env-<slug> (any service
+// account of namespace env-<slug>), and for each repo a placeholder KV
+// env/<slug>/<repo> holding ZNF_ENV=<slug> when that KV does not exist yet;
+// an existing KV is never written, so values set by hand survive.
+func EnsureEnvBao(ctx context.Context, r Runner, slug string, repos []string) error {
+	if err := ValidSlug(slug); err != nil {
+		return fmt.Errorf("openbao env: %w", err)
+	}
+	token, err := readRootToken(ctx, r)
+	if err != nil {
+		return err
+	}
+	name := EnvAppName(slug)
+	writes := []string{
+		fmt.Sprintf(`printf '%%s\n' '%s' | bao policy write %s -`, envPolicy(slug), name),
+		fmt.Sprintf(`bao write auth/kubernetes/role/%s bound_service_account_names='*' bound_service_account_namespaces=%s policies=%s ttl=1h`,
+			name, EnvNamespace(slug), name),
+	}
+	for _, s := range writes {
+		if _, err := baoExec(ctx, r, token, s); err != nil {
+			return fmt.Errorf("openbao env %s: %s: %w", slug, s, err)
+		}
+	}
+	for _, repo := range repos {
+		path := "env/" + slug + "/" + repo
+		_, err := baoExec(ctx, r, token, baoOrAbsent("bao kv metadata get -format=json "+path))
+		if err == nil {
+			continue
+		}
+		if exitCode(err) != baoAbsentExit {
+			return fmt.Errorf("openbao env %s: read %s: %w", slug, path, err)
+		}
+		report(ctx, "creating openbao kv %s", path)
+		if _, err := baoExec(ctx, r, token, "bao kv put "+path+" ZNF_ENV="+slug); err != nil {
+			return fmt.Errorf("openbao env %s: put %s: %w", slug, path, err)
+		}
+	}
+	return nil
+}
+
+// RemoveEnvBao deletes every KV under env/<slug>/ (all versions and
+// metadata), then role and policy env-<slug>. Anything already gone is not
+// an error (bao deletes are idempotent), nor is a cluster without OpenBao.
+func RemoveEnvBao(ctx context.Context, r Runner, slug string) error {
+	if err := ValidSlug(slug); err != nil {
+		return fmt.Errorf("openbao env: %w", err)
+	}
+	pod, err := kubectl(ctx, r, nil, "-n", PlatformNamespace, "get", "pod", OpenBaoPod, "--ignore-not-found", "-o", "name")
+	if err != nil {
+		return fmt.Errorf("openbao env %s: get pod %s: %w", slug, OpenBaoPod, err)
+	}
+	if len(bytes.TrimSpace(pod)) == 0 {
+		report(ctx, "no openbao pod, nothing to remove for env %s", slug)
+		return nil
+	}
+	token, err := readRootToken(ctx, r)
+	if err != nil {
+		return err
+	}
+	var keys []string
+	out, err := baoExec(ctx, r, token, baoOrAbsent("bao kv list env/"+slug+"/"))
+	switch {
+	case err == nil:
+		keys = kvListKeys(out)
+	case exitCode(err) != baoAbsentExit:
+		return fmt.Errorf("openbao env %s: list env/%s/: %w", slug, slug, err)
+	}
+	name := EnvAppName(slug)
+	var deletes []string
+	for _, k := range keys {
+		deletes = append(deletes, "bao kv metadata delete env/"+slug+"/"+k)
+	}
+	deletes = append(deletes, "bao delete auth/kubernetes/role/"+name, "bao policy delete "+name)
+	for _, s := range deletes {
+		if _, err := baoExec(ctx, r, token, s); err != nil {
+			return fmt.Errorf("openbao env %s: %s: %w", slug, s, err)
+		}
+	}
+	return nil
+}
+
+// kvListKeys parses the table `bao kv list` prints: a "Keys" header, a
+// dashed rule, then one key per line.
+func kvListKeys(out []byte) []string {
+	var keys []string
+	rule := false
+	for _, l := range strings.Split(string(out), "\n") {
+		l = strings.TrimSpace(l)
+		switch {
+		case !rule:
+			rule = strings.HasPrefix(l, "---")
+		case l != "":
+			keys = append(keys, l)
+		}
+	}
+	return keys
+}

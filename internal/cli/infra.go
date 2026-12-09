@@ -65,6 +65,7 @@ type infraDeps struct {
 	syncApp        func(ctx context.Context, r infra.Runner, name string, timeout time.Duration) (string, error)
 	deployedTags   func(ctx context.Context, r infra.Runner, w infra.Workspace, slug string) (map[string]string, error)
 	applyEnvCA     func(ctx context.Context, r infra.Runner, slug string, pem []byte) error
+	ensureEnvBao   func(ctx context.Context, r infra.Runner, slug string, repos []string) error
 	saveState      func(home string, s *infra.State) error
 	// setFeature writes features.<key> into the overlay at overlayPath.
 	setFeature   func(overlayPath, key string, on bool) error
@@ -77,6 +78,7 @@ type infraDeps struct {
 	removeState     func(home string) error
 	deleteApp       func(ctx context.Context, r infra.Runner, name string, cascade bool) error
 	deleteNamespace func(ctx context.Context, r infra.Runner, ns string) error
+	removeEnvBao    func(ctx context.Context, r infra.Runner, slug string) error
 	k3sVersion      func(ctx context.Context, r infra.Runner) (string, error)
 	argoVersion     func(ctx context.Context, r infra.Runner) (string, error)
 	envApps         func(ctx context.Context, r infra.Runner) ([]string, error)
@@ -115,6 +117,7 @@ func defaultInfraDeps() infraDeps {
 		},
 		lock:            infra.LockHost,
 		applyEnvCA:      infra.ApplyEnvCA,
+		ensureEnvBao:    infra.EnsureEnvBao,
 		deployedTags:    infra.DeployedTags,
 		installK3s:      infra.InstallK3s,
 		installArgo:     infra.InstallArgo,
@@ -144,6 +147,7 @@ func defaultInfraDeps() infraDeps {
 		removeState:     infra.RemoveState,
 		deleteApp:       infra.DeleteApp,
 		deleteNamespace: infra.DeleteNamespace,
+		removeEnvBao:    infra.RemoveEnvBao,
 		livePlatform:    infra.LivePlatform,
 		k3sVersion:      infra.K3sInstalledVersion,
 		argoVersion:     infra.ArgoInstalledVersion,
@@ -433,7 +437,7 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 	for _, b := range w.Builds {
 		steps = append(steps, "build "+b.Image)
 	}
-	steps = append(steps, "env-ca", "env-phase-1", "env-phase-2", "state")
+	steps = append(steps, "env-ca", "env-openbao", "env-phase-1", "env-phase-2", "state")
 	v := newStepView(out, "zenify infra up", upResume(chartRef, profile, refs, only), steps, verbose, logFile, logPath)
 
 	var unlock func() error
@@ -920,14 +924,20 @@ func skippedLines(w infra.Workspace, skipped, keptKeys []string, tags map[string
 	return out
 }
 
-// applyEnv publishes the local CA into env slug's namespace, then brings the
-// env up in two phases: datastores + seed, then the apps. An env where any
+// applyEnv publishes the local CA into env slug's namespace, prepares its
+// OpenBao policy, role and KV, then brings the env up in two phases: datastores + seed, then the apps. An env where any
 // phase-2 app already exists skips phase 1: re-applying it would prune them.
 func (d infraDeps) applyEnv(ctx context.Context, v *stepView, w infra.Workspace, slug, domain, chartRef, profile string, images map[string]string, skip map[string]bool, kept map[string]string, caPEM []byte, prevRev string) (string, error) {
 	r := d.runner
 	root := infra.EnvAppName(slug)
 	if err := v.run(ctx, "env-ca", func(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{detail: infra.EnvNamespace(slug) + "/" + infra.EnvCAConfigMap + " applied"}, d.applyEnvCA(ctx, r, slug, caPEM)
+	}); err != nil {
+		return "", err
+	}
+	// before phase 2: the injected pods log in with role env-<slug> and read its KV
+	if err := v.run(ctx, "env-openbao", func(ctx context.Context) (stepOutcome, error) {
+		return stepOutcome{detail: "policy, role and kv " + infra.EnvAppName(slug) + " ready"}, d.ensureEnvBao(ctx, r, slug, infra.InjectRepos)
 	}); err != nil {
 		return "", err
 	}

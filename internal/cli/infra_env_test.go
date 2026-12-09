@@ -156,6 +156,10 @@ func TestInfraDeploy_SlugFromWorktree(t *testing.T) {
 	if indexOf(*f.steps, "env-ca x pem") < 0 {
 		t.Errorf("CA not published into env-x: %v", *f.steps)
 	}
+	// FR-12.2: the env's OpenBao role exists before its pods log in with it
+	if b, a := indexOf(*f.steps, "env-openbao x contact-center-be"), indexOf(*f.steps, "apply"); b < 0 || a < b {
+		t.Errorf("openbao env not prepared before apply: %v", *f.steps)
+	}
 }
 
 // Outside any worktree there is no env to guess: a bad argument, nothing touched.
@@ -591,11 +595,11 @@ func TestInfraRm_PreviewDeletesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "would delete application env-x and namespace env-x (and its volumes); rerun with --apply") {
+	if !strings.Contains(out, "would delete application env-x and namespace env-x (and its volumes) and its openbao policy, role and kv env/x/; rerun with --apply") {
 		t.Errorf("out = %q", out)
 	}
 	for _, s := range *f.steps {
-		if strings.HasPrefix(s, "delete") || s == "lock" {
+		if strings.HasPrefix(s, "delete") || strings.HasPrefix(s, "remove-env-bao") || s == "lock" {
 			t.Errorf("preview ran %q", s)
 		}
 	}
@@ -610,6 +614,10 @@ func TestInfraRm_ApplyDeletesAppThenNamespace(t *testing.T) {
 	a, n := indexOf(*f.steps, "delete-app env-x"), indexOf(*f.steps, "delete-ns env-x")
 	if l := indexOf(*f.steps, "lock"); a < 0 || n < a || l < 0 || l > a {
 		t.Errorf("steps = %v", *f.steps)
+	}
+	// FR-12.7: the env's OpenBao policy, role and KV go with it
+	if indexOf(*f.steps, "remove-env-bao x") < 0 {
+		t.Errorf("openbao not cleaned: %v", *f.steps)
 	}
 }
 
@@ -648,6 +656,20 @@ func TestInfraRm_MissingEnvIsOK(t *testing.T) {
 	}
 	if indexOf(*f.steps, "delete-app env-x") >= 0 {
 		t.Errorf("deleted a missing app: %v", *f.steps)
+	}
+	// a half-done rm left OpenBao entries: the rerun still clears them
+	if indexOf(*f.steps, "remove-env-bao x") < 0 {
+		t.Errorf("openbao not cleaned on rerun: %v", *f.steps)
+	}
+}
+
+// An OpenBao cleanup failure fails rm (never reported as removed).
+func TestInfraRm_OpenBaoFailureFails(t *testing.T) {
+	f := rmFixture(t, "env-base", "env-x")
+	f.d.removeEnvBao = func(context.Context, infra.Runner, string) error { return errors.New("permission denied") }
+	out, _, err := runInfra(f.d, "rm", "x", "--local", "--apply")
+	if err == nil || !strings.Contains(err.Error(), "permission denied") || strings.Contains(out, "removed env x") {
+		t.Fatalf("err = %v out = %q", err, out)
 	}
 }
 
@@ -690,6 +712,9 @@ func TestInfraRm_OrphansPreviewThenApply(t *testing.T) {
 	}
 	if strings.Join(del, ",") != "delete-app env-y,delete-ns env-y" {
 		t.Errorf("deleted %v", del)
+	}
+	if indexOf(*f.steps, "remove-env-bao y") < 0 || indexOf(*f.steps, "remove-env-bao x") >= 0 {
+		t.Errorf("openbao cleanup = %v, want env y only", *f.steps)
 	}
 }
 

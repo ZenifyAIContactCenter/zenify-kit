@@ -149,6 +149,14 @@ func fakeInfra(t *testing.T, alreadyThere bool) (infraDeps, *[]string, *infraRun
 			rec("delete-ns " + ns)
 			return nil
 		},
+		removeEnvBao: func(_ context.Context, _ infra.Runner, slug string) error {
+			rec("remove-env-bao " + slug)
+			return nil
+		},
+		ensureEnvBao: func(_ context.Context, _ infra.Runner, slug string, repos []string) error {
+			rec("env-openbao " + slug + " " + strings.Join(repos, ","))
+			return nil
+		},
 		removeTrust:  func(context.Context, infra.Runner, string) error { rec("remove-trust"); return nil },
 		uninstallK3s: func(context.Context, infra.Runner) error { rec("uninstall-k3s"); return nil },
 		removeState:  func(string) error { rec("remove-state"); return nil },
@@ -333,7 +341,7 @@ func TestInfraUp_RerunUnchangedContinuesInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"✓ 2/19 k3s   unchanged", "✓ 4/19 argocd   unchanged", "✓ 7/19 openbao   unchanged", "https://web.zenify.test", "admin@demo.example"} {
+	for _, want := range []string{"✓ 2/20 k3s   unchanged", "✓ 4/20 argocd   unchanged", "✓ 7/20 openbao   unchanged", "https://web.zenify.test", "admin@demo.example"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -342,7 +350,7 @@ func TestInfraUp_RerunUnchangedContinuesInOrder(t *testing.T) {
 		t.Error("the GitHub token was printed")
 	}
 	order := []string{"preflight", "k3s", "argocd", "repo-credential", "platform", "wait local-platform", "openbao", "ca", "dns", "dns-restart",
-		"buildctl", "build ui-base", "build shop-web", "env-ca base pem", "apply phase 1", "wait app-config-base-local",
+		"buildctl", "build ui-base", "build shop-web", "env-ca base pem", "env-openbao base contact-center-be", "apply phase 1", "wait app-config-base-local",
 		"apply phase 2", "wait shop-web-base-local", "save-state", "unlock"}
 	last := -1
 	for _, s := range order {
