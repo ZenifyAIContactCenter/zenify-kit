@@ -71,7 +71,7 @@ func printViolations(cmd *cobra.Command, vs []modules.Violation) {
 		if len(g.Subjects) == 1 {
 			u.Step(ui.StatusFail, g.Subjects[0]+": "+g.Message, "")
 		} else {
-			u.Step(ui.StatusFail, g.Message, fmt.Sprintf("(%d files or modules)", len(g.Subjects)))
+			u.Step(ui.StatusFail, g.Message, fmt.Sprintf("(%d)", len(g.Subjects)))
 			for i, s := range g.Subjects {
 				if i == maxSubjectsShown {
 					u.Note(fmt.Sprintf("... and %d more", len(g.Subjects)-maxSubjectsShown))

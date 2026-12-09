@@ -76,6 +76,42 @@ func TestCheck_UnregisteredCodeFile(t *testing.T) {
 	}
 }
 
+// A directory with two languages must get two modules that do not overlap, so
+// the fix for each is narrowed by extension and the names differ.
+func TestCheck_UnregisteredMixedLanguageDirectory(t *testing.T) {
+	files := baseFiles()
+	files["web/src/a.ts"] = "export {}"
+	files["web/src/b.tsx"] = "export {}"
+	files["web/tools/seed.py"] = "x = 1\n"
+	files["web/package-lock.json"] = "{}"
+	fixes := map[string]string{}
+	for _, v := range runCheck(t, baseManifest(), files, fakeProvider{}) {
+		if v.Code == "unregistered" {
+			fixes[v.Subject] = v.Fix
+		}
+	}
+	ts := "zenify module add web-typescript --include 'web/**/*.ts' --include 'web/**/*.tsx' --lang typescript --profile typescript-strict --lockfile web/package-lock.json"
+	py := "zenify module add web-python --include 'web/**/*.py' --lang python --profile python-strict --lockfile requirements.txt"
+	if fixes["web/src/a.ts"] != ts || fixes["web/src/b.tsx"] != ts {
+		t.Errorf("typescript fix = %q", fixes["web/src/a.ts"])
+	}
+	if fixes["web/tools/seed.py"] != py {
+		t.Errorf("python fix = %q", fixes["web/tools/seed.py"])
+	}
+}
+
+// A suggested name must not collide with a module already in the manifest.
+func TestCheck_UnregisteredNameAvoidsExistingModule(t *testing.T) {
+	files := baseFiles()
+	files["svc2/run.py"] = "x = 1\n"
+	m := baseManifest()
+	m.Modules = append(m.Modules, Module{Name: "svc2", Include: []string{"nothing/**"}, Lang: "python", Profile: "python-ratchet", Lockfile: "requirements.txt"})
+	v := find(t, runCheck(t, m, files, fakeProvider{}), "unregistered")
+	if !strings.Contains(v.Fix, "module add svc2-2 ") {
+		t.Errorf("fix = %q, want a name that is free", v.Fix)
+	}
+}
+
 func TestCheck_UnregisteredRootFile(t *testing.T) {
 	files := baseFiles()
 	files["tool.py"] = "x = 1\n"

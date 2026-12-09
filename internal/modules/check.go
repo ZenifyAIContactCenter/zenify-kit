@@ -265,6 +265,7 @@ func validateExceptions(subj string, mod Module, mode string, now time.Time) []V
 
 func checkFiles(m Manifest, p Provider, files []string, exempt, present map[string]bool) []Violation {
 	var vs []Violation
+	var loose []looseFile
 	for _, f := range files {
 		if exempt[f] || matchesAny(m.NonCode, f) || isAsset(f) {
 			continue
@@ -282,7 +283,7 @@ func checkFiles(m Manifest, p Provider, files []string, exempt, present map[stri
 		}
 		switch {
 		case len(owners) == 0:
-			vs = append(vs, unregistered(f, lang, p, present))
+			loose = append(loose, looseFile{path: f, lang: lang})
 		case len(owners) > 1:
 			sort.Strings(owners)
 			vs = append(vs, Violation{
@@ -292,7 +293,7 @@ func checkFiles(m Manifest, p Provider, files []string, exempt, present map[stri
 			})
 		}
 	}
-	return vs
+	return append(vs, unregistered(loose, m, p, present)...)
 }
 
 func unknownExtension(f string) Violation {
@@ -303,37 +304,91 @@ func unknownExtension(f string) Violation {
 	}
 	return Violation{
 		Code: "unknown-extension", Subject: f,
-		Message: fmt.Sprintf("file has %s: it is not code in the kit's language table, not a built-in asset and not matched by nonCode", what),
-		Fix: fmt.Sprintf("if it is not code, add %q to \"nonCode\" in %s; if it is code, add the extension to the language table in zenify-kit (internal/modules/classify.go) with a %s",
+		Message: fmt.Sprintf("file with %s is not code, not a built-in asset and not matched by nonCode", what),
+		Fix: fmt.Sprintf("if it is not code, add %q to \"nonCode\" in %s; if it is code, add the extension to the kit's language table (internal/modules/classify.go) with a %s",
 			glob, ManifestPath, kitPR),
 	}
 }
 
-func unregistered(f, lang string, p Provider, present map[string]bool) Violation {
-	dir, include := topDir(f), ""
-	name := sanitizeName(dir)
-	if dir == "." {
-		name = sanitizeName(strings.TrimSuffix(path.Base(f), path.Ext(f)))
-		include = f
-	} else {
-		include = dir + "/**"
+// looseFile is a code file that matches no module.
+type looseFile struct{ path, lang string }
+
+// unregistered builds one violation per loose file, each carrying a runnable
+// `zenify module add` for the directory and language it sits in. A directory
+// holding several languages gets one module per language, narrowed by
+// extension so the modules do not overlap.
+func unregistered(loose []looseFile, m Manifest, p Provider, present map[string]bool) []Violation {
+	langs := map[string]map[string]bool{}   // top dir to languages
+	exts := map[[2]string]map[string]bool{} // (top dir, language) to extensions
+	for _, f := range loose {
+		d := topDir(f.path)
+		if langs[d] == nil {
+			langs[d] = map[string]bool{}
+		}
+		langs[d][f.lang] = true
+		key := [2]string{d, f.lang}
+		if exts[key] == nil {
+			exts[key] = map[string]bool{}
+		}
+		exts[key][extOf(f.path)] = true
 	}
-	v := Violation{
-		Code: "unregistered", Subject: f,
-		Message: fmt.Sprintf("%s file belongs to no module", lang),
+	taken := map[string]bool{}
+	for _, mod := range m.Modules {
+		taken[mod.Name] = true
 	}
-	profile := pickProfile(p, lang)
-	if profile == "" {
-		v.Fix = fmt.Sprintf("language %q has no profile yet: add one to zenify-kit with a %s (internal/profiles), then register the files with `zenify module add %s --include '%s' --lang %s --profile %s-strict`",
-			lang, kitPR, name, include, lang, lang)
-		return v
+
+	var vs []Violation
+	for _, f := range loose {
+		dir := topDir(f.path)
+		v := Violation{Code: "unregistered", Subject: f.path, Message: fmt.Sprintf("%s file belongs to no module", f.lang)}
+		var includes []string
+		name := ""
+		switch {
+		case dir == ".":
+			includes, name = []string{f.path}, sanitizeName(strings.TrimSuffix(path.Base(f.path), path.Ext(f.path)))
+		case len(langs[dir]) == 1:
+			includes, name = []string{dir + "/**"}, sanitizeName(dir)
+		default:
+			for _, e := range sortedKeys(exts[[2]string{dir, f.lang}]) {
+				includes = append(includes, dir+"/**/*"+e)
+			}
+			name = sanitizeName(dir) + "-" + f.lang
+		}
+		for base, n := name, 2; taken[name]; n++ {
+			name = fmt.Sprintf("%s-%d", base, n)
+		}
+		profile := pickProfile(p, f.lang)
+		if profile == "" {
+			v.Fix = fmt.Sprintf("language %q has no profile yet: add one to zenify-kit with a %s (internal/profiles), then register the files with `zenify module add %s%s --lang %s --profile %s-strict`",
+				f.lang, kitPR, name, includeFlags(includes), f.lang, f.lang)
+			vs = append(vs, v)
+			continue
+		}
+		cmd := fmt.Sprintf("zenify module add %s%s --lang %s --profile %s", name, includeFlags(includes), f.lang, profile)
+		if lock := guessLockfile(f.lang, dir, present); lock != "" {
+			cmd += " --lockfile " + lock
+		}
+		v.Fix = cmd
+		vs = append(vs, v)
 	}
-	cmd := fmt.Sprintf("zenify module add %s --include '%s' --lang %s --profile %s", name, include, lang, profile)
-	if lock := guessLockfile(lang, dir, present); lock != "" {
-		cmd += " --lockfile " + lock
+	return vs
+}
+
+func includeFlags(includes []string) string {
+	var b strings.Builder
+	for _, i := range includes {
+		b.WriteString(" --include '" + i + "'")
 	}
-	v.Fix = cmd
-	return v
+	return b.String()
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // topDir is the first path segment of a file, or "." for a root-level file.
