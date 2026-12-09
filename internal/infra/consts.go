@@ -25,4 +25,9 @@ const (
 	K3sKubeconfig = "/etc/rancher/k3s/k3s.yaml"
 	// BuildkitVersion is the pinned buildkit release.
 	BuildkitVersion = "v0.34.2"
+	// OpenBaoPod is the OpenBao server pod in PlatformNamespace.
+	OpenBaoPod = "openbao-0"
+	// OpenBaoRootSecret is the Secret in PlatformNamespace holding the OpenBao
+	// root token (key root-token) and recovery key (key recovery-key).
+	OpenBaoRootSecret = "openbao-root"
 )

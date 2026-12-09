@@ -90,10 +90,11 @@ func fakeInfra(t *testing.T, alreadyThere bool) (infraDeps, *[]string, *infraRun
 			rec("wait " + name)
 			return nil
 		},
-		fetchCA:    func(context.Context, infra.Runner) ([]byte, error) { rec("fetch-ca"); return []byte("pem"), nil },
-		installCA:  func(context.Context, infra.Runner, string, []byte) (bool, error) { rec("ca"); return false, nil },
-		splitDNS:   func(context.Context, infra.Runner, string) (bool, error) { rec("dns"); return false, nil },
-		restartDNS: func(context.Context, infra.Runner) error { rec("dns-restart"); return nil },
+		ensureOpenBao: func(context.Context, infra.Runner) (bool, error) { rec("openbao"); return !alreadyThere, nil },
+		fetchCA:       func(context.Context, infra.Runner) ([]byte, error) { rec("fetch-ca"); return []byte("pem"), nil },
+		installCA:     func(context.Context, infra.Runner, string, []byte) (bool, error) { rec("ca"); return false, nil },
+		splitDNS:      func(context.Context, infra.Runner, string) (bool, error) { rec("dns"); return false, nil },
+		restartDNS:    func(context.Context, infra.Runner) error { rec("dns-restart"); return nil },
 		ensureBuildctl: func(context.Context, infra.Runner, string) (string, error) {
 			rec("buildctl")
 			return "/bin/buildctl", nil
@@ -332,7 +333,7 @@ func TestInfraUp_RerunUnchangedContinuesInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"✓ 2/18 k3s   unchanged", "✓ 4/18 argocd   unchanged", "https://web.zenify.test", "admin@demo.example"} {
+	for _, want := range []string{"✓ 2/19 k3s   unchanged", "✓ 4/19 argocd   unchanged", "✓ 7/19 openbao   unchanged", "https://web.zenify.test", "admin@demo.example"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -340,7 +341,7 @@ func TestInfraUp_RerunUnchangedContinuesInOrder(t *testing.T) {
 	if strings.Contains(out, "tok-secret") {
 		t.Error("the GitHub token was printed")
 	}
-	order := []string{"preflight", "k3s", "argocd", "repo-credential", "platform", "wait local-platform", "ca", "dns", "dns-restart",
+	order := []string{"preflight", "k3s", "argocd", "repo-credential", "platform", "wait local-platform", "openbao", "ca", "dns", "dns-restart",
 		"buildctl", "build ui-base", "build shop-web", "env-ca base pem", "apply phase 1", "wait app-config-base-local",
 		"apply phase 2", "wait shop-web-base-local", "save-state", "unlock"}
 	last := -1

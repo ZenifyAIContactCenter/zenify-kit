@@ -48,6 +48,7 @@ type infraDeps struct {
 	setRepoCred    func(ctx context.Context, r infra.Runner, repoURL, token string) error
 	applyPlatform  func(ctx context.Context, r infra.Runner, repoURL, domain, chartRef string) error
 	waitApp        func(ctx context.Context, r infra.Runner, name string, timeout time.Duration) error
+	ensureOpenBao  func(ctx context.Context, r infra.Runner) (bool, error)
 	fetchCA        func(ctx context.Context, r infra.Runner) ([]byte, error)
 	installCA      func(ctx context.Context, r infra.Runner, home string, pem []byte) (bool, error)
 	splitDNS       func(ctx context.Context, r infra.Runner, domain string) (bool, error)
@@ -120,6 +121,7 @@ func defaultInfraDeps() infraDeps {
 		setRepoCred:     infra.SetRepoCredential,
 		applyPlatform:   infra.ApplyPlatform,
 		waitApp:         infra.WaitApp,
+		ensureOpenBao:   infra.EnsureOpenBao,
 		fetchCA:         infra.FetchCA,
 		installCA:       infra.InstallCA,
 		splitDNS:        infra.ConfigureSplitDNS,
@@ -427,7 +429,7 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 			fmt.Fprintf(errW, "warning: close run log: %v\n", cerr)
 		}
 	}()
-	steps := []string{"preflight", "k3s", "target", "argocd", "repo-credential", "platform", "ca", "dns", "buildctl"}
+	steps := []string{"preflight", "k3s", "target", "argocd", "repo-credential", "platform", "openbao", "ca", "dns", "buildctl"}
 	for _, b := range w.Builds {
 		steps = append(steps, "build "+b.Image)
 	}
@@ -508,6 +510,12 @@ func (d infraDeps) runUp(ctx context.Context, out, errW io.Writer, chartRef, pro
 			return stepOutcome{}, err
 		}
 		return stepOutcome{detail: fmt.Sprintf("%s Synced/Healthy at %s", infra.PlatformApp, chartRef)}, nil
+	}); err != nil {
+		return err
+	}
+	if err := v.run(ctx, "openbao", func(ctx context.Context) (stepOutcome, error) {
+		changed, err := d.ensureOpenBao(ctx, r)
+		return stepOutcome{detail: changedWord(changed)}, err
 	}); err != nil {
 		return err
 	}
