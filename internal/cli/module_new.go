@@ -361,9 +361,6 @@ func (r *moduleNewRollback) writeManifest(content []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301 -- repo directories are world-readable like any tracked path
 		return err
 	}
-	if fi, err := os.Lstat(full); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symlink: replace it with the file it points to before adding a module", modules.ManifestPath)
-	}
 	tmp, err := os.CreateTemp(dir, ".modules-*.json")
 	if err != nil {
 		return err

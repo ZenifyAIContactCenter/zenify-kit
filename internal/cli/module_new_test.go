@@ -497,7 +497,7 @@ func TestModuleNewRefusesADanglingSymlink(t *testing.T) {
 	}
 }
 
-// A manifest that is a symlink is never replaced by a regular file; the module is rolled back.
+// modules.Load refuses a symlinked manifest, so `module new` writes nothing and never replaces the link.
 func TestModuleNewRefusesASymlinkedManifest(t *testing.T) {
 	repo := moduleNewRepo(t)
 	moduleNewWriteFile(t, filepath.Join(repo, "tools/real-modules.json"), `{"version":1,"nonCode":[],"modules":[]}`)
@@ -508,8 +508,8 @@ func TestModuleNewRefusesASymlinkedManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := runModuleNewCmd(t, repo, "svc/demo", "--lang", "shell")
-	if err == nil || !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), "were removed") {
-		t.Fatalf("err = %v, want a refusal naming the symlink and the rollback", err)
+	if err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("err = %v, want a refusal naming the symlink", err)
 	}
 	if fi, lerr := os.Lstat(filepath.Join(repo, ".github/modules.json")); lerr != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("the symlink must stay a symlink: %v %v", fi, lerr)
