@@ -86,6 +86,8 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify infra target](./zenify_infra_target) | Quyết định agent verify trên env local của devbox hay trên dev server ở host, theo feature `infra`, `state.json` và sức khoẻ platform. |
 | [zenify infra up](./zenify_infra_up) | Cài hoặc tiếp tục cài devbox k3s cục bộ tới env `base` chạy được, chạy lại an toàn. |
 | [zenify migrate](./zenify_migrate) | Gom các repo đang nằm rải ở gốc workspace vào một thư mục con theo layout chuẩn của team. |
+| [zenify module](./zenify_module) | Nhóm lệnh làm việc với từng module trong .github/modules.json. |
+| [zenify module new](./zenify_module_new) | Tạo module strict mới: config sinh từ profile, AGENTS.md, một test thật, lockfile và dòng đăng ký trong .github/modules.json. |
 | [zenify npm](./zenify_npm) | Nhóm lệnh cấu hình npm cho package private trên GitHub Packages. |
 | [zenify npm login](./zenify_npm_login) | Đặt NPM_TOKEN từ gh vào shell profile và cấp scope read:packages để npm install được package private. |
 | [zenify obs](./zenify_obs) | Tóm tắt sức khỏe một route hoặc một trace qua broker, đã che PII và giới hạn kích thước. |

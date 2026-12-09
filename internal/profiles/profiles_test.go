@@ -351,14 +351,10 @@ func TestTypeScriptPinsStepNamesEveryLocalDependency(t *testing.T) {
 	if pins.Name != "pins" {
 		t.Fatalf("first step = %s, want pins", pins.Name)
 	}
-	want := "cd services/demo && npm ls --depth=0 @eslint/js@10.0.1 @vitest/coverage-v8@5.1.2 eslint@10.16.0 knip@6.54.0 typescript-eslint@8.75.0 typescript@6.0.3 vitest@5.1.2"
-	// npm ls takes the arguments in any order; the profile sorts them as strings.
-	got := strings.Fields(pins.Run)
-	sort.Strings(got)
-	wantF := strings.Fields(want)
-	sort.Strings(wantF)
-	if !reflect.DeepEqual(got, wantF) {
-		t.Errorf("pins run = %s\nwant %s", pins.Run, want)
+	// Each pin is checked alone: `npm ls a@1 b@2` exits 0 when only one of them matches.
+	want := "cd services/demo && for p in @eslint/js@10.0.1 @vitest/coverage-v8@5.1.2 eslint@10.16.0 knip@6.54.0 typescript-eslint@8.75.0 typescript@6.0.3 vitest@5.1.2; do npm ls --depth=0 \"$p\" >/dev/null || "
+	if !strings.HasPrefix(pins.Run, want) || !strings.HasSuffix(pins.Run, "exit 1; }; done") {
+		t.Errorf("pins run = %s\nwant prefix %s", pins.Run, want)
 	}
 	for _, s := range steps {
 		for _, tl := range s.Tools {
