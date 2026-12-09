@@ -357,6 +357,7 @@ func TestModuleAdd_RatchetCommands(t *testing.T) {
 	before, _ := os.ReadFile(filepath.Join(dir, ".github", "modules.json"))
 	for name, args := range map[string][]string{
 		"ratchet without a command": with("--profile", "typescript-ratchet"),
+		"blank --lint":              with("--profile", "typescript-ratchet", "--lint", "   "),
 		"strict with --lint":        with("--profile", "typescript-strict", "--lint", "eslint ."),
 		"strict with --test":        with("--profile", "typescript-strict", "--test", "vitest run"),
 	} {

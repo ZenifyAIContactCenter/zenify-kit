@@ -40,11 +40,16 @@ func newModuleAddCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			mod := modules.Module{Name: args[0], Include: include, Lang: lang, Profile: profile, Runtime: runtime, Lockfile: lockfile}
 			for k, v := range map[string]string{"lint": lint, "type": typeCmd, "test": test} {
-				if v != "" {
+				if v = strings.TrimSpace(v); v != "" {
 					if mod.Commands == nil {
 						mod.Commands = map[string]string{}
 					}
 					mod.Commands[k] = v
+				}
+			}
+			for name, v := range map[string]string{"--lint": lint, "--type": typeCmd, "--test": test} {
+				if v != "" && strings.TrimSpace(v) == "" {
+					return inputErr(fmt.Errorf("%s is blank: give the command CI should run, or drop the flag", name))
 				}
 			}
 			if err := validateNewModule(mod); err != nil {

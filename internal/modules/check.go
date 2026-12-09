@@ -826,7 +826,7 @@ func checkTamper(repo string, rendered []RenderedFile, tracked, untracked map[st
 			vs = append(vs, Violation{
 				Code: "tampered", Subject: f.Path,
 				Message: fmt.Sprintf("is a symlink, but the profile of module %q renders a regular file: CI may not have the target", f.Module),
-				Fix:     "rm -- " + shellArg(f.Path) + " && " + render,
+				Fix:     "rm -- " + shellArg(full) + " && " + render,
 			})
 			continue
 		}

@@ -346,8 +346,9 @@ func TestCheck_SymlinkedGeneratedConfigIsTampered(t *testing.T) {
 		t.Skip("symlinks unavailable")
 	}
 	vs := Check(CheckInput{Repo: dir, Manifest: baseManifest(), Files: list, Provider: fakeProvider{}, Now: testNow})
-	if !has(vs, "tampered") {
-		t.Errorf("a symlinked generated config must fail: %v", vs)
+	v := find(t, vs, "tampered")
+	if !strings.Contains(v.Fix, "rm -- "+cfg) {
+		t.Errorf("the fix must name the file by absolute path, got %q", v.Fix)
 	}
 }
 
