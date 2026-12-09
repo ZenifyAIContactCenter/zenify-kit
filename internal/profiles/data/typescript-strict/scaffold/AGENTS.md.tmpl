@@ -4,7 +4,7 @@ Strict TypeScript module, profile `{{.Profile}}@{{.ProfileVersion}}`. It is new 
 
 ## Layout
 
-- `src/index.ts`: the entry point (knip treats it as the only public entry). `tests/*.test.ts`: the tests.
+- `src/index.ts`: the entry point (knip treats it as the only public entry). `tests/*.test.ts`: the tests. Code lives only in `src/` and `tests/`: the `layout` step fails on a source file anywhere else, because the other steps only look at those two directories.
 - `package.json` and `package-lock.json`: dependencies. The gate tools are devDependencies pinned to the profile's versions; the `pins` step fails when they drift.
 - `tsconfig.json`, `eslint.config.mjs`, `vitest.config.ts`, `knip.jsonc`: generated from the profile. Do not edit them; CI renders them again and fails on any difference.
 
@@ -19,7 +19,7 @@ Tools to install besides `npm ci` (`<installer>:<package>@<version>`): {{range $
 
 ## Rules
 
-- `@ts-ignore` and `@ts-nocheck` are banned. `@ts-expect-error` needs a description of at least 10 characters. An `eslint-disable` that suppresses nothing fails the gate.
-- To waive an eslint rule for the whole module, add an entry to `exceptions` of this module in `.github/modules.json` with `rule`, `reason` and `expires`, then run `zenify modules render`. That file is reviewed as a CI gate change.
+- `@ts-ignore` and `@ts-nocheck` are banned. `@ts-expect-error` needs a description of at least 10 characters. An `eslint-disable` must name its rule and give a reason after `--`, and one that suppresses nothing fails the gate. `v8 ignore`, `c8 ignore`, `istanbul ignore`, `node:coverage`, `lizard forgive` and `/* eslint ... */` configuration comments fail the `suppressions` step, and so do a `whitelizard.txt`, a `.jscpd.json` or a `jscpd` object in `package.json`, because they change what lizard or jscpd measure.
+- To waive an eslint rule for the whole module, add an entry to `exceptions` of this module in `.github/modules.json` with `rule`, `reason` and `expires`, then run `zenify modules render`. That file is reviewed as a CI gate change. `@typescript-eslint/ban-ts-comment` cannot be waived.
 - Moving a devDependency off the profile's version needs a profile change in zenify-kit, not an edit here.
 - Keep this file under 8 KiB.

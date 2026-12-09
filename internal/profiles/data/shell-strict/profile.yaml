@@ -4,6 +4,7 @@ name: shell-strict
 version: "1"
 lang: shell
 strict: true
+nonCode: [AGENTS.md]
 
 # Tools the runner installs before running a step. install is "<installer>:<package>":
 #   pip  -> pip install <package>==<version>

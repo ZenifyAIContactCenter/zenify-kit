@@ -18,7 +18,7 @@ zenify module new <path> --lang <python|typescript|go|shell> [flags]
 
 Khi thêm một thư mục code mới vào repo (một service, một thư viện, một bộ script). Lệnh chỉ tạo module mới: thư mục `<path>` phải chưa có hoặc đang trống, và không file nào của module được nằm trong `include` của một module đã đăng ký. Code đã có sẵn thì đăng ký bằng `zenify module add`.
 
-`<path>` tính từ gốc repo (`--repo`, mặc định thư mục hiện tại). Tên module lấy từ tên thư mục cuối, đổi bằng `--name`.
+`<path>` tính từ gốc git của repo (`--repo` chỉ cần là một thư mục nằm trong repo, mặc định thư mục hiện tại) và phải là một thư mục dưới gốc, không phải chính gốc repo. Tên module lấy từ tên thư mục cuối, đổi bằng `--name`; tên phải dùng được làm package (Python không nhận từ khóa hay tên module thư viện chuẩn như `os`, Go không nhận từ khóa như `func`).
 
 ## Kết quả
 
@@ -29,9 +29,9 @@ Trong `<path>`:
 - code mẫu và một test thật chạy xanh;
 - lockfile: Python tạo `requirements.txt` (chưa có dependency), TypeScript chạy `npm install --package-lock-only` (cần npm và mạng), Go tạo `go.sum` rỗng; module shell không có lockfile.
 
-Cuối cùng lệnh thêm một dòng vào `.github/modules.json` (tạo file nếu chưa có) với `profile` là `<lang>-strict` và `runtime` mặc định của profile (Python 3.12, TypeScript Node 24, Go 1.27). Module Go cần `--go-module`; mặc định lấy `github.com/<owner>/<repo>/<path>` từ remote `origin` khi remote ở GitHub.
+Cuối cùng lệnh thêm một dòng vào `.github/modules.json` (tạo file nếu chưa có) với `profile` là `<lang>-strict` và `runtime` mặc định của profile (Python 3.12, TypeScript Node 24, Go 1.27; module shell không có runtime), cùng các file không phải code của module (`AGENTS.md`, `package.json`, `go.mod`) trong `nonCode`. Module Go cần `--go-module`; mặc định lấy `github.com/<owner>/<repo>/<path>` từ remote `origin` khi host là `github.com`.
 
-Lỗi nhập (thiếu `--lang`, ngôn ngữ chưa có profile, đường dẫn đã có file, trùng tên hoặc trùng vùng `include`) thoát mã 2 và không ghi gì. Nếu tạo lockfile thất bại, module vẫn nằm trên đĩa, lệnh thoát mã 1 và nêu lệnh để chạy lại trong thư mục module.
+Lỗi nhập (thiếu `--lang`, ngôn ngữ chưa có profile, đường dẫn đã có file, bị một file chắn hoặc đi qua symlink, tên hoặc runtime không hợp lệ, trùng tên hoặc trùng vùng `include`) thoát mã 2 và không ghi gì. Nếu ghi file giữa chừng thất bại, lệnh xóa những gì nó vừa ghi (cả thư mục module nếu chính lệnh tạo ra nó, chỉ các file đã ghi nếu thư mục đã có sẵn và rỗng) rồi báo lỗi; `.github/modules.json` được thay nguyên tử nên bản cũ còn nguyên, và một `.github/modules.json` là symlink thì bị từ chối. Nếu tạo lockfile thất bại, module vẫn nằm trên đĩa và lệnh thoát mã 1: lệnh lỗi hoặc quá 5 phút thì thông báo nêu lệnh để chạy lại trong thư mục module; lệnh thành công mà lockfile không xuất hiện thì thông báo nêu nguyên nhân thường gặp (npm lấy thư mục cha làm workspace root và ghi lockfile ở đó) và bảo kiểm tra `git status` ở gốc repo.
 
 ## Ví dụ
 
@@ -48,7 +48,7 @@ zenify module new services/ledger --lang go --go-module github.com/acme/repo/ser
 | `--go-module` | import path của module Go (mặc định: github.com/\<owner\>/\<repo\>/\<path\> theo remote origin) |
 | `--lang` | ngôn ngữ của module: python, typescript, go hoặc shell (bắt buộc) |
 | `--name` | tên module trong manifest (mặc định: tên thư mục cuối của \<path\>) |
-| `--repo` | thư mục repo; \<path\> tính từ đây (mặc định `.`) |
+| `--repo` | thư mục nằm trong repo (mặc định: thư mục hiện tại); \<path\> tính từ gốc git của repo |
 | `--runtime` | phiên bản runtime CI dựng cho module (mặc định theo profile) |
 
 ## Lệnh liên quan

@@ -3,6 +3,7 @@ package profiles
 import (
 	"bytes"
 	"fmt"
+	"go/token"
 	"io/fs"
 	"path"
 	"regexp"
@@ -24,7 +25,8 @@ const (
 var (
 	pythonRuntime = regexp.MustCompile(`^3\.[0-9]{1,2}$`)
 	goRuntime     = regexp.MustCompile(`^1\.[0-9]{1,2}(\.[0-9]+)?$`)
-	goModulePath  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~/-]*$`)
+	tsRuntime     = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+	goModulePath  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~-]*(/[A-Za-z0-9][A-Za-z0-9._~-]*)*$`)
 	moduleName    = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 	safeRoot      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@+-]*(/[A-Za-z0-9][A-Za-z0-9._@+-]*)*$`)
 )
@@ -74,12 +76,18 @@ func Render(p Profile, m modules.Module) (map[string][]byte, error) {
 		c.PyTarget = "py" + strings.ReplaceAll(m.Runtime, ".", "")
 	}
 	out := map[string][]byte{}
+	used := map[string]bool{}
 	for _, f := range p.spec.Files {
-		body, err := p.execFile(f.Template, c, byTarget)
+		body, err := p.execFile(f.Template, c, byTarget, used)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f.Path, err)
 		}
 		out[joinRoot(root, f.Path)] = []byte(header(f.Comment, p) + body)
+	}
+	for target := range byTarget {
+		if !used[target] {
+			return nil, fmt.Errorf("profile %s routes exceptions to %q but no config file of the profile reads them", p.Name, target)
+		}
 	}
 	return out, nil
 }
@@ -88,55 +96,30 @@ func header(comment string, p Profile) string {
 	return comment + " " + HeaderPrefix + p.Name + "@" + p.Version + " — edit " + modules.ManifestPath + ", not this file\n"
 }
 
-func joinRoot(root, rel string) string {
-	if root == "." {
-		return rel
-	}
-	return root + "/" + rel
-}
+func joinRoot(root, rel string) string { return root + "/" + rel }
 
-// moduleRoot derives the module directory from its include globs: the longest
-// directory every glob starts with. A strict profile renders its config there,
-// so a module spread over several top-level directories is an error.
+// moduleRoot derives the module directory from its include globs: the part of
+// a glob before its first wildcard, the same directory `modules check` looks in
+// for the module's AGENTS.md (modules.StaticDir). A strict profile renders its
+// config and runs its steps there, so every glob must give the same directory:
+// a module at the repo root, or one spread over several directories, is an error.
 func moduleRoot(include []string) (string, error) {
 	if len(include) == 0 {
 		return "", fmt.Errorf("the module has no include glob, so its directory is unknown")
 	}
-	var common []string
-	for i, g := range include {
-		dirs := literalDirs(g)
-		if i == 0 {
-			common = dirs
-			continue
+	root := modules.StaticDir(include[0])
+	for _, g := range include[1:] {
+		if modules.StaticDir(g) != root {
+			return "", fmt.Errorf("include %q: every glob of a strict module must start with the same directory before its first wildcard (for example %q), because its config is rendered there", include, "services/name/**")
 		}
-		n := 0
-		for n < len(common) && n < len(dirs) && common[n] == dirs[n] {
-			n++
-		}
-		common = common[:n]
 	}
-	if len(common) == 0 {
-		return "", fmt.Errorf("include %q has no single directory in common: a strict module lives in one directory (for example %q), because its config is rendered there", include, "services/name/**")
+	if root == "." {
+		return "", fmt.Errorf("include %q has no directory: a strict module lives in one directory below the repo root (for example %q), because its config is rendered there", include, "services/name/**")
 	}
-	root := strings.Join(common, "/")
 	if !safeRoot.MatchString(root) {
-		return "", fmt.Errorf("module directory %q has characters a command line cannot carry safely: use letters, digits and . _ @ + -", root)
+		return "", fmt.Errorf("module directory %q is not accepted: every directory name must start with a letter or digit and use only letters, digits and . _ @ + -", root)
 	}
 	return root, nil
-}
-
-// literalDirs returns the leading directory segments of a glob that hold no
-// wildcard. The last segment of a glob without wildcards is a file name.
-func literalDirs(glob string) []string {
-	segs := strings.Split(glob, "/")
-	var out []string
-	for i, s := range segs {
-		if strings.ContainsAny(s, `*?[{\`) || i == len(segs)-1 {
-			break
-		}
-		out = append(out, s)
-	}
-	return out
 }
 
 // routeExceptions validates the module's exceptions and groups them by the
@@ -160,8 +143,12 @@ func routeExceptions(sp *spec, in []modules.Exception) (map[string][]modules.Exc
 			return nil, fmt.Errorf("exception rule %q is listed twice", e.Rule)
 		case strings.TrimSpace(e.Reason) == "":
 			return nil, fmt.Errorf("exception %q has no reason", e.Rule)
-		case utf8.RuneCountInString(e.Reason) > maxReasonRunes || strings.IndexFunc(e.Reason, unicode.IsControl) >= 0:
-			return nil, fmt.Errorf("exception %q: the reason must be one line of at most %d characters", e.Rule, maxReasonRunes)
+		case !utf8.ValidString(e.Reason) || utf8.RuneCountInString(e.Reason) > maxReasonRunes || strings.IndexFunc(e.Reason, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0:
+			// Printable only: a line or paragraph separator ends a comment in some of the
+			// rendered files, so it could carry text out of the reviewed exception line.
+			return nil, fmt.Errorf("exception %q: the reason must be one line of printable characters, at most %d", e.Rule, maxReasonRunes)
+		case denied(sp, target, e.Rule):
+			return nil, fmt.Errorf("exception rule %q cannot be waived: it is a threshold or a suppression control the profile keeps for every module", e.Rule)
 		}
 		if _, err := time.Parse(dateLayout, e.Expires); err != nil {
 			return nil, fmt.Errorf("exception %q: expires %q is not a date like 2027-06-30", e.Rule, e.Expires)
@@ -175,6 +162,20 @@ func routeExceptions(sp *spec, in []modules.Exception) (map[string][]modules.Exc
 	return out, nil
 }
 
+func denied(sp *spec, target, rule string) bool {
+	for _, r := range sp.Exceptions {
+		if r.Target != target {
+			continue
+		}
+		for _, d := range r.Deny {
+			if d == rule {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func describeRoutes(sp *spec) string {
 	var parts []string
 	for _, r := range sp.Exceptions {
@@ -183,9 +184,16 @@ func describeRoutes(sp *spec) string {
 	return strings.Join(parts, "; ")
 }
 
-func (p Profile) execFile(name string, c tmplCtx, byTarget map[string][]modules.Exception) (string, error) {
+// execFile renders one template. used, when not nil, records each exception
+// target the template asks for, so Render can tell that none was dropped.
+func (p Profile) execFile(name string, c tmplCtx, byTarget map[string][]modules.Exception, used map[string]bool) (string, error) {
 	funcs := funcsFor(p.spec)
-	funcs["exc"] = func(target string) []modules.Exception { return byTarget[target] }
+	funcs["exc"] = func(target string) []modules.Exception {
+		if used != nil {
+			used[target] = true
+		}
+		return byTarget[target]
+	}
 	raw, err := fs.ReadFile(dataFS, "data/"+p.Name+"/"+name)
 	if err != nil {
 		return "", err
@@ -289,7 +297,7 @@ func Scaffold(p Profile, m modules.Module, o ScaffoldOptions) ([]File, error) {
 		if err != nil {
 			return nil, err
 		}
-		body, err := p.execFile(f.Template, c, nil)
+		body, err := p.execFile(f.Template, c, nil, nil)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", rel, err)
 		}
@@ -309,6 +317,9 @@ func (p Profile) scaffoldCtx(m modules.Module, root string, o ScaffoldOptions) (
 			return c, fmt.Errorf("runtime %q must look like 3.12 for a python module", m.Runtime)
 		}
 		c.Pkg = strings.ReplaceAll(m.Name, "-", "_")
+		if pythonReserved[c.Pkg] {
+			return c, fmt.Errorf("module name %q gives the python package %q, which is a keyword or a standard-library module: pass another --name", m.Name, c.Pkg)
+		}
 	case "go":
 		if !goRuntime.MatchString(m.Runtime) {
 			return c, fmt.Errorf("runtime %q must look like 1.27 for a go module", m.Runtime)
@@ -318,6 +329,17 @@ func (p Profile) scaffoldCtx(m modules.Module, root string, o ScaffoldOptions) (
 		}
 		c.GoModule = o.GoModule
 		c.Pkg = strings.NewReplacer("-", "", "_", "").Replace(m.Name)
+		if token.IsKeyword(c.Pkg) {
+			return c, fmt.Errorf("module name %q gives the go package %q, which is a keyword: pass another --name", m.Name, c.Pkg)
+		}
+	case "typescript":
+		if !tsRuntime.MatchString(m.Runtime) {
+			return c, fmt.Errorf("runtime %q must look like 24 for a typescript module (the Node version)", m.Runtime)
+		}
+	case "shell":
+		if m.Runtime != "" {
+			return c, fmt.Errorf("a shell module has no runtime, got %q", m.Runtime)
+		}
 	}
 	for _, l := range p.spec.Local {
 		c.DevDeps = append(c.DevDeps, devDep{Name: l.ID, Version: l.Version})

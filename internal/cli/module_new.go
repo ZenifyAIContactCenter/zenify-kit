@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,17 +11,23 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
-	"github.com/ZenifyAIContactCenter/zenify-kit/internal/gitx"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/modules"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/profiles"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/ui"
 )
 
-var moduleNewNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+var (
+	moduleNewNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+	githubRemoteRE  = regexp.MustCompile(`^(?:https://(?:[^@/\s]+@)?|ssh://git@|git@)github\.com[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$`)
+)
+
+// lockTimeout bounds the lockfile command, the only step that needs the network.
+const lockTimeout = 5 * time.Minute
 
 type moduleNewOptions struct {
 	repo, name, lang, runtime, goModule string
@@ -43,7 +50,7 @@ func newModuleNewCmd() *cobra.Command {
 			return runModuleNew(cmd, args[0], o)
 		},
 	}
-	c.Flags().StringVar(&o.repo, "repo", ".", "thư mục repo; <path> tính từ đây")                                                                  //znf:allow-lang
+	c.Flags().StringVar(&o.repo, "repo", "", "thư mục nằm trong repo (mặc định: thư mục hiện tại); <path> tính từ gốc git của repo")               //znf:allow-lang
 	c.Flags().StringVar(&o.lang, "lang", "", "ngôn ngữ của module: python, typescript, go hoặc shell (bắt buộc)")                                  //znf:allow-lang
 	c.Flags().StringVar(&o.name, "name", "", "tên module trong manifest (mặc định: tên thư mục cuối của <path>)")                                  //znf:allow-lang
 	c.Flags().StringVar(&o.runtime, "runtime", "", "phiên bản runtime CI dựng cho module (mặc định theo profile)")                                 //znf:allow-lang
@@ -88,10 +95,11 @@ func runModuleNew(cmd *cobra.Command, arg string, o moduleNewOptions) error {
 	if err := moduleNewConflicts(repo, rel, mod, files, m); err != nil {
 		return inputErr(err)
 	}
-
-	for _, f := range files {
-		if err := moduleNewWrite(repo, f); err != nil {
-			return err
+	// Files `modules check` cannot classify (AGENTS.md, package.json, go.mod) are
+	// listed as non-code, so the new module passes the check once it is tracked.
+	for _, name := range p.NonCodeFiles() {
+		if g := rel + "/" + name; !matchesAnyGlob(m.NonCode, g) {
+			m.NonCode = append(m.NonCode, g)
 		}
 	}
 	m.Modules = append(m.Modules, mod)
@@ -99,8 +107,15 @@ func runModuleNew(cmd *cobra.Command, arg string, o moduleNewOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := moduleNewWrite(repo, profiles.File{Path: modules.ManifestPath, Content: out}); err != nil {
-		return err
+
+	rb := newModuleNewRollback(repo, rel)
+	for _, f := range files {
+		if err := rb.write(f); err != nil {
+			return rb.undo(err)
+		}
+	}
+	if err := rb.writeManifest(out); err != nil {
+		return rb.undo(err)
 	}
 
 	u := uiOut(cmd)
@@ -112,7 +127,11 @@ func runModuleNew(cmd *cobra.Command, arg string, o moduleNewOptions) error {
 		if err := runLockCommand(cmd, filepath.Join(repo, filepath.FromSlash(rel)), lock); err != nil {
 			return exitcode.New(exitcode.Fail, fmt.Errorf("the module is written but its lockfile is not: run `%s` in %s, commit the result, then run: zenify modules check\n%w", lock, rel, err))
 		}
-		u.Step(ui.StatusOK, "created", path.Join(rel, p.LockfileName()))
+		lockPath := path.Join(rel, p.LockfileName())
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(lockPath))); err != nil {
+			return exitcode.New(exitcode.Fail, fmt.Errorf("the module is written but %s was not created: `%s` succeeded without writing it, which happens when npm treats a directory above the module as the workspace root and writes its lockfile there (check `git status` at the repo root). Fix that, then run: zenify modules check", lockPath, lock))
+		}
+		u.Step(ui.StatusOK, "created", lockPath)
 	}
 	u.Note("next: zenify modules check")
 	return nil
@@ -121,9 +140,17 @@ func runModuleNew(cmd *cobra.Command, arg string, o moduleNewOptions) error {
 // moduleNewPath turns the <path> argument into a clean repo-relative slash
 // path of a directory that can hold a module.
 func moduleNewPath(repo, arg string) (string, error) {
+	repoReal, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return "", err
+	}
 	p := arg
 	if filepath.IsAbs(p) {
-		r, err := filepath.Rel(repo, p)
+		resolved, err := resolveExisting(p)
+		if err != nil {
+			return "", fmt.Errorf("<path> %q cannot be resolved: %w", arg, err)
+		}
+		r, err := filepath.Rel(repoReal, resolved)
 		if err != nil {
 			return "", err
 		}
@@ -136,10 +163,46 @@ func moduleNewPath(repo, arg string) (string, error) {
 	case strings.ContainsAny(rel, `*?[{\`):
 		return "", fmt.Errorf("<path> %q must not contain glob characters", arg)
 	}
-	if entries, err := os.ReadDir(filepath.Join(repo, filepath.FromSlash(rel))); err == nil && len(entries) > 0 {
+	// Files are written below the repo root by path; a symlink in <path> would send them elsewhere.
+	want := filepath.Join(repoReal, filepath.FromSlash(rel))
+	real, err := resolveExisting(want)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("<path> %q cannot be resolved (a dangling or looping symlink?): %w", arg, err)
+	case real != want:
+		return "", fmt.Errorf("<path> %q passes through a symlink (it resolves to %s): give the real directory", arg, real)
+	}
+	entries, err := os.ReadDir(filepath.Join(repo, filepath.FromSlash(rel)))
+	switch {
+	case err == nil && len(entries) > 0:
 		return "", fmt.Errorf("%s already exists and is not empty: `module new` only creates a new module; to register code that exists, run `zenify module add`", rel)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "", fmt.Errorf("%s cannot be used as a module directory (a file is in the way, or it cannot be read): %w", rel, err)
 	}
 	return rel, nil
+}
+
+// resolveExisting resolves the symlinks in the longest prefix of p that exists
+// and appends the rest, so a path is compared by where it really points. A
+// prefix that exists but cannot be resolved (a dangling or looping symlink) is
+// an error.
+func resolveExisting(p string) (string, error) {
+	rest := ""
+	for cur := p; ; {
+		if _, err := os.Lstat(cur); err == nil {
+			real, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(real, rest), nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p, nil
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
 }
 
 func moduleNewModule(rel string, o moduleNewOptions) (modules.Module, profiles.Profile, error) {
@@ -250,20 +313,129 @@ func moduleNewWrite(repo string, f profiles.File) error {
 	return os.WriteFile(full, f.Content, mode) //nolint:gosec // G306 -- tracked repo files are world-readable; scripts need the exec bit
 }
 
+// matchesAnyGlob reports whether file matches one of the globs.
+func matchesAnyGlob(globs []string, file string) bool {
+	for _, g := range globs {
+		if modules.MatchGlob(g, file) {
+			return true
+		}
+	}
+	return false
+}
+
+// moduleNewRollback records what `module new` writes so a failed write leaves
+// nothing behind: the directories it creates are removed whole, and when the
+// module directory already existed (empty) only the files it wrote are.
+type moduleNewRollback struct {
+	repo, rel string
+	top       string   // the shallowest part of rel that did not exist, "" when rel existed
+	written   []string // absolute paths of the files written so far
+	ghDir     string   // the manifest's directory, when this command created it
+}
+
+func newModuleNewRollback(repo, rel string) *moduleNewRollback {
+	rb := &moduleNewRollback{repo: repo, rel: rel}
+	parts := strings.Split(rel, "/")
+	for i := range parts {
+		p := strings.Join(parts[:i+1], "/")
+		if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(p))); errors.Is(err, os.ErrNotExist) {
+			rb.top = p
+			break
+		}
+	}
+	return rb
+}
+
+func (r *moduleNewRollback) write(f profiles.File) error {
+	r.written = append(r.written, filepath.Join(r.repo, filepath.FromSlash(f.Path)))
+	return moduleNewWrite(r.repo, f)
+}
+
+// writeManifest replaces the manifest atomically: a failure leaves the old file as it was.
+func (r *moduleNewRollback) writeManifest(content []byte) error {
+	full := filepath.Join(r.repo, filepath.FromSlash(modules.ManifestPath))
+	dir := filepath.Dir(full)
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		r.ghDir = dir
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301 -- repo directories are world-readable like any tracked path
+		return err
+	}
+	if fi, err := os.Lstat(full); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink: replace it with the file it points to before adding a module", modules.ManifestPath)
+	}
+	tmp, err := os.CreateTemp(dir, ".modules-*.json")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(content)
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr, os.Chmod(tmp.Name(), 0o644)); err != nil { //nolint:gosec // G302 -- a tracked repo file is world-readable
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.Rename(tmp.Name(), full); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// undo removes what was written and returns cause, saying so.
+func (r *moduleNewRollback) undo(cause error) error {
+	if r.ghDir != "" {
+		_ = os.Remove(r.ghDir) // only succeeds when empty
+	}
+	if r.top != "" {
+		if err := os.RemoveAll(filepath.Join(r.repo, filepath.FromSlash(r.top))); err != nil {
+			return fmt.Errorf("%w (and %s could not be removed: %v)", cause, r.top, err)
+		}
+		return fmt.Errorf("%w (the files this command wrote were removed)", cause)
+	}
+	root := filepath.Join(r.repo, filepath.FromSlash(r.rel))
+	var failed []string
+	for _, f := range r.written {
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			failed = append(failed, f)
+			continue
+		}
+		for d := filepath.Dir(f); d != root && strings.HasPrefix(d, root); d = filepath.Dir(d) {
+			if err := os.Remove(d); err != nil && !errors.Is(err, os.ErrNotExist) { // not empty
+				break
+			}
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%w (these files could not be removed: %s)", cause, strings.Join(failed, ", "))
+	}
+	return fmt.Errorf("%w (the files this command wrote were removed)", cause)
+}
+
 // defaultGoModule is github.com/<owner>/<repo>/<rel> from the origin remote, or
 // "" when origin is missing or is not on GitHub (the caller then asks for the flag).
 func defaultGoModule(repo, rel string) string {
 	out, err := exec.Command("git", "-C", repo, "remote", "get-url", "origin").Output() //nolint:gosec // G204 -- fixed git subcommand, repo is a resolved directory
-	if err != nil || !strings.Contains(string(out), "github.com") {
+	if err != nil {
 		return ""
 	}
-	return "github.com/" + gitx.NormalizeRemote(string(out), nil) + "/" + rel
+	m := githubRemoteRE.FindStringSubmatch(strings.TrimSpace(string(out)))
+	if m == nil {
+		return ""
+	}
+	return "github.com/" + m[1] + "/" + rel
 }
 
 func runLockCommand(cmd *cobra.Command, dir, lock string) error {
-	c := exec.Command("sh", "-c", lock) //nolint:gosec // G204 -- the command is a constant of the embedded profile
+	parent := cmd.Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, lockTimeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, "sh", "-c", lock) //nolint:gosec // G204 -- the command is a constant of the embedded profile
 	c.Dir = dir
 	c.Stdout = cmd.ErrOrStderr()
 	c.Stderr = cmd.ErrOrStderr()
+	c.WaitDelay = 5 * time.Second // a child of sh that outlives the kill must not hold Wait open
 	return c.Run()
 }

@@ -9,14 +9,17 @@
 // Contract with the consumers of Commands (CI, `zenify modules plan`):
 //
 //   - A Step's Run is a shell command line, run with `sh -c` from the repo
-//     root. A strict profile's steps start with `cd <module dir> &&`; a
-//     ratchet profile's steps are the commands the manifest declares, verbatim.
+//     root. A strict profile's steps read `cd <module dir> && { <command>; }`;
+//     a ratchet profile's steps are the commands the manifest declares,
+//     verbatim (only lint, type and test, in that order).
 //   - Before the first step the runner installs the module's own dependencies
-//     from its lockfile (frozen) and every Tool of the plan. Python tools go
-//     into the interpreter that holds those dependencies, because basedpyright
-//     resolves imports from it.
+//     from its lockfile (frozen) and every Tool of the plan, whatever the
+//     module's language: a Go or TypeScript module needs pip lizard and npm
+//     jscpd as well. Python tools go into the interpreter that holds the
+//     module's dependencies, because basedpyright resolves imports from it.
 //   - Tool.Name is "<installer>:<package>": pip -> `pip install <package>==<v>`,
-//     npm -> `npm install -g <package>@<v>`, go -> `go install <package>@v<v>`.
+//     npm -> `npm install -g --ignore-scripts <package>@<v>`, go ->
+//     `go install <package>@v<v>`. Every version is exact: three numeric components, or four for a package such as shellcheck-py.
 //     A TypeScript module's own devDependencies are not Tools: they come from
 //     its package-lock.json, and the "pins" step fails when they drift from the
 //     profile's versions.
@@ -83,6 +86,7 @@ type spec struct {
 	DefaultRuntime string         `yaml:"defaultRuntime"`
 	Lockfile       string         `yaml:"lockfile"`
 	Lock           string         `yaml:"lock"`
+	NonCode        []string       `yaml:"nonCode"`
 	Local          []localSpec    `yaml:"local"`
 	Tools          []toolSpec     `yaml:"tools"`
 	Exceptions     []routeSpec    `yaml:"exceptions"`
@@ -103,8 +107,9 @@ type toolSpec struct {
 }
 
 type routeSpec struct {
-	Target  string `yaml:"target"`
-	Pattern string `yaml:"pattern"`
+	Target  string   `yaml:"target"`
+	Pattern string   `yaml:"pattern"`
+	Deny    []string `yaml:"deny"`
 	re      *regexp.Regexp
 }
 
@@ -127,10 +132,26 @@ type scaffoldSpec struct {
 }
 
 var (
-	pinnedVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
-	installerForm = regexp.MustCompile(`^(pip|npm|go):[^\s:]+$`)
+	// pinnedVersion is exact: npm and go read a shorter version as a range or a prefix.
+	pinnedVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 	loadOnce      = sync.OnceValues(loadCatalog)
+	// installerPackage is what a package name may look like per installer: it
+	// starts with a letter or digit (so never an option) and has no shell or
+	// version-selector characters.
+	installerPackage = map[string]*regexp.Regexp{
+		"pip": regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`),
+		"npm": regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`),
+		"go":  regexp.MustCompile(`^[a-z0-9][A-Za-z0-9._~/-]*$`),
+	}
 )
+
+// validInstall reports whether install is "<installer>:<package>" with a known
+// installer and a package name that installer accepts.
+func validInstall(install string) bool {
+	kind, pkg, ok := strings.Cut(install, ":")
+	re := installerPackage[kind]
+	return ok && re != nil && re.MatchString(pkg)
+}
 
 // catalog returns the parsed profiles keyed by name. The data is embedded at
 // build time and the tests parse all of it, so a failure here is a build bug.
@@ -181,6 +202,9 @@ func loadSpec(dir string) (*spec, error) {
 	return sp, nil
 }
 
+// validate checks a spec's shape and that every template and scaffold path
+// parses. Rendering with real values needs a module, so the tests render every
+// profile.
 func (sp *spec) validate(dir string) error {
 	lang, mode, ok := modules.SplitProfile(sp.Name)
 	if !ok || lang != sp.Lang || (mode == modules.ModeStrict) != sp.Strict {
@@ -197,14 +221,14 @@ func (sp *spec) validate(dir string) error {
 	}
 	ids := map[string]bool{}
 	for _, t := range sp.Tools {
-		if ids[t.ID] || !installerForm.MatchString(t.Install) || !pinnedVersion.MatchString(t.Version) {
-			return fmt.Errorf("tool %q: duplicate id, bad installer %q or unpinned version %q", t.ID, t.Install, t.Version)
+		if ids[t.ID] || !validInstall(t.Install) || !pinnedVersion.MatchString(t.Version) {
+			return fmt.Errorf("tool %q: duplicate id, bad installer %q or inexact version %q", t.ID, t.Install, t.Version)
 		}
 		ids[t.ID] = true
 	}
 	for _, l := range sp.Local {
 		if !pinnedVersion.MatchString(l.Version) {
-			return fmt.Errorf("local dependency %q has unpinned version %q", l.ID, l.Version)
+			return fmt.Errorf("local dependency %q has inexact version %q", l.ID, l.Version)
 		}
 	}
 	for _, s := range sp.Steps {
@@ -215,11 +239,17 @@ func (sp *spec) validate(dir string) error {
 		}
 	}
 	for i := range sp.Exceptions {
-		re, err := regexp.Compile(sp.Exceptions[i].Pattern)
+		// A rule must match the whole pattern, however the profile wrote it.
+		re, err := regexp.Compile("^(?:" + sp.Exceptions[i].Pattern + ")$")
 		if err != nil {
 			return fmt.Errorf("exception route %q: %w", sp.Exceptions[i].Target, err)
 		}
 		sp.Exceptions[i].re = re
+		for _, d := range sp.Exceptions[i].Deny {
+			if !re.MatchString(d) {
+				return fmt.Errorf("exception route %q: denied rule %q does not match the route's pattern", sp.Exceptions[i].Target, d)
+			}
+		}
 	}
 	if len(sp.Steps) == 0 || len(sp.Files) == 0 || len(sp.Scaffold) == 0 {
 		return fmt.Errorf("a strict profile needs files, steps and scaffold")
@@ -227,6 +257,11 @@ func (sp *spec) validate(dir string) error {
 	for _, s := range sp.Steps {
 		if _, err := execString(s.Name, s.Run, sp, nil); err != nil {
 			return fmt.Errorf("step %q: %w", s.Name, err)
+		}
+	}
+	for _, f := range sp.Scaffold {
+		if _, err := template.New(f.Path).Funcs(stubFuncs()).Parse(f.Path); err != nil {
+			return fmt.Errorf("scaffold path %q: %w", f.Path, err)
 		}
 	}
 	for _, name := range templateNames(sp) {
@@ -279,6 +314,11 @@ func (p Profile) DefaultRuntime() string { return p.spec.DefaultRuntime }
 // the module directory, or "" when the language has none.
 func (p Profile) LockfileName() string { return p.spec.Lockfile }
 
+// NonCodeFiles are the files of a new module that `modules check` cannot
+// classify (the AGENTS.md, a package.json, a go.mod), relative to the module
+// directory; `zenify module new` lists them in nonCode of the manifest.
+func (p Profile) NonCodeFiles() []string { return append([]string(nil), p.spec.NonCode...) }
+
 // LockCommand is run once in a new module's directory to create its lockfile,
 // or "" when the scaffold writes the lockfile itself.
 func (p Profile) LockCommand() string { return p.spec.Lock }
@@ -309,8 +349,9 @@ func (p Profile) steps(root string, withCD bool) ([]Step, error) {
 		if err != nil {
 			return nil, fmt.Errorf("step %s: %w", s.Name, err)
 		}
-		if withCD && root != "." {
-			run = "cd " + root + " && " + run
+		if withCD {
+			// The braces keep a step with several statements in the module directory.
+			run = "cd " + root + " && { " + run + "; }"
 		}
 		step := Step{Name: s.Name, Run: run}
 		for _, id := range s.Tools {
@@ -323,25 +364,13 @@ func (p Profile) steps(root string, withCD bool) ([]Step, error) {
 }
 
 // ratchetSteps turns a ratchet module's declared commands into steps: lint,
-// type and test first, in that order, then any other key by name.
+// type and test, in that order. The manifest validation allows no other key.
 func ratchetSteps(m modules.Module) []Step {
 	var out []Step
-	seen := map[string]bool{}
 	for _, name := range []string{"lint", "type", "test"} {
 		if run, ok := m.Commands[name]; ok {
 			out = append(out, Step{Name: name, Run: run})
-			seen[name] = true
 		}
-	}
-	var rest []string
-	for name := range m.Commands {
-		if !seen[name] {
-			rest = append(rest, name)
-		}
-	}
-	sort.Strings(rest)
-	for _, name := range rest {
-		out = append(out, Step{Name: name, Run: m.Commands[name]})
 	}
 	return out
 }

@@ -19,6 +19,7 @@ Tools to install (`<installer>:<package>@<version>`): {{range $i, $t := .Tools}}
 ## Rules
 
 - `//nolint:<linter> // <reason>`: a linter name and an explanation are both required, and an unused directive fails the gate.
-- To switch a linter off for the whole module, add an entry to `exceptions` of this module in `.github/modules.json` with `rule` (the linter name), `reason` and `expires`, then run `zenify modules render`. That file is reviewed as a CI gate change.
+- `lizard forgive` fails the `suppressions` step: fix the code. So does a `whitelizard.txt`, a `.jscpd.json` or a `jscpd` object in a `package.json` in this directory, because it changes what lizard or jscpd measure.
+- To switch a linter off for the whole module, add an entry to `exceptions` of this module in `.github/modules.json` with `rule` (the linter name), `reason` and `expires`, then run `zenify modules render`. That file is reviewed as a CI gate change. `nolintlint` and `gocognit` cannot be switched off.
 - Coverage of the module must stay at or above 80%.
 - Keep this file under 8 KiB.

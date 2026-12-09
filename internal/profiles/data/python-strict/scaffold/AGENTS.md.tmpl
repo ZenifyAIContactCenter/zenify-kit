@@ -1,10 +1,10 @@
 # AGENTS.md: {{.Name}}
 
-Strict Python module, profile `{{.Profile}}@{{.ProfileVersion}}`. It is new code, so the gate has no baseline: a warning is an error and every suppression names its rule and a reason.
+Strict Python module, profile `{{.Profile}}@{{.ProfileVersion}}`. It is new code, so the gate has no baseline: a warning is an error and there is no inline suppression.
 
 ## Layout
 
-- `src/{{.Pkg}}/`: the code. `tests/`: the tests. `src/` is on the import path.
+- `src/{{.Pkg}}/`: the code. `tests/`: the tests. `src/` is on the import path. Python files live only there: the `layout` step fails on a `.py` anywhere else, because the other steps only look at `src` and `tests`.
 - `requirements.txt`: runtime dependencies, one exact pin per line.
 - `ruff.toml`, `pyrightconfig.json`, `pytest.ini`: generated from the profile. Do not edit them; CI renders them again and fails on any difference.
 
@@ -19,7 +19,7 @@ Tools to install (`<installer>:<package>@<version>`): {{range $i, $t := .Tools}}
 
 ## Rules
 
-- A suppression (`# noqa`, `# pyright: ignore`) names the rule and says why in the same comment. An unused one fails the gate. Do not use a bare `# type: ignore`.
-- To waive a rule for the whole module, add an entry to `exceptions` of this module in `.github/modules.json` with `rule`, `reason` and `expires`, then run `zenify modules render`. That file is reviewed as a CI gate change.
+- No inline suppression: `# noqa`, `# ruff:`, `# type: ignore`, any `# pyright:` comment, `# pragma: no cover` and `lizard forgive` fail the `suppressions` step. Fix the code, or waive the rule for the module in `exceptions` (next point), where it has a reason and an expiry. A `whitelizard.txt`, a `.jscpd.json` or a `jscpd` object in a `package.json` in this directory also fails that step, because it changes what lizard or jscpd measure; `pytest.ini` points coverage at itself, so a `.coveragerc` has no effect.
+- To waive a rule for the whole module, add an entry to `exceptions` of this module in `.github/modules.json` with `rule`, `reason` and `expires`, then run `zenify modules render`. That file is reviewed as a CI gate change. The complexity thresholds (`C901`, `PLR0912`, `PLR0913`, `PLR0915`), `RUF100`, `PGH003`, `reportIgnoreCommentWithoutRule` and `reportUnnecessaryTypeIgnoreComment` cannot be waived.
 - Mark an expected failure with `xfail(strict=True)`; the profile makes `xfail` strict.
 - Keep this file under 8 KiB.

@@ -6,11 +6,14 @@ lang: python
 strict: true
 defaultRuntime: "3.12"
 lockfile: requirements.txt
+# Files `zenify module new` writes that `modules check` cannot classify, so it
+# lists them in nonCode of the manifest (paths relative to the module directory).
+nonCode: [AGENTS.md]
 
 # Tools the runner installs before running a step. install is "<installer>:<package>":
 #   pip  -> pip install <package>==<version>, into the interpreter that holds the
 #           module's own dependencies (basedpyright resolves imports from it)
-#   npm  -> npm install -g <package>@<version>
+#   npm  -> npm install -g --ignore-scripts <package>@<version>
 tools:
   - {id: ruff, install: "pip:ruff", version: "0.17.6"}
   - {id: basedpyright, install: "pip:basedpyright", version: "1.40.2"}
@@ -19,10 +22,20 @@ tools:
   - {id: lizard, install: "pip:lizard", version: "1.26.1"}
   - {id: jscpd, install: "npm:jscpd", version: "5.4.3"}
 
-# Which tool an exception rule id belongs to; first match wins.
+# Which tool an exception rule id belongs to; first match wins. A ruff rule is
+# a full code, because ruff also accepts a prefix such as PLR091 and would switch
+# off ten rules under one reason. The pylint codes (PLC, PLE, PLR, PLW) have four
+# digits, every other code three, so the pattern keeps PL* out of the
+# three-digit branch. deny lists the
+# rules no module may waive: thresholds that lizard also enforces, and the rules
+# that police suppressions.
 exceptions:
-  - {target: basedpyright, pattern: '^report[A-Za-z]+$'}
-  - {target: ruff, pattern: '^[A-Z]{1,4}[0-9]{0,4}$'}
+  - target: basedpyright
+    pattern: '^report[A-Za-z]+$'
+    deny: [reportIgnoreCommentWithoutRule, reportUnnecessaryTypeIgnoreComment]
+  - target: ruff
+    pattern: '^(?:PL[CERW][0-9]{4}|(?:[A-OQ-Z][A-Z]{0,4}|P(?:[A-KM-Z][A-Z]{0,3})?)[0-9]{3})$'
+    deny: [C901, PLR0912, PLR0913, PLR0915, RUF100, PGH003]
 
 # Rendered config, path relative to the module directory.
 files:
@@ -31,8 +44,28 @@ files:
   - {path: pytest.ini, template: files/pytest.ini.tmpl, comment: "#"}
 
 # Steps run from the module directory. The runner has already installed the
-# module's dependencies from its lockfile and the tools above.
+# module's dependencies from its lockfile and the tools above. The gate covers
+# src/ and tests/, so layout fails on code anywhere else, and suppressions
+# keeps the suppression budget at zero: a rule is waived in exceptions of the
+# manifest, never in the source.
 steps:
+  - name: layout
+    run: >-
+      bad=$(find . \( -path ./src -o -path ./tests -o -path ./.venv -o -path ./venv -o -path ./.git -o -path ./.tox
+      -o -path ./build -o -path ./dist -o -path ./.eggs -o -path ./node_modules \) -prune
+      -o -type f \( -name "*.py" -o -name "*.pyi" \) -print);
+      [ -z "$bad" ] || { printf "%s\n" "$bad" >&2;
+      echo "code outside src/ and tests/ is never linted, type-checked or measured: move it there" >&2; exit 1; }
+  # whitelizard.txt, .jscpd.json and a jscpd key in package.json would change
+  # what lizard and jscpd measure without being rendered, so they are refused;
+  # pytest.ini points coverage at itself (--cov-config), so a .coveragerc is ignored.
+  - name: suppressions
+    run: >-
+      for f in whitelizard.txt .jscpd.json; do [ ! -e "$f" ] || { echo "$f changes what a gate measures: delete it" >&2; exit 1; }; done;
+      [ ! -f package.json ] || ! grep -qE '"jscpd"[[:space:]]*:[[:space:]]*\{' package.json || { echo "a jscpd key in package.json changes what the duplication gate measures: delete it" >&2; exit 1; };
+      grep -rniE "#[[:space:]]*(noqa|ruff:|flake8:|(based)?pyright:|mypy:|type:[[:space:]]*ignore|pragma[[:space:]:]*no[[:space:]]*(cover|branch)|lizard[[:space:]]+forgive)" src tests
+      && { echo "inline suppression: fix the code, or waive the rule in exceptions of .github/modules.json" >&2; exit 1; };
+      [ $? -ne 2 ]
   - {name: lint, tools: [ruff], run: "ruff check --config ruff.toml --no-cache src tests"}
   - {name: type, tools: [basedpyright], run: "basedpyright -p pyrightconfig.json"}
   - {name: test, tools: [pytest, pytest-cov], run: "pytest -c pytest.ini"}
