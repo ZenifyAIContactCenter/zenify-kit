@@ -898,7 +898,7 @@ func symlinkTargetTracked(repo, link string, tracked map[string]bool) bool {
 		return false
 	}
 	cur := filepath.ToSlash(rel)
-	for hops := 0; hops < 10; hops++ {
+	for hops := 0; hops < 40; hops++ {
 		li, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(cur)))
 		if err != nil || !tracked[cur] {
 			return false
@@ -907,7 +907,7 @@ func symlinkTargetTracked(repo, link string, tracked map[string]bool) bool {
 			return true
 		}
 		dest, err := os.Readlink(filepath.Join(repo, filepath.FromSlash(cur)))
-		if err != nil || filepath.IsAbs(dest) {
+		if err != nil || filepath.IsAbs(dest) || hasInnerDotDot(filepath.ToSlash(dest)) {
 			return false
 		}
 		cur = path.Join(path.Dir(cur), filepath.ToSlash(dest))
@@ -935,4 +935,22 @@ func pruneDanglingSymlinks(repo string, m Manifest, tracked map[string]bool) {
 			}
 		}
 	}
+}
+
+// hasInnerDotDot reports a ".." after a real segment (a/../b): path.Join would
+// fold it away, but on disk it needs a/ to exist. Leading "../" is fine.
+func hasInnerDotDot(p string) bool {
+	seenName := false
+	for _, seg := range strings.Split(p, "/") {
+		switch seg {
+		case "..":
+			if seenName {
+				return true
+			}
+		case "", ".":
+		default:
+			seenName = true
+		}
+	}
+	return false
 }

@@ -442,3 +442,15 @@ func TestCheck_AbsoluteOrUntrackedHopSymlinkDoesNotCount(t *testing.T) {
 		}
 	}
 }
+
+func TestHasInnerDotDot(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{{"../a", false}, {"../../a", false}, {"a/../b", true}, {"missing/../real.lock", true}, {"a/b", false}}
+	for _, c := range cases {
+		if got := hasInnerDotDot(c.in); got != c.want {
+			t.Errorf("hasInnerDotDot(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
