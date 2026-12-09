@@ -1358,3 +1358,52 @@ func TestSpecValidationRejectsABrokenProfile(t *testing.T) {
 		}
 	}
 }
+
+// The scaffold's .gitignore names generated directories at the module root only: a source
+// directory that happens to be called venv, build or dist (src/venv/helper.py) must stay committable,
+// or the layout step, which reads git's file list, would never see it.
+func TestScaffoldGitignoreIgnoresGeneratedDirectoriesOnlyAtTheModuleRoot(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	cases := []struct {
+		lang            string
+		ignored, intact []string
+	}{
+		{"python", []string{".venv/x.py", "venv/x.py", "build/x.py", "dist/x.py", "__pycache__/x.pyc"},
+			[]string{"src/venv/x.py", "src/.venv/x.py", "src/build/x.py", "src/dist/x.py", "src/app/x.py"}},
+		{"typescript", []string{"coverage/x.js", "node_modules/p/x.js", "dist/x.js", "build/x.js"},
+			[]string{"src/coverage/x.ts", "src/dist/x.ts", "src/build/x.ts", "src/app.ts"}},
+	}
+	for _, tc := range cases {
+		files, err := Scaffold(mustLookup(t, tc.lang+"-strict"), strictModule(tc.lang), ScaffoldOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := t.TempDir()
+		if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil { //nolint:gosec // G204 -- fixed arguments, repo is a temp dir
+			t.Fatalf("git init: %v\n%s", err, out)
+		}
+		for _, f := range files {
+			if filepath.Base(f.Path) == ".gitignore" {
+				if err := os.WriteFile(filepath.Join(repo, ".gitignore"), f.Content, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		ignoredNow := func(p string) bool {
+			// `git check-ignore -q` exits 0 when the path is ignored and 1 when it is not.
+			err := exec.Command("git", "-C", repo, "check-ignore", "-q", "--", p).Run() //nolint:gosec // G204 -- fixed arguments, repo is a temp dir
+			return err == nil
+		}
+		for _, p := range tc.ignored {
+			if !ignoredNow(p) {
+				t.Errorf("%s: %s is generated output and must be ignored", tc.lang, p)
+			}
+		}
+		for _, p := range tc.intact {
+			if ignoredNow(p) {
+				t.Errorf("%s: %s is source and must not be ignored", tc.lang, p)
+			}
+		}
+	}
+}
