@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
-	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -146,7 +145,7 @@ func SeedAppName(w Workspace, slug string) string {
 // appValues returns the values the kit owns for app a: for the seed app its
 // slug, domain and seed.tag; for an app with an image its image.tag, the
 // ingress hosts lists and its podAnnotations (config revision, plus the
-// OpenBao injector ones for a repo in InjectRepos); nothing for a datastore.
+// OpenBao injector ones for an app with openbaoEnv); nothing for a datastore.
 func appValues(w Workspace, a WorkspaceApp, slug, domain, configRev string, images map[string]string, kept map[string]string) (map[string]any, error) {
 	if a.Seed {
 		tag := images[w.Seed.Repo]
@@ -171,7 +170,7 @@ func appValues(w Workspace, a WorkspaceApp, slug, domain, configRev string, imag
 		// a new helm commit changes the pod template, so the pods roll with their config
 		ann[ConfigRevisionAnnotation] = configRev
 	}
-	if slices.Contains(InjectRepos, a.Repo) {
+	if a.OpenbaoEnv {
 		maps.Copy(ann, injectorAnnotations(slug, a.Repo))
 	}
 	if len(ann) > 0 {

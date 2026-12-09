@@ -27,7 +27,7 @@ Key không có trong KV thì lệnh in `<KEY> is not set in openbao env/<slug>/<
 | Cờ | Ý nghĩa |
 |---|---|
 | `--local` | Bắt buộc: nhắm devbox k3s cục bộ. |
-| `--app` | Bắt buộc: repo của biến, hiện chỉ `contact-center-be`. |
+| `--app` | Bắt buộc: repo của biến; phải có app `openbaoEnv: true` trong `infra.json`. |
 | `--slug` | Slug của env. Mặc định là worktree hiện tại. |
 
 ## Ví dụ

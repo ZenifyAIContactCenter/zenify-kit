@@ -143,7 +143,8 @@ zenify infra env ls --app contact-center-be --local [--reveal] [--json]  # mặc
 
 `--slug` mặc định là worktree đang đứng; ngoài worktree thì truyền `--slug`. Biến được ghi vào `/app/.env` của pod lúc khởi động, nên `set` và `unset` restart các Deployment của repo.
 
-- **Phạm vi 2d-1:** mới nối `contact-center-be`; các repo khác chưa đọc OpenBao.
+- **Phạm vi 2d-1:** mới nối `contact-center-be`; các repo khác chưa đọc OpenBao. Kit không ghi cứng tên repo: app nào đọc OpenBao do `infra.json` khai bằng `"openbaoEnv": true` trên từng mục `envApps[]`.
+- **Bật trong `infra.json` sau khi phát hành kit:** chỉ thêm `"openbaoEnv": true` vào các app `contact-center-be` (api và các worker) của `infra.json` dùng chung SAU khi bản kit có trường này đã phát hành, vì kit cũ từ chối trường lạ (`ParseWorkspace` dùng `DisallowUnknownFields`). Chưa bật thì pod không có injector và `zenify infra env` thoát mã 2.
 - **Khoá bị từ chối:** khoá đặt làm container env trong `envs/local/<repo>.yaml` (ví dụ `NODE_ENV`) thì `env set` từ chối và thoát khác 0, vì container env thắng `.env` và giá trị trong OpenBao sẽ không có tác dụng.
 - **Sau khi nâng kit:** chạy `zenify infra up --local` một lần để cập nhật chart platform và policy OpenBao.
 - **Xoá env:** `zenify infra rm <slug> --local --apply` xoá luôn đường KV và role của env.

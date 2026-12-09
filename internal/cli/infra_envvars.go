@@ -29,7 +29,7 @@ type envVarsOpts struct {
 
 func (o *envVarsOpts) bind(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&o.local, "local", false, "target the local k3s devbox (required)")
-	cmd.Flags().StringVar(&o.app, "app", "", "repo whose .env keys to manage, e.g. contact-center-be (required)")
+	cmd.Flags().StringVar(&o.app, "app", "", "repo whose .env keys to manage, e.g. <repo> (required)")
 	cmd.Flags().StringVar(&o.slug, "slug", "", "env slug (default: the worktree the current directory is in)")
 }
 
@@ -101,53 +101,47 @@ func checkEnvKey(k string) error {
 	return nil
 }
 
-// envVarsSlug checks --local and --app, then returns the env slug: --slug,
-// else the worktree the current directory is in.
-func (d infraDeps) envVarsSlug(o envVarsOpts) (string, error) {
+// envVarsTarget checks --local and --app (a repo some openbaoEnv app of the
+// workspace runs), then returns the env slug (--slug, else the worktree the
+// current directory is in) and the workspace.
+func (d infraDeps) envVarsTarget(o envVarsOpts) (string, infra.Workspace, error) {
 	if err := requireLocal(o.local); err != nil {
-		return "", err
+		return "", infra.Workspace{}, err
 	}
 	if o.app == "" {
-		return "", exitcode.New(exitcode.BadArgs, errors.New("--app is required"))
+		return "", infra.Workspace{}, exitcode.New(exitcode.BadArgs, errors.New("--app is required"))
 	}
-	if !slices.Contains(infra.InjectRepos, o.app) {
-		return "", exitcode.New(exitcode.BadArgs, fmt.Errorf("--app %s: not supported yet (supported: %s)", o.app, strings.Join(infra.InjectRepos, ", ")))
-	}
-	slug := o.slug
-	if slug == "" {
-		ws, ok, err := d.workspace()
-		if err != nil {
-			return "", failStep("workspace", err)
-		}
-		if !ok {
-			return "", failStep("workspace", errors.New("no zenify workspace found (run zenify up first)"))
-		}
-		if slug, ok, err = d.cwdWorktreeSlug(ws); err != nil {
-			return "", err
-		}
-		if !ok {
-			return "", exitcode.New(exitcode.BadArgs, errors.New("not in a worktree: pass --slug"))
-		}
-	}
-	if err := infra.ValidSlug(slug); err != nil {
-		return "", exitcode.New(exitcode.BadArgs, err)
-	}
-	return slug, nil
-}
-
-// repoDeployments lists the Deployments of o.app in env slug.
-func (d infraDeps) repoDeployments(ctx context.Context, slug, app string) ([]string, error) {
 	ws, ok, err := d.workspace()
 	if err != nil {
-		return nil, failStep("workspace", err)
+		return "", infra.Workspace{}, failStep("workspace", err)
 	}
 	if !ok {
-		return nil, failStep("workspace", errors.New("no zenify workspace found (run zenify up first)"))
+		return "", infra.Workspace{}, failStep("workspace", errors.New("no zenify workspace found (run zenify up first)"))
 	}
 	w, err := d.spec(ws)
 	if err != nil {
-		return nil, failStep("workspace", err)
+		return "", infra.Workspace{}, failStep("workspace", err)
 	}
+	if !slices.Contains(infra.InjectedRepos(w), o.app) {
+		return "", infra.Workspace{}, exitcode.New(exitcode.BadArgs, fmt.Errorf("repo %s has no app with openbaoEnv in infra.json", o.app))
+	}
+	slug := o.slug
+	if slug == "" {
+		if slug, ok, err = d.cwdWorktreeSlug(ws); err != nil {
+			return "", infra.Workspace{}, err
+		}
+		if !ok {
+			return "", infra.Workspace{}, exitcode.New(exitcode.BadArgs, errors.New("not in a worktree: pass --slug"))
+		}
+	}
+	if err := infra.ValidSlug(slug); err != nil {
+		return "", infra.Workspace{}, exitcode.New(exitcode.BadArgs, err)
+	}
+	return slug, w, nil
+}
+
+// repoDeployments lists the Deployments of repo app in env slug.
+func (d infraDeps) repoDeployments(ctx context.Context, w infra.Workspace, slug, app string) ([]string, error) {
 	deps, err := infra.RepoDeployments(ctx, d.runner, w, slug, app)
 	if err != nil {
 		return nil, failStep("deployments", err)
@@ -155,7 +149,6 @@ func (d infraDeps) repoDeployments(ctx context.Context, slug, app string) ([]str
 	return deps, nil
 }
 
-// restart restarts deps and waits for them.
 func (d infraDeps) restart(ctx context.Context, out io.Writer, slug string, deps []string) error {
 	fmt.Fprintf(out, "restarting %s in %s\n", strings.Join(deps, ", "), infra.EnvNamespace(slug))
 	if err := infra.RestartDeployments(ctx, d.runner, slug, deps); err != nil {
@@ -181,11 +174,11 @@ func (d infraDeps) runEnvSet(ctx context.Context, out io.Writer, o envVarsOpts, 
 		}
 		vals[k] = v
 	}
-	slug, err := d.envVarsSlug(o)
+	slug, w, err := d.envVarsTarget(o)
 	if err != nil {
 		return err
 	}
-	deps, err := d.repoDeployments(ctx, slug, o.app)
+	deps, err := d.repoDeployments(ctx, w, slug, o.app)
 	if err != nil {
 		return err
 	}
@@ -218,11 +211,11 @@ func (d infraDeps) runEnvUnset(ctx context.Context, out io.Writer, o envVarsOpts
 			return err
 		}
 	}
-	slug, err := d.envVarsSlug(o)
+	slug, w, err := d.envVarsTarget(o)
 	if err != nil {
 		return err
 	}
-	deps, err := d.repoDeployments(ctx, slug, o.app)
+	deps, err := d.repoDeployments(ctx, w, slug, o.app)
 	if err != nil {
 		return err
 	}
@@ -244,7 +237,7 @@ func (d infraDeps) runEnvUnset(ctx context.Context, out io.Writer, o envVarsOpts
 }
 
 func (d infraDeps) runEnvLs(ctx context.Context, out io.Writer, o envVarsOpts, asJSON, reveal bool) error {
-	slug, err := d.envVarsSlug(o)
+	slug, _, err := d.envVarsTarget(o)
 	if err != nil {
 		return err
 	}

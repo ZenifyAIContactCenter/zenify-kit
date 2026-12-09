@@ -117,7 +117,7 @@ func envVarsInfra(t *testing.T) (infraDeps, *envVarsCluster) {
 	d.spec = func(string) (infra.Workspace, error) {
 		return infra.Workspace{EnvApps: []infra.WorkspaceApp{
 			{Key: "mongo", Phase: 1},
-			{Key: "contact-center-be", Phase: 2, Repo: "contact-center-be", Svc: "be"},
+			{Key: "contact-center-be", Phase: 2, Repo: "contact-center-be", Svc: "be", OpenbaoEnv: true},
 			{Key: "contact-center-web", Phase: 2, Repo: "contact-center-web", Svc: "web"},
 		}}, nil
 	}
@@ -233,10 +233,10 @@ func TestInfraEnvUnset_RemovesPresentKeysOnly(t *testing.T) {
 	}
 }
 
-func TestInfraEnv_RepoWithoutOpenBaoIsNotSupported(t *testing.T) {
+func TestInfraEnv_RepoWithoutOpenbaoEnvAppIsBadArgs(t *testing.T) {
 	d, _ := envVarsInfra(t)
 	_, _, err := runInfra(d, "env", "ls", "--local", "--app", "chatting", "--slug", "x")
-	if exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "not supported yet") {
+	if exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "repo chatting has no app with openbaoEnv in infra.json") {
 		t.Fatalf("err = %v", err)
 	}
 }

@@ -77,6 +77,10 @@ type WorkspaceApp struct {
 	Seed bool `json:"seed,omitempty"`
 	// Profiles lists the profiles (core, full) the app belongs to; absent = both.
 	Profiles []string `json:"profiles,omitempty"`
+	// OpenbaoEnv gives the app's pods the OpenBao Agent Injector annotations
+	// that render KV env/<slug>/<repo> of its repo into /vault/secrets/.env;
+	// `infra env --app <repo>` works only for a repo with such an app.
+	OpenbaoEnv bool `json:"openbaoEnv,omitempty"`
 }
 
 // Profiles of `zenify infra up --local --profile`.

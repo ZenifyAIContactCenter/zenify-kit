@@ -157,7 +157,7 @@ func TestInfraDeploy_SlugFromWorktree(t *testing.T) {
 		t.Errorf("CA not published into env-x: %v", *f.steps)
 	}
 	// FR-12.2: the env's OpenBao role exists before its pods log in with it; the
-	// neutral fixture runs no InjectRepos repo, so no placeholder KV is asked for
+	// neutral fixture has no openbaoEnv app, so no placeholder KV is asked for
 	if b, a := indexOf(*f.steps, "env-openbao x "), indexOf(*f.steps, "apply"); b < 0 || a < b {
 		t.Errorf("openbao env not prepared before apply: %v", *f.steps)
 	}

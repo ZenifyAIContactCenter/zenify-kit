@@ -384,12 +384,12 @@ func TestRenderEnvAppRev_RootCarriesProfileAndRevision(t *testing.T) {
 	}
 }
 
-// Business rule (FR-12.3): the be pod gets the OpenBao injector annotations
-// that render env/<slug>/<repo> into /vault/secrets/.env before it starts;
-// an app of another repo gets none.
+// Business rule (FR-12.3): an app with openbaoEnv gets the OpenBao injector
+// annotations that render env/<slug>/<repo> into /vault/secrets/.env before
+// it starts; an app without it gets none.
 func TestAppValues_InjectorAnnotationsOnInjectedRepo(t *testing.T) {
 	images := map[string]string{"contact-center-be": "t1", "shop-api": "t2"}
-	be := WorkspaceApp{Key: "be", Phase: 2, Repo: "contact-center-be"}
+	be := WorkspaceApp{Key: "be", Phase: 2, Repo: "contact-center-be", OpenbaoEnv: true}
 	v, err := appValues(Workspace{}, be, "x", "zenify.test", "c0ffee1", images, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -422,12 +422,14 @@ func TestAppValues_InjectorAnnotationsOnInjectedRepo(t *testing.T) {
 	}
 }
 
-// Business rule: only a repo some app of the active profile runs gets a
-// placeholder KV; a profile without be leaves OpenBao without its KV.
+// Business rule: only the repo of an openbaoEnv app the active profile runs
+// gets a placeholder KV (once, though api and workers share it); a profile
+// without be leaves OpenBao without its KV.
 func TestInjectedRepos(t *testing.T) {
-	be := WorkspaceApp{Key: "be", Phase: 2, Repo: "contact-center-be"}
+	be := WorkspaceApp{Key: "be", Phase: 2, Repo: "contact-center-be", OpenbaoEnv: true}
+	worker := WorkspaceApp{Key: "be-worker", Phase: 2, Repo: "contact-center-be", OpenbaoEnv: true}
 	api := WorkspaceApp{Key: "shop-api", Phase: 2, Repo: "shop-api"}
-	if got := InjectedRepos(Workspace{EnvApps: []WorkspaceApp{api, be}}); !reflect.DeepEqual(got, []string{"contact-center-be"}) {
+	if got := InjectedRepos(Workspace{EnvApps: []WorkspaceApp{api, be, worker}}); !reflect.DeepEqual(got, []string{"contact-center-be"}) {
 		t.Errorf("with be = %v", got)
 	}
 	if got := InjectedRepos(Workspace{EnvApps: []WorkspaceApp{api}}); len(got) != 0 {

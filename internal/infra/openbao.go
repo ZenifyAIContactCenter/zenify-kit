@@ -229,16 +229,13 @@ func enableOpenBaoMounts(ctx context.Context, r Runner, token []byte) (changed b
 	return changed, nil
 }
 
-// InjectRepos are the repos whose pods get their .env from OpenBao
-// (env/<slug>/<repo>, rendered by the injector into /vault/secrets/.env).
-var InjectRepos = []string{"contact-center-be"}
-
-// InjectedRepos are the InjectRepos some app of w runs, in InjectRepos order.
+// InjectedRepos are the repos of the apps of w with openbaoEnv, whose pods
+// get their .env from OpenBao (env/<slug>/<repo>), once each in app order.
 func InjectedRepos(w Workspace) []string {
 	var out []string
-	for _, repo := range InjectRepos {
-		if slices.ContainsFunc(w.EnvApps, func(a WorkspaceApp) bool { return a.Repo == repo }) {
-			out = append(out, repo)
+	for _, a := range w.EnvApps {
+		if a.OpenbaoEnv && a.Repo != "" && !slices.Contains(out, a.Repo) {
+			out = append(out, a.Repo)
 		}
 	}
 	return out

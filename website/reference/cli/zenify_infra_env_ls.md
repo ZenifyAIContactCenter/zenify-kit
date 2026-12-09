@@ -27,7 +27,7 @@ Mỗi dòng `KEY=***` theo thứ tự tên (bỏ `ZNF_ENV` của kit); `--reveal
 | Cờ | Ý nghĩa |
 |---|---|
 | `--local` | Bắt buộc: nhắm devbox k3s cục bộ. |
-| `--app` | Bắt buộc: repo của biến, hiện chỉ `contact-center-be`. |
+| `--app` | Bắt buộc: repo của biến; phải có app `openbaoEnv: true` trong `infra.json`. |
 | `--slug` | Slug của env. Mặc định là worktree hiện tại. |
 | `--json` | In JSON thay cho dòng `KEY=value`. |
 | `--reveal` | In giá trị thật thay cho `***`. |
