@@ -887,22 +887,35 @@ func GroupViolations(vs []Violation) []Group {
 	return out
 }
 
-// symlinkTargetTracked reports whether the file a symlink points at is inside
-// the repo and tracked: a CI checkout only has what git committed.
+// symlinkTargetTracked reports whether a symlink would resolve in a CI
+// checkout. It follows the chain one hop at a time, lexically, so every link
+// on the way must itself be tracked; an absolute target never counts (it
+// points at this machine's checkout path), and neither does one that leaves
+// the repo.
 func symlinkTargetTracked(repo, link string, tracked map[string]bool) bool {
-	target, err := filepath.EvalSymlinks(link)
+	rel, err := filepath.Rel(repo, link)
 	if err != nil {
 		return false
 	}
-	root, err := filepath.EvalSymlinks(repo)
-	if err != nil {
-		return false
+	cur := filepath.ToSlash(rel)
+	for hops := 0; hops < 10; hops++ {
+		li, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(cur)))
+		if err != nil || !tracked[cur] {
+			return false
+		}
+		if li.Mode()&os.ModeSymlink == 0 {
+			return true
+		}
+		dest, err := os.Readlink(filepath.Join(repo, filepath.FromSlash(cur)))
+		if err != nil || filepath.IsAbs(dest) {
+			return false
+		}
+		cur = path.Join(path.Dir(cur), filepath.ToSlash(dest))
+		if cur == ".." || strings.HasPrefix(cur, "../") {
+			return false
+		}
 	}
-	rel, err := filepath.Rel(root, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return false
-	}
-	return tracked[filepath.ToSlash(rel)]
+	return false
 }
 
 // pruneDanglingSymlinks drops from tracked every lockfile and AGENTS.md or

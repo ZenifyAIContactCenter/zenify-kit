@@ -403,3 +403,42 @@ func TestCheck_DocSymlinkToUntrackedTargetDoesNotCount(t *testing.T) {
 		t.Errorf("an AGENTS.md symlink to an uncommitted file must not count: %v", vs)
 	}
 }
+
+// An absolute symlink breaks as soon as CI checks the repo out elsewhere, and
+// a link whose own hop is untracked is not in the checkout either.
+func TestCheck_AbsoluteOrUntrackedHopSymlinkDoesNotCount(t *testing.T) {
+	for name, mk := range map[string]func(dir string) (target string, untracked []string){
+		"absolute": func(dir string) (string, []string) { return filepath.Join(dir, "real-doc.md"), nil },
+		"untracked hop": func(dir string) (string, []string) {
+			hop := filepath.Join(dir, "hop.md")
+			if err := os.Symlink("real-doc.md", hop); err != nil {
+				t.Skip("symlinks unavailable")
+			}
+			return "hop.md", []string{"hop.md"}
+		},
+	} {
+		files := baseFiles()
+		files["real-doc.md"] = "# doc\n"
+		dir, list := writeRepo(t, files)
+		target, untracked := mk(dir)
+		doc := filepath.Join(dir, "svc", "AGENTS.md")
+		if err := os.Remove(doc); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, doc); err != nil {
+			t.Skip("symlinks unavailable")
+		}
+		if target == "hop.md" {
+			// relative to svc/: point at the repo-root hop
+			_ = os.Remove(doc)
+			if err := os.Symlink("../hop.md", doc); err != nil {
+				t.Fatal(err)
+			}
+			list = append(list, "hop.md")
+		}
+		vs := Check(CheckInput{Repo: dir, Manifest: baseManifest(), Files: list, Untracked: untracked, Provider: fakeProvider{}, Now: testNow})
+		if !has(vs, "agents-own") && !has(vs, "agents-missing") {
+			t.Errorf("%s: symlinked AGENTS.md must not count: %v", name, vs)
+		}
+	}
+}
