@@ -7,7 +7,7 @@ Sau khi sửa `.github/modules.json` (thêm module, đổi `exceptions`), hoặc
 
 ## Kết quả
 
-Lệnh render từng module có profile, ghi file vào repo và in mỗi file đã ghi. File đã khớp thì giữ nguyên. Manifest sai (profile không có, ngoại lệ quá hạn...) thì lệnh không ghi gì và thoát mã 1.
+Lệnh render từng module có profile, ghi file vào repo và in mỗi file đã ghi. File đã khớp thì giữ nguyên. Manifest sai (profile không có, ngoại lệ quá hạn...) thì lệnh không ghi gì và thoát mã 1. Đường dẫn render đi qua symlink, hoặc không đọc ghi được, thì lệnh dừng và thoát mã 2: kit không bao giờ ghi xuyên symlink.
 
 ## Ví dụ
 

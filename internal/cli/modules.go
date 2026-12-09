@@ -68,19 +68,30 @@ func loadManifest(root string) (modules.Manifest, error) {
 func printViolations(u *ui.Writer, vs []modules.Violation) {
 	for _, g := range modules.GroupViolations(vs) {
 		if len(g.Subjects) == 1 {
-			u.Step(ui.StatusFail, g.Subjects[0]+": "+g.Message, "")
+			u.Step(ui.StatusFail, clean(g.Subjects[0])+": "+clean(g.Message), "")
 		} else {
-			u.Step(ui.StatusFail, g.Message, fmt.Sprintf("(%d)", len(g.Subjects)))
+			u.Step(ui.StatusFail, clean(g.Message), fmt.Sprintf("(%d)", len(g.Subjects)))
 			for i, s := range g.Subjects {
 				if i == maxSubjectsShown {
 					u.Note(fmt.Sprintf("... and %d more", len(g.Subjects)-maxSubjectsShown))
 					break
 				}
-				u.Note(s)
+				u.Note(clean(s))
 			}
 		}
-		u.Note("fix: " + g.Fix)
+		u.Note("fix: " + clean(g.Fix))
 	}
+}
+
+// clean replaces control characters, so a file name cannot start a new log
+// line or a CI workflow command.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 func newModulesCheckCmd() *cobra.Command {
@@ -103,7 +114,7 @@ func newModulesCheckCmd() *cobra.Command {
 				return inputErr(err)
 			}
 			files := append(append([]string{}, tracked...), untracked...)
-			vs := modules.Check(modules.CheckInput{Repo: root, Manifest: m, Files: files, Untracked: untracked, Provider: profileProvider, Now: modulesNow()})
+			vs := modules.Check(modules.CheckInput{Repo: root, Manifest: m, Files: files, Untracked: untracked, Provider: profileProvider, Now: modulesNow(), FixRepo: repo})
 			if len(vs) > 0 {
 				printViolations(uiOut(cmd), vs)
 				return exitcode.New(exitcode.Fail, fmt.Errorf("modules check: %d violation(s)", len(vs)))
@@ -207,7 +218,7 @@ func newModulesRenderCmd() *cobra.Command {
 			}
 			written, err := modules.WriteRendered(root, files)
 			if err != nil {
-				return err
+				return inputErr(err)
 			}
 			u := uiOut(cmd)
 			for _, w := range written {

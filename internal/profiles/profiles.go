@@ -1,10 +1,10 @@
 // Package profiles is the catalog of module profiles.
 //
-// STUB, owned by stream N1a: the smallest implementation of the interface the
-// plan fixes, so internal/modules and `zenify modules` can be built and tested
-// before the real catalog exists. Stream N1b replaces this whole file with the
-// real profiles (rendered strict configs, pinned tool versions); whichever of
-// the two PRs merges second rebases onto the other and keeps N1b's version.
+// STUB: the smallest implementation of the interface internal/modules needs,
+// so `zenify modules` can be built and tested before the real catalog exists.
+// The real profiles (rendered strict configs, pinned tool versions) replace
+// this whole file; whichever change merges second rebases onto the other and
+// keeps the real catalog.
 //
 // The stub knows the v1 profile names, renders no files, gives strict profiles
 // no steps, and turns a ratchet module's declared commands into steps.

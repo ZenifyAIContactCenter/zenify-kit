@@ -20,7 +20,7 @@ Khi `zenify modules check` báo file code không thuộc module nào: lệnh `ze
 
 ## Kết quả
 
-Lệnh thêm module vào cuối danh sách và ghi lại manifest theo định dạng chuẩn (thụt hai dấu cách, có xuống dòng cuối). Tên phải là chữ thường, số, `_` hoặc `-`. Lệnh từ chối và thoát mã 2 khi tên đã có, khi thiếu `--include`, `--lang` hay `--profile`, khi profile không có trong kit hoặc thuộc ngôn ngữ khác `--lang`. Lệnh chỉ kiểm tham số, không kiểm file: chạy `zenify modules check` sau đó để biết module đã đủ điều kiện chưa (lockfile, AGENTS.md).
+Lệnh thêm module vào cuối danh sách và ghi lại manifest theo định dạng chuẩn (thụt hai dấu cách, có xuống dòng cuối). Tên phải là chữ thường, số, `_` hoặc `-`. Lệnh từ chối và thoát mã 2 khi tên đã có, khi thiếu `--include`, `--lang` hay `--profile`, khi profile không có trong kit hoặc thuộc ngôn ngữ khác `--lang`, khi `--lockfile` là file code hoặc đường dẫn không sạch, khi `--runtime` không phải một phiên bản (chữ, số, `. _ + -`, tối đa 32 ký tự). Module `*-ratchet` cần thêm khóa `commands` sửa tay trong manifest: `module add` chưa có cờ cho việc đó. Lệnh chỉ kiểm tham số, không kiểm file: chạy `zenify modules check` sau đó để biết module đã đủ điều kiện chưa (lockfile, AGENTS.md).
 
 ## Ví dụ
 
@@ -35,7 +35,7 @@ zenify module add svc --include 'svc/**' --include 'tests/svc/**' --lang python 
 |---|---|
 | `--include` | glob file thuộc module, tính từ gốc repo; lặp cờ để thêm glob (bắt buộc) |
 | `--lang` | ngôn ngữ của module, ví dụ python, typescript, go, shell (bắt buộc) |
-| `--lockfile` | lockfile của module, tính từ gốc repo (bắt buộc trừ module shell) |
+| `--lockfile` | lockfile của module, tính từ gốc repo (`modules check` đòi lockfile, trừ module shell) |
 | `--profile` | profile của kit, ví dụ python-strict hoặc python-ratchet (bắt buộc) |
 | `--repo` | thư mục repo (mặc định: thư mục hiện tại) |
 | `--runtime` | phiên bản runtime CI dựng cho module, ví dụ 3.12 |

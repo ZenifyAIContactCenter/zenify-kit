@@ -3,6 +3,7 @@ package modules
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,10 @@ import (
 func RepoRoot(r gitx.Runner, dir string) (string, error) {
 	out, err := r.Run(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "", fmt.Errorf("%s is not inside a git repository: run from the repo or pass --repo <dir>", dir)
+		if errors.Is(err, exec.ErrNotFound) {
+			return "", fmt.Errorf("cannot run git: it is not installed or not on PATH")
+		}
+		return "", fmt.Errorf("cannot use %s as a git work tree: %s (run from the repo or pass --repo <dir>)", dir, gitErr(err))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -38,8 +42,13 @@ func ListFiles(r gitx.Runner, root string) (tracked, untracked []string, err err
 				continue
 			}
 			info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(f)))
-			if err != nil || info.IsDir() {
-				continue
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				continue // deleted from disk, not yet staged
+			case err != nil:
+				return nil, fmt.Errorf("cannot read %s: %v", f, err)
+			case info.IsDir():
+				continue // submodule or nested repo
 			}
 			files = append(files, f)
 		}

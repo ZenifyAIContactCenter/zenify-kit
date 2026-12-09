@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -64,12 +63,8 @@ func newModuleAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			full := filepath.Join(root, filepath.FromSlash(modules.ManifestPath))
-			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil { //nolint:gosec // G301 -- .github is a tracked repo directory, not private
-				return err
-			}
-			if err := os.WriteFile(full, out, 0o644); err != nil { //nolint:gosec // G306 -- the manifest is tracked in git, world-readable like any repo file
-				return err
+			if err := modules.WriteFileSafe(root, modules.ManifestPath, out); err != nil {
+				return inputErr(err)
 			}
 			u := uiOut(cmd)
 			u.Step(ui.StatusOK, "registered module "+mod.Name, modules.ManifestPath)
@@ -77,12 +72,12 @@ func newModuleAddCmd() *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().StringVar(&repo, "repo", "", "thư mục repo (mặc định: thư mục hiện tại)")                                            //znf:allow-lang
-	c.Flags().StringArrayVar(&include, "include", nil, "glob file thuộc module, tính từ gốc repo; lặp cờ để thêm glob (bắt buộc)") //znf:allow-lang
-	c.Flags().StringVar(&lang, "lang", "", "ngôn ngữ của module, ví dụ python, typescript, go, shell (bắt buộc)")                  //znf:allow-lang
-	c.Flags().StringVar(&profile, "profile", "", "profile của kit, ví dụ python-strict hoặc python-ratchet (bắt buộc)")            //znf:allow-lang
-	c.Flags().StringVar(&lockfile, "lockfile", "", "lockfile của module, tính từ gốc repo (bắt buộc trừ module shell)")            //znf:allow-lang
-	c.Flags().StringVar(&runtime, "runtime", "", "phiên bản runtime CI dựng cho module, ví dụ 3.12")                               //znf:allow-lang
+	c.Flags().StringVar(&repo, "repo", "", "thư mục repo (mặc định: thư mục hiện tại)")                                                      //znf:allow-lang
+	c.Flags().StringArrayVar(&include, "include", nil, "glob file thuộc module, tính từ gốc repo; lặp cờ để thêm glob (bắt buộc)")           //znf:allow-lang
+	c.Flags().StringVar(&lang, "lang", "", "ngôn ngữ của module, ví dụ python, typescript, go, shell (bắt buộc)")                            //znf:allow-lang
+	c.Flags().StringVar(&profile, "profile", "", "profile của kit, ví dụ python-strict hoặc python-ratchet (bắt buộc)")                      //znf:allow-lang
+	c.Flags().StringVar(&lockfile, "lockfile", "", "lockfile của module, tính từ gốc repo (`modules check` đòi lockfile, trừ module shell)") //znf:allow-lang
+	c.Flags().StringVar(&runtime, "runtime", "", "phiên bản runtime CI dựng cho module, ví dụ 3.12")                                         //znf:allow-lang
 	return c
 }
 
@@ -103,6 +98,12 @@ func validateNewModule(mod modules.Module) error {
 		if err := modules.ValidateGlob(g); err != nil {
 			return err
 		}
+	}
+	if err := modules.CheckLockfileShape(mod.Lockfile); err != nil {
+		return err
+	}
+	if err := modules.CheckRuntimeShape(mod.Runtime); err != nil {
+		return err
 	}
 	if !profileProvider.Has(mod.Profile) {
 		return fmt.Errorf("profile %q does not exist, known profiles: %s; a new language needs a PR to zenify-kit that adds its profile", mod.Profile, strings.Join(profileProvider.Names(), ", "))

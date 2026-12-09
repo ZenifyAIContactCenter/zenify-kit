@@ -356,7 +356,7 @@ func TestCheck_Lockfile(t *testing.T) {
 	files["scripts/run.sh"] = "echo hi"
 	files["scripts/AGENTS.md"] = "# s"
 	m = baseManifest()
-	m.Modules = append(m.Modules, Module{Name: "scripts", Include: []string{"scripts/**"}, Lang: "shell", Profile: "shell-ratchet"})
+	m.Modules = append(m.Modules, Module{Name: "scripts", Include: []string{"scripts/**"}, Lang: "shell", Profile: "shell-ratchet", Commands: map[string]string{"lint": "shellcheck scripts/*.sh"}})
 	if vs := runCheck(t, m, files, fakeProvider{}); len(vs) != 0 {
 		t.Errorf("shell module without lockfile flagged: %v", vs)
 	}

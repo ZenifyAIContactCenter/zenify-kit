@@ -35,9 +35,43 @@ type CheckInput struct {
 	Untracked []string
 	Provider  Provider
 	Now       time.Time
+	// FixRepo is the --repo value the user passed, "" for the current
+	// directory. Every `zenify ...` command a Fix prints carries it, so the
+	// command runs on the repo that was checked.
+	FixRepo string
 }
 
 var moduleNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// CheckLockfileShape rejects a lockfile value that is not a clean repo path or
+// that names a code file (a lockfile is exempt from classification, so a
+// script named here would hide from the one-module rule). "" is fine here:
+// whether a lockfile is required is a separate rule.
+func CheckLockfileShape(lockfile string) error {
+	if lockfile == "" {
+		return nil
+	}
+	if err := SafeRelPath(lockfile); err != nil {
+		return fmt.Errorf("lockfile %v", err)
+	}
+	if languageOf(lockfile) != "" {
+		return fmt.Errorf("lockfile %q is a code file, not a lockfile", lockfile)
+	}
+	return nil
+}
+
+// CheckRuntimeShape rejects a runtime string CI could not safely read as a
+// version. "" is fine: it means "the profile's default".
+func CheckRuntimeShape(runtime string) error {
+	if runtime != "" && !runtimeRE.MatchString(runtime) {
+		return fmt.Errorf("runtime %q must be a version such as 3.12 or 22 (letters, digits and . _ + - only, at most 32)", runtime)
+	}
+	return nil
+}
+
+// runtimeRE bounds the runtime string: CI reads it into a job, so it must not
+// carry shell or expression syntax.
+var runtimeRE = regexp.MustCompile(`^[0-9A-Za-z._+-]{1,32}$`)
 
 // allowedCommands are the keys a ratchet module may declare.
 var allowedCommands = []string{"lint", "type", "test"}
@@ -64,26 +98,33 @@ func Check(in CheckInput) []Violation {
 	rendered, rvs := RenderFiles(m, p)
 	vs = append(vs, rvs...)
 
+	// A declared lockfile is exempt from classification, but only if it is not
+	// code: otherwise naming a script as "lockfile" would hide it from the gate.
 	exempt := map[string]bool{ManifestPath: true}
 	for _, mod := range m.Modules {
-		if mod.Lockfile != "" {
+		if mod.Lockfile != "" && languageOf(mod.Lockfile) == "" {
 			exempt[mod.Lockfile] = true
 		}
 	}
 	for _, f := range rendered {
 		exempt[f.Path] = true
 	}
-	present := make(map[string]bool, len(in.Files))
+	untracked := setOf(in.Untracked...)
+	present := make(map[string]bool, len(in.Files)) // everything on disk, to guess lockfiles
+	tracked := make(map[string]bool, len(in.Files)) // what CI will see, for the presence rules
 	for _, f := range in.Files {
 		present[f] = true
+		if !untracked[f] {
+			tracked[f] = true
+		}
 	}
 
-	vs = append(vs, checkFiles(m, p, in.Files, setOf(in.Untracked...), exempt, present)...)
+	vs = append(vs, checkFiles(m, p, in.Files, untracked, exempt, present, in.FixRepo)...)
 	for i, mod := range m.Modules {
-		vs = append(vs, checkLockfile(i, mod, present)...)
+		vs = append(vs, checkLockfile(i, mod, tracked)...)
 	}
-	vs = append(vs, checkDocs(in.Repo, m, present)...)
-	vs = append(vs, checkTamper(in.Repo, rendered)...)
+	vs = append(vs, checkDocs(in.Repo, m, tracked)...)
+	vs = append(vs, checkTamper(in.Repo, rendered, tracked, untracked, in.FixRepo)...)
 
 	sortViolations(vs)
 	return vs
@@ -144,6 +185,12 @@ func validateModule(i int, mod Module, p Provider, now time.Time, seen map[strin
 	if mod.Lang == "" {
 		invalid(`module has no "lang"`, editFix)
 	}
+	if err := CheckLockfileShape(mod.Lockfile); err != nil {
+		invalid(err.Error(), editFix)
+	}
+	if err := CheckRuntimeShape(mod.Runtime); err != nil {
+		invalid(err.Error(), editFix)
+	}
 
 	mode := ""
 	switch {
@@ -151,11 +198,7 @@ func validateModule(i int, mod Module, p Provider, now time.Time, seen map[strin
 		invalid(`module has no "profile"`, editFix)
 	case !p.Has(mod.Profile):
 		if mod.Lang != "" && !langHasProfile(p, mod.Lang) {
-			vs = append(vs, Violation{
-				Code: "no-profile", Subject: subj,
-				Message: fmt.Sprintf("language %q has no profile in this kit (known profiles: %s)", mod.Lang, strings.Join(p.Names(), ", ")),
-				Fix:     fmt.Sprintf("add a %s profile to zenify-kit with a %s (internal/profiles); until it merges this language cannot be registered", mod.Lang, kitPR),
-			})
+			vs = append(vs, noProfile(subj, mod.Lang, p))
 		} else {
 			vs = append(vs, Violation{
 				Code: "bad-profile", Subject: subj,
@@ -172,6 +215,8 @@ func validateModule(i int, mod Module, p Provider, now time.Time, seen map[strin
 				Message: fmt.Sprintf("profile %q must be named <lang>-strict or <lang>-ratchet", mod.Profile),
 				Fix:     "this is a bug in the kit's profile catalog: report it to zenify-kit",
 			})
+		case mod.Lang != "" && pl != mod.Lang && !langHasProfile(p, mod.Lang):
+			vs = append(vs, noProfile(subj, mod.Lang, p))
 		case mod.Lang != "" && pl != mod.Lang:
 			vs = append(vs, Violation{
 				Code: "bad-profile", Subject: subj,
@@ -188,8 +233,24 @@ func validateModule(i int, mod Module, p Provider, now time.Time, seen map[strin
 	return vs
 }
 
+// noProfile is the violation for a language the kit has no profile for.
+func noProfile(subj, lang string, p Provider) Violation {
+	return Violation{
+		Code: "no-profile", Subject: subj,
+		Message: fmt.Sprintf("language %q has no profile in this kit (known profiles: %s)", lang, strings.Join(catalog(p), ", ")),
+		Fix:     fmt.Sprintf("add a %s profile to zenify-kit with a %s (internal/profiles); until it merges this language cannot be registered", lang, kitPR),
+	}
+}
+
 func validateCommands(subj string, mod Module, mode string) []Violation {
 	if len(mod.Commands) == 0 {
+		if mode == ModeRatchet {
+			return []Violation{{
+				Code: "commands-missing", Subject: subj,
+				Message: fmt.Sprintf("module %q uses ratchet profile %s but declares no command, so CI would run nothing for it", subj, mod.Profile),
+				Fix:     `add at least one of ` + strings.Join(allowedCommands, ", ") + ` under "commands" of module ` + subj + " in " + ManifestPath + `, for example "commands": {"lint": "<your lint command>"}`,
+			}}
+		}
 		return nil
 	}
 	if mode == ModeStrict {
@@ -236,6 +297,7 @@ func validateExceptions(subj string, mod Module, mode string, now time.Time) []V
 		}}
 	}
 	today := now.UTC().Format("2006-01-02")
+	horizon := now.UTC().AddDate(1, 0, 0).Format("2006-01-02")
 	var vs []Violation
 	for i, e := range mod.Exceptions {
 		bad := func(msg string) {
@@ -255,6 +317,8 @@ func validateExceptions(subj string, mod Module, mode string, now time.Time) []V
 		default:
 			if _, err := time.Parse("2006-01-02", e.Expires); err != nil {
 				bad(fmt.Sprintf("(rule %s) has expires %q, want an ISO date YYYY-MM-DD", e.Rule, e.Expires))
+			} else if e.Expires > horizon {
+				bad(fmt.Sprintf("(rule %s) expires %s, more than 12 months from today (%s): an exception is a short deadline, not a permanent waiver", e.Rule, e.Expires, today))
 			} else if e.Expires < today {
 				vs = append(vs, Violation{
 					Code: "exception-expired", Subject: subj,
@@ -267,16 +331,21 @@ func validateExceptions(subj string, mod Module, mode string, now time.Time) []V
 	return vs
 }
 
-func checkFiles(m Manifest, p Provider, files []string, untracked, exempt, present map[string]bool) []Violation {
+func checkFiles(m Manifest, p Provider, files []string, untracked, exempt, present map[string]bool, fixRepo string) []Violation {
 	var vs []Violation
 	var loose []looseFile
 	var owned []string
 	for _, f := range files {
-		if exempt[f] || matchesAny(m.NonCode, f) || isAsset(f) {
+		if exempt[f] || isAsset(f) {
 			continue
 		}
 		lang := languageOf(f)
 		if lang == "" {
+			// nonCode exempts only what is not code: a glob must never switch
+			// the one-module rule off for a .py or .ts file.
+			if matchesAny(m.NonCode, f) {
+				continue
+			}
 			if !untracked[f] {
 				vs = append(vs, unknownExtension(f))
 			}
@@ -310,14 +379,14 @@ func checkFiles(m Manifest, p Provider, files []string, untracked, exempt, prese
 			})
 		}
 	}
-	return append(vs, unregistered(loose, owned, m, p, present)...)
+	return append(vs, unregistered(loose, owned, m, p, present, fixRepo)...)
 }
 
 func unknownExtension(f string) Violation {
-	ext := path.Ext(path.Base(f))
-	glob, what := "**/*"+strings.ToLower(ext), fmt.Sprintf("extension %q", ext)
+	ext := path.Ext(path.Base(f)) // as spelled: matching is case-sensitive
+	glob, what := "**/*"+escapeGlob(ext), fmt.Sprintf("extension %q", ext)
 	if ext == "" {
-		glob, what = "**/"+path.Base(f), "no extension"
+		glob, what = "**/"+escapeGlob(path.Base(f)), "no extension"
 	}
 	return Violation{
 		Code: "unknown-extension", Subject: f,
@@ -339,10 +408,12 @@ const maxExactIncludes = 10
 // holding several languages gets one module per language, narrowed by
 // extension so the modules do not overlap. A suggestion is never allowed to
 // match a file another module already owns: it is narrowed by extension, then
-// by exact path, then given up on in favour of a prose fix.
-func unregistered(loose []looseFile, owned []string, m Manifest, p Provider, present map[string]bool) []Violation {
+// by exact path, then given up on in favour of a prose fix. The suggestion is
+// worked out once per (directory, language) and its name reserved, so two
+// fixes from one run never name the same module.
+func unregistered(loose []looseFile, owned []string, m Manifest, p Provider, present map[string]bool, fixRepo string) []Violation {
 	langs := map[string]map[string]bool{}   // top dir to languages
-	exts := map[[2]string]map[string]bool{} // (top dir, language) to extensions
+	exts := map[[2]string]map[string]bool{} // (top dir, language) to extensions as spelled
 	paths := map[[2]string][]string{}       // (top dir, language) to loose files
 	for _, f := range loose {
 		d := topDir(f.path)
@@ -354,64 +425,92 @@ func unregistered(loose []looseFile, owned []string, m Manifest, p Provider, pre
 		if exts[key] == nil {
 			exts[key] = map[string]bool{}
 		}
-		exts[key][extOf(f.path)] = true
+		exts[key][path.Ext(path.Base(f.path))] = true
 		paths[key] = append(paths[key], f.path)
+	}
+	ownedBy := map[string][]string{} // top dir to the files modules already own
+	for _, f := range owned {
+		d := topDir(f)
+		ownedBy[d] = append(ownedBy[d], f)
 	}
 	taken := map[string]bool{}
 	for _, mod := range m.Modules {
 		taken[mod.Name] = true
 	}
 
-	var vs []Violation
-	for _, f := range loose {
+	fixes := map[string]string{}
+	fixFor := func(f looseFile) string {
 		dir, key := topDir(f.path), [2]string{topDir(f.path), f.lang}
-		v := Violation{Code: "unregistered", Subject: f.path, Message: fmt.Sprintf("%s file belongs to no module", f.lang)}
+		cacheKey := dir + "\x00" + f.lang
+		if dir == "." {
+			cacheKey = "file\x00" + f.path
+		}
+		if fix, ok := fixes[cacheKey]; ok {
+			return fix
+		}
 		narrowed := func() []string {
 			var out []string
 			for _, e := range sortedKeys(exts[key]) {
-				out = append(out, dir+"/**/*"+e)
+				out = append(out, dir+"/**/*"+escapeGlob(e))
 			}
 			return out
+		}
+		overlaps := func(includes []string) bool {
+			return dir != "." && overlapsOwned(includes, ownedBy[dir])
 		}
 
 		var includes []string
 		name := sanitizeName(dir) + "-" + f.lang
 		switch {
 		case dir == ".":
-			includes, name = []string{f.path}, sanitizeName(strings.TrimSuffix(path.Base(f.path), path.Ext(f.path)))
+			includes, name = []string{escapeGlob(f.path)}, sanitizeName(strings.TrimSuffix(path.Base(f.path), path.Ext(f.path)))
 		case len(langs[dir]) == 1:
-			includes, name = []string{dir + "/**"}, sanitizeName(dir)
-			if overlapsOwned(includes, owned) {
+			includes, name = []string{escapeGlob(dir) + "/**"}, sanitizeName(dir)
+			if overlaps(includes) {
 				includes, name = narrowed(), sanitizeName(dir)+"-"+f.lang
 			}
 		default:
 			includes = narrowed()
 		}
-		if overlapsOwned(includes, owned) {
+		if overlaps(includes) {
 			includes = nil
 			if len(paths[key]) <= maxExactIncludes {
-				includes = paths[key]
+				for _, pth := range paths[key] {
+					includes = append(includes, escapeGlob(pth))
+				}
 			}
 		}
 		for base, n := name, 2; taken[name]; n++ {
 			name = fmt.Sprintf("%s-%d", base, n)
 		}
+		taken[name] = true
 
 		profile := pickProfile(p, f.lang)
+		var fix string
 		switch {
 		case includes == nil:
-			v.Fix = fmt.Sprintf("these files sit next to files of other modules, so no short include matches only them: register them with `zenify module add <name> --include '<path>' --lang %s --profile %s`, one --include per file or per narrower directory", f.lang, orStrict(profile, f.lang))
+			fix = fmt.Sprintf("these files sit next to files of other modules, so no short include matches only them: register them with `zenify module add <name> --include '<path>' --lang %s --profile %s`, one --include per file or per narrower directory", f.lang, orStrict(profile, f.lang))
 		case profile == "":
-			v.Fix = fmt.Sprintf("language %q has no profile yet: add one to zenify-kit with a %s (internal/profiles), then register the files with `zenify module add %s%s --lang %s --profile %s-strict`",
+			fix = fmt.Sprintf("language %q has no profile yet: add one to zenify-kit with a %s (internal/profiles), then register the files with `zenify module add %s%s --lang %s --profile %s-strict`",
 				f.lang, kitPR, name, includeFlags(includes), f.lang, f.lang)
 		default:
 			cmd := fmt.Sprintf("zenify module add %s%s --lang %s --profile %s", name, includeFlags(includes), f.lang, profile)
 			if lock := guessLockfile(f.lang, dir, present); lock != "" {
-				cmd += " --lockfile " + lock
+				cmd += " --lockfile " + shellArg(lock)
 			}
-			v.Fix = cmd
+			fix = withRepo(cmd, fixRepo)
 		}
-		vs = append(vs, v)
+		fixes[cacheKey] = fix
+		return fix
+	}
+
+	var vs []Violation
+	for _, f := range loose {
+		vs = append(vs, Violation{
+			Code: "unregistered", Subject: f.path,
+			Message: fmt.Sprintf("%s file belongs to no module", f.lang),
+			Fix:     fixFor(f),
+		})
 	}
 	return vs
 }
@@ -437,9 +536,34 @@ func overlapsOwned(includes, owned []string) bool {
 func includeFlags(includes []string) string {
 	var b strings.Builder
 	for _, i := range includes {
-		b.WriteString(" --include '" + i + "'")
+		b.WriteString(" --include " + shellQuote(i))
 	}
 	return b.String()
+}
+
+// shellQuote wraps s in single quotes for a POSIX shell, so a path with a
+// space, a quote or $(...) is one literal argument. Fix commands are pasted
+// and run as printed, so a repo file name must never become shell syntax.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+var plainArg = regexp.MustCompile(`^[A-Za-z0-9._/@+=:-]+$`)
+
+// shellArg quotes s only when it has characters a shell would treat specially.
+func shellArg(s string) string {
+	if plainArg.MatchString(s) {
+		return s
+	}
+	return shellQuote(s)
+}
+
+// withRepo makes a printed command act on the repo that was checked.
+func withRepo(cmd, repo string) string {
+	if repo == "" {
+		return cmd
+	}
+	return cmd + " --repo " + shellQuote(repo)
 }
 
 func sortedKeys(m map[string]bool) []string {
@@ -469,9 +593,17 @@ func sanitizeName(s string) string {
 	return s
 }
 
+// catalog is the profile names in a stable order: the Provider does not
+// promise one, and a suggested profile or a message must not vary per run.
+func catalog(p Provider) []string {
+	out := append([]string(nil), p.Names()...)
+	sort.Strings(out)
+	return out
+}
+
 func pickProfile(p Provider, lang string) string {
 	var first string
-	for _, n := range p.Names() {
+	for _, n := range catalog(p) {
 		if n == lang+"-"+ModeStrict {
 			return n
 		}
@@ -505,7 +637,7 @@ func langHasProfile(p Provider, lang string) bool {
 // language is empty or has none, so a message never lists nothing.
 func profilesFor(p Provider, lang string) []string {
 	var out []string
-	for _, n := range p.Names() {
+	for _, n := range catalog(p) {
 		if strings.HasPrefix(n, lang+"-") {
 			out = append(out, n)
 		}
@@ -514,7 +646,7 @@ func profilesFor(p Provider, lang string) []string {
 		return nil
 	}
 	if len(out) == 0 {
-		return p.Names()
+		return catalog(p)
 	}
 	return out
 }
@@ -563,6 +695,9 @@ func checkDocs(repo string, m Manifest, present map[string]bool) []Violation {
 		_, mode, _ := SplitProfile(mod.Profile)
 		dirs := map[string]bool{}
 		for _, g := range mod.Include {
+			if ValidateGlob(g) != nil {
+				continue // reported by ValidateManifest
+			}
 			dirs[StaticDir(g)] = true
 		}
 		sortedDirs := make([]string, 0, len(dirs))
@@ -625,10 +760,11 @@ func nearestDocs(dir string, present map[string]bool) []string {
 		if docs := docsIn(dir, present); len(docs) > 0 {
 			return docs
 		}
-		if dir == "." {
+		parent := path.Dir(dir)
+		if dir == "." || parent == dir {
 			return nil
 		}
-		dir = path.Dir(dir)
+		dir = parent
 	}
 }
 
@@ -653,28 +789,45 @@ func docSize(repo, rel string) []Violation {
 
 // checkTamper renders every module and compares the files with the repo byte
 // for byte: a generated config that was edited by hand, or deleted, fails.
-func checkTamper(repo string, rendered []RenderedFile) []Violation {
+func checkTamper(repo string, rendered []RenderedFile, tracked, untracked map[string]bool, fixRepo string) []Violation {
+	render := withRepo("zenify modules render", fixRepo)
 	var vs []Violation
 	for _, f := range rendered {
+		if !tracked[f.Path] {
+			// Untracked or gitignored: CI will not see it, so for CI it is missing.
+			fix := "git add -- " + shellArg(f.Path)
+			if fixRepo != "" {
+				fix = "git -C " + shellQuote(fixRepo) + " add -- " + shellArg(f.Path)
+			}
+			msg := fmt.Sprintf("generated by the profile of module %q but git does not track it yet", f.Module)
+			if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(f.Path))); err != nil {
+				msg = fmt.Sprintf("generated by the profile of module %q but missing from the repo", f.Module)
+				fix = render
+			} else if !untracked[f.Path] {
+				msg += " (it is gitignored: remove it from .gitignore, then add it)"
+			}
+			vs = append(vs, Violation{Code: "render-missing", Subject: f.Path, Message: msg, Fix: fix})
+			continue
+		}
 		cur, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(f.Path))) //nolint:gosec // G304 -- path is validated by SafeRelPath and joined under the repo root
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			vs = append(vs, Violation{
 				Code: "render-missing", Subject: f.Path,
 				Message: fmt.Sprintf("generated by the profile of module %q but missing from the repo", f.Module),
-				Fix:     "zenify modules render",
+				Fix:     render,
 			})
 		case err != nil:
 			vs = append(vs, Violation{
 				Code: "render-error", Subject: f.Path,
 				Message: "cannot read the generated file: " + err.Error(),
-				Fix:     "zenify modules render",
+				Fix:     render,
 			})
 		case !bytes.Equal(cur, f.Content):
 			vs = append(vs, Violation{
 				Code: "tampered", Subject: f.Path,
-				Message: fmt.Sprintf("differs from what the profile of module %q renders: it was edited by hand, or the manifest changed without re-rendering; change %s, never this file", f.Module, ManifestPath),
-				Fix:     "zenify modules render",
+				Message: fmt.Sprintf("differs from what the profile of module %q renders: it was edited by hand, or the manifest changed (or the kit's profile was upgraded) without re-rendering; change %s, never this file", f.Module, ManifestPath),
+				Fix:     render,
 			})
 		}
 	}

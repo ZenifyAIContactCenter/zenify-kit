@@ -81,17 +81,25 @@ type Provider interface {
 // Parse decodes a manifest strictly: an unknown field, trailing data or a
 // version other than SchemaVersion is an error.
 func Parse(data []byte) (Manifest, error) {
+	// Read the version first and without the strict decode, so a manifest
+	// from a newer schema says "upgrade the kit" and not "unknown field".
+	var probe struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return Manifest{}, fmt.Errorf("%s: %w; fix the JSON syntax (the format is in `zenify modules --help`)", ManifestPath, err)
+	}
+	if probe.Version != SchemaVersion {
+		return Manifest{}, fmt.Errorf("%s: version %d is not supported, this kit reads version %d; set \"version\": %d or upgrade zenify", ManifestPath, probe.Version, SchemaVersion, SchemaVersion)
+	}
 	var m Manifest
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&m); err != nil {
-		return Manifest{}, fmt.Errorf("%s: %w", ManifestPath, err)
+		return Manifest{}, fmt.Errorf("%s: %w; remove or rename that field (the format is in `zenify modules --help`)", ManifestPath, err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return Manifest{}, fmt.Errorf("%s: unexpected data after the top-level object", ManifestPath)
-	}
-	if m.Version != SchemaVersion {
-		return Manifest{}, fmt.Errorf("%s: version %d is not supported, this kit reads version %d", ManifestPath, m.Version, SchemaVersion)
+		return Manifest{}, fmt.Errorf("%s: unexpected data after the top-level object; delete everything after the closing brace", ManifestPath)
 	}
 	return m, nil
 }
@@ -115,9 +123,19 @@ func Marshal(m Manifest) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Load reads and parses the manifest of the repo at root.
+// Load reads and parses the manifest of the repo at root. A symlink is
+// refused: an edit to its target would change the effective manifest without
+// touching the path every other rule watches.
 func Load(root string) (Manifest, error) {
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(ManifestPath))) //nolint:gosec // G304 -- fixed manifest path under the resolved repo root
+	full := filepath.Join(root, filepath.FromSlash(ManifestPath))
+	info, err := os.Lstat(full)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Manifest{}, fmt.Errorf("%s is not a regular file (a symlink or special file): replace it with the real manifest", ManifestPath)
+	}
+	data, err := os.ReadFile(full) //nolint:gosec // G304 -- fixed manifest path under the resolved repo root, checked to be a regular file
 	if err != nil {
 		return Manifest{}, err
 	}

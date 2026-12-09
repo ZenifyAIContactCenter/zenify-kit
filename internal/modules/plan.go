@@ -2,8 +2,8 @@ package modules
 
 import "time"
 
-// PlanResult is the output of `zenify modules plan --json`, the contract
-// zenify-ci builds its job matrix from. Lists are never null; modules keep
+// PlanResult is the output of `zenify modules plan --json`, the contract the
+// CI job matrix is built from. Lists are never null; modules keep
 // manifest order.
 type PlanResult struct {
 	Version   int             `json:"version"`
