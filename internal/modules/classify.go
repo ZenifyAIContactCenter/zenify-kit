@@ -23,13 +23,13 @@ var languageByExt = map[string]string{
 }
 
 // assetExt are extensions of files that are never code: images, fonts,
-// documents, data tables, archives, media, and *.lock lockfiles.
+// documents, data tables, media, and *.lock lockfiles. Archives are not
+// here: a zip can hold a script, so it needs an explicit nonCode entry.
 var assetExt = setOf(
 	".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp", ".avif", ".bmp", ".tiff",
 	".ttf", ".otf", ".woff", ".woff2", ".eot",
 	".pdf", ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".ppt",
 	".csv", ".tsv",
-	".zip", ".gz", ".tgz", ".tar", ".7z",
 	".mp3", ".mp4", ".wav", ".mov", ".webm",
 	".lock",
 )

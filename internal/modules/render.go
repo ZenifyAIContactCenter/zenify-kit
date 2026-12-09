@@ -2,7 +2,9 @@ package modules
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,7 +26,7 @@ func RenderFiles(m Manifest, p Provider) ([]RenderedFile, []Violation) {
 	var vs []Violation
 	byPath := map[string]RenderedFile{}
 	for _, mod := range m.Modules {
-		if mod.Profile == "" || !p.Has(mod.Profile) {
+		if mod.Profile == "" || !p.Has(mod.Profile) || !renderable(mod) {
 			continue
 		}
 		files, err := p.Render(mod.Profile, mod)
@@ -36,7 +38,13 @@ func RenderFiles(m Manifest, p Provider) ([]RenderedFile, []Violation) {
 			})
 			continue
 		}
-		for rel, content := range files {
+		rels := make([]string, 0, len(files))
+		for rel := range files {
+			rels = append(rels, rel)
+		}
+		sort.Strings(rels)
+		for _, rel := range rels {
+			content := files[rel]
 			if err := SafeRelPath(rel); err != nil {
 				vs = append(vs, Violation{
 					Code: "render-error", Subject: mod.Name,
@@ -66,8 +74,23 @@ func RenderFiles(m Manifest, p Provider) ([]RenderedFile, []Violation) {
 	return out, vs
 }
 
+// renderable reports whether a module is well-formed enough to hand to a
+// profile: a real profile may index into Include or use the name in a path.
+// An unreadable module is reported by ValidateManifest instead.
+func renderable(mod Module) bool {
+	if !moduleNameRE.MatchString(mod.Name) || len(mod.Include) == 0 {
+		return false
+	}
+	for _, g := range mod.Include {
+		if ValidateGlob(g) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // SafeRelPath rejects a rendered path that is absolute, empty, not in clean
-// slash form, or climbs out of the repo.
+// slash form, climbs out of the repo, or points into .git.
 func SafeRelPath(p string) error {
 	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, `\`) {
 		return fmt.Errorf("%q is not a repo-relative slash path", p)
@@ -75,22 +98,63 @@ func SafeRelPath(p string) error {
 	if path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
 		return fmt.Errorf("%q is not a clean path inside the repo", p)
 	}
+	for _, seg := range strings.Split(p, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return fmt.Errorf("%q is inside .git", p)
+		}
+	}
 	return nil
+}
+
+// checkWritable refuses to write rel under root through a symlink: the path
+// may be lexically safe and still land outside the repo if any directory on
+// it, or the file itself, is a link. A missing component is fine.
+func checkWritable(root, rel string) error {
+	if err := SafeRelPath(rel); err != nil {
+		return err
+	}
+	cur := root
+	for _, seg := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, seg)
+		info, err := os.Lstat(cur)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			return err
+		case info.Mode()&os.ModeSymlink != 0:
+			return fmt.Errorf("%s is a symlink: zenify never writes through one (replace it with a regular file or directory)", cur)
+		}
+	}
+	return nil
+}
+
+// WriteFileSafe writes data to rel under root, creating directories, unless a
+// symlink is on the way. It is the one write path for files the kit generates.
+func WriteFileSafe(root, rel string, data []byte) error {
+	if err := checkWritable(root, rel); err != nil {
+		return err
+	}
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil { //nolint:gosec // G301 -- generated config lives in the repo tree, like any tracked file
+		return err
+	}
+	return os.WriteFile(full, data, 0o644) //nolint:gosec // G306 -- generated config is tracked in git, world-readable like any repo file
 }
 
 // WriteRendered writes each file under root, creating directories, and
 // reports which paths changed. A file whose content already matches is left
-// untouched.
+// untouched. It refuses any path that goes through a symlink.
 func WriteRendered(root string, files []RenderedFile) (written []string, err error) {
 	for _, f := range files {
-		full := filepath.Join(root, filepath.FromSlash(f.Path))
-		if cur, rerr := os.ReadFile(full); rerr == nil && bytes.Equal(cur, f.Content) { //nolint:gosec // G304 -- path is validated by SafeRelPath and joined under the repo root
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil { //nolint:gosec // G301 -- generated config lives in the repo tree, like any tracked file
+		if err := checkWritable(root, f.Path); err != nil {
 			return written, err
 		}
-		if err := os.WriteFile(full, f.Content, 0o644); err != nil { //nolint:gosec // G306 -- generated config is tracked in git, world-readable like any repo file
+		full := filepath.Join(root, filepath.FromSlash(f.Path))
+		if cur, rerr := os.ReadFile(full); rerr == nil && bytes.Equal(cur, f.Content) { //nolint:gosec // G304 -- path is validated by checkWritable and joined under the repo root
+			continue
+		}
+		if err := WriteFileSafe(root, f.Path, f.Content); err != nil {
 			return written, err
 		}
 		written = append(written, f.Path)

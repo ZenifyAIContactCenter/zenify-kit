@@ -325,7 +325,7 @@ func TestModulesPlan_Errors(t *testing.T) {
 
 func TestModuleAdd(t *testing.T) {
 	dir := modRepo(t, map[string]string{"web/src/a.ts": "export {}", "web/package-lock.json": "{}", "web/AGENTS.md": "# web\n"})
-	out, _, err := modRun(t, "module", "add", "web", "--repo", dir, "--include", "web/**", "--lang", "typescript", "--profile", "typescript-ratchet", "--lockfile", "web/package-lock.json", "--runtime", "22")
+	out, _, err := modRun(t, "module", "add", "web", "--repo", dir, "--include", "web/**", "--lang", "typescript", "--profile", "typescript-strict", "--lockfile", "web/package-lock.json", "--runtime", "22")
 	wantCode(t, err, exitcode.OK)
 	if !strings.Contains(out, "registered module web") {
 		t.Errorf("output = %q", out)
@@ -335,14 +335,50 @@ func TestModuleAdd(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := m.Modules[len(m.Modules)-1]
-	if len(m.Modules) != 3 || last.Name != "web" || last.Profile != "typescript-ratchet" || last.Runtime != "22" || last.Lockfile != "web/package-lock.json" || len(last.Include) != 1 {
+	if len(m.Modules) != 3 || last.Name != "web" || last.Profile != "typescript-strict" || last.Runtime != "22" || last.Lockfile != "web/package-lock.json" || len(last.Include) != 1 {
 		t.Errorf("manifest after add = %+v", m.Modules)
 	}
-	// The module is now registered, so its files no longer fail.
+	// A strict module's config is generated: render it, then the check is clean.
+	if _, _, err = modRun(t, "modules", "render", "--repo", dir); err != nil {
+		t.Fatal(err)
+	}
+	modGit(t, dir, "add", "-A")
 	out, _, err = modRun(t, "modules", "check", "--repo", dir)
 	wantCode(t, err, exitcode.OK)
 	if !strings.Contains(out, "3 module(s)") {
 		t.Errorf("check output = %q", out)
+	}
+}
+
+func TestModuleAdd_RatchetCommands(t *testing.T) {
+	dir := modRepo(t, nil)
+	base := []string{"module", "add", "web", "--repo", dir, "--include", "web/**", "--lang", "typescript", "--lockfile", "web/package-lock.json"}
+	with := func(rest ...string) []string { return append(append([]string{}, base...), rest...) }
+	before, _ := os.ReadFile(filepath.Join(dir, ".github", "modules.json"))
+	for name, args := range map[string][]string{
+		"ratchet without a command": with("--profile", "typescript-ratchet"),
+		"blank --lint":              with("--profile", "typescript-ratchet", "--lint", "   "),
+		"strict with --lint":        with("--profile", "typescript-strict", "--lint", "eslint ."),
+		"strict with --test":        with("--profile", "typescript-strict", "--test", "vitest run"),
+	} {
+		_, _, err := modRun(t, args...)
+		wantCode(t, err, exitcode.BadArgs)
+		if name == "ratchet without a command" && !strings.Contains(err.Error(), "--lint") {
+			t.Errorf("%s: error must name the flags: %v", name, err)
+		}
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, ".github", "modules.json")); string(before) != string(after) {
+		t.Error("a rejected add must not touch the manifest")
+	}
+	_, _, err := modRun(t, with("--profile", "typescript-ratchet", "--lint", "eslint .", "--type", "tsc --noEmit", "--test", "vitest run")...)
+	wantCode(t, err, exitcode.OK)
+	m, err := modules.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := m.Modules[len(m.Modules)-1].Commands
+	if got["lint"] != "eslint ." || got["type"] != "tsc --noEmit" || got["test"] != "vitest run" || len(got) != 3 {
+		t.Errorf("commands = %v", got)
 	}
 }
 
@@ -492,4 +528,32 @@ func shellFields(t *testing.T, s string) []string {
 		out = append(out, cur.String())
 	}
 	return out
+}
+
+// Every fix command must act on the repo that was checked, not on the cwd.
+func TestModulesCheck_FixNamesTheCheckedRepo(t *testing.T) {
+	dir := modRepo(t, map[string]string{"new/tool.py": "x = 1\n"})
+	out, _, err := modRun(t, "modules", "check", "--repo", dir)
+	wantCode(t, err, exitcode.Fail)
+	if !strings.Contains(out, "--repo '"+dir+"'") {
+		t.Errorf("fix lacks --repo:\n%s", out)
+	}
+}
+
+func TestModulesRender_RefusesASymlinkedTarget(t *testing.T) {
+	dir := modRepo(t, nil)
+	victim := filepath.Join(t.TempDir(), "victim.cfg")
+	modPut(t, filepath.Dir(victim), map[string]string{"victim.cfg": "keep"})
+	cfg := filepath.Join(dir, "svc", "strict.cfg")
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, cfg); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	_, _, err := modRun(t, "modules", "render", "--repo", dir)
+	wantCode(t, err, exitcode.BadArgs)
+	if got, _ := os.ReadFile(victim); string(got) != "keep" {
+		t.Errorf("file outside the repo was written: %q", got)
+	}
 }

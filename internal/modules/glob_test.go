@@ -70,3 +70,16 @@ func TestStaticDir(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticDir_EscapedWildcardIsLiteral(t *testing.T) {
+	for in, want := range map[string]string{
+		`foo\[bar]/**`: "foo[bar]",
+		`a\*b/c/**`:    "a*b/c",
+		`foo[bar]/**`:  ".",
+		`foo\/**`:      ".",
+	} {
+		if got := StaticDir(in); got != want {
+			t.Errorf("StaticDir(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

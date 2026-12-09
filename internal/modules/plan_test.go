@@ -100,8 +100,8 @@ func TestPlan_RefusesAnInvalidManifest(t *testing.T) {
 	}
 }
 
-// The JSON shape is the contract zenify-ci builds its matrix from: change it
-// and N2 breaks. Lists are [] never null, field names and order are fixed.
+// The JSON shape is the contract the CI job matrix is built from: change it
+// and the CI job breaks. Lists are [] never null, field names and order are fixed.
 func TestPlan_JSONShape(t *testing.T) {
 	res := planFor(t, "app/main.py")
 	res.Base = "origin/main"
