@@ -129,6 +129,21 @@ zenify infra up --local
 
 **Application `Degraded` hoặc `Progressing` mãi.** Xem `kubectl -n env-<slug> get events --sort-by=.lastTimestamp` và log pod lỗi; image chưa có trong registry thì kiểm tra bằng `curl http://10.43.200.10:5000/v2/<name>/tags/list`.
 
-## OpenBao (Lát 2, sắp có)
+## OpenBao: biến `.env` của app {#openbao}
 
-OpenBao để giữ secret của env sẽ có ở lát sau. Khi Service OpenBao đã chạy trong cluster, `zenify infra show` in thêm dòng `openbao` với địa chỉ trong cluster; trước đó dòng này không xuất hiện.
+OpenBao chạy trong namespace `zenify-system` (pod `openbao-0`, Service `openbao`, chỉ ClusterIP) và giữ biến `.env` của từng env. `zenify infra show` in dòng `openbao` với địa chỉ trong cluster. `up` init và unseal OpenBao tự động; khoá unseal nằm ở Secret `openbao-unseal`, root token và recovery key ở Secret `openbao-root`, không lệnh nào in chúng ra.
+
+Mỗi env có đường KV `env/<slug>/<repo>`, một policy và một role `env-<slug>` chỉ đọc được đường của env đó. Lần `deploy` đầu tạo sẵn khoá giữ chỗ `ZNF_ENV=<slug>` để pod khởi động được khi chưa đặt biến nào.
+
+```bash
+zenify infra env set FEATURE_X=true --app contact-center-be --local     # ghi rồi restart Deployment của repo
+zenify infra env unset FEATURE_X --app contact-center-be --local
+zenify infra env ls --app contact-center-be --local [--reveal] [--json]  # mặc định ẩn giá trị
+```
+
+`--slug` mặc định là worktree đang đứng; ngoài worktree thì truyền `--slug`. Biến được ghi vào `/app/.env` của pod lúc khởi động, nên `set` và `unset` restart các Deployment của repo.
+
+- **Phạm vi 2d-1:** mới nối `contact-center-be`; các repo khác chưa đọc OpenBao.
+- **Khoá bị từ chối:** khoá đặt làm container env trong `envs/local/<repo>.yaml` (ví dụ `NODE_ENV`) thì `env set` từ chối và thoát khác 0, vì container env thắng `.env` và giá trị trong OpenBao sẽ không có tác dụng.
+- **Sau khi nâng kit:** chạy `zenify infra up --local` một lần để cập nhật chart platform và policy OpenBao.
+- **Xoá env:** `zenify infra rm <slug> --local --apply` xoá luôn đường KV và role của env.

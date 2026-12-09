@@ -4,7 +4,7 @@ title: Devbox k3s cục bộ
 
 # Devbox k3s cục bộ với `zenify infra`
 
-[`zenify infra`](/reference/cli/zenify_infra) dựng trên một máy Linux (Ubuntu Server, systemd, sudo không cần mật khẩu) một cluster k3s riêng, ArgoCD, chart `local-platform` và env `base` gồm các datastore, app và dữ liệu seed mà workspace khai báo. `up` nhận `--local` (chạy trên chính devbox) hoặc `--remote` (chạy từ laptop, xem [Cài từ laptop](#cai-tu-laptop)); các lệnh còn lại cần `--local`.
+[`zenify infra`](/reference/cli/zenify_infra) dựng trên một máy Linux (Ubuntu Server, systemd, sudo không cần mật khẩu) một cluster k3s riêng, ArgoCD, chart `local-platform` (kèm OpenBao giữ biến `.env` của env) và env `base` gồm các datastore, app và dữ liệu seed mà workspace khai báo. `up` nhận `--local` (chạy trên chính devbox) hoặc `--remote` (chạy từ laptop, xem [Cài từ laptop](#cai-tu-laptop)); các lệnh còn lại cần `--local`.
 
 ## Trước khi chạy
 
@@ -75,6 +75,8 @@ zenify infra rm --orphans --local --apply
 - Số env bị chặn bởi `maxEnvs` (đặt bằng `zenify infra config --local --max-envs <n>`); đủ số thì `deploy` env mới dừng trước khi build.
 - Image trong registry nội bộ chưa được dọn khi xoá env.
 - Laptop chưa tự có `/etc/hosts` cho env mới; việc này sẽ có ở lát 3. Tạm thời thêm tay các host `<svc>-<slug>.<domain>` trỏ về IP devbox.
+
+Biến `.env` riêng của từng env đặt bằng `zenify infra env set|unset|ls`; hiện mới nối `contact-center-be`, và sau khi nâng kit cần chạy `zenify infra up --local` một lần. Chi tiết ở [Làm việc trên devbox k3s](/guides/local-k3s-dev#openbao).
 
 ## Agent dùng env local {#agent-dung-env-local}
 
