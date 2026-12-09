@@ -119,6 +119,18 @@ func Check(in CheckInput) []Violation {
 		}
 	}
 
+	// A tracked symlink whose target is missing is no file at all in a CI checkout.
+	for _, mod := range m.Modules {
+		if mod.Lockfile != "" && tracked[mod.Lockfile] {
+			full := filepath.Join(in.Repo, filepath.FromSlash(mod.Lockfile))
+			if li, err := os.Lstat(full); err == nil && li.Mode()&os.ModeSymlink != 0 {
+				if _, err := os.Stat(full); err != nil {
+					delete(tracked, mod.Lockfile)
+				}
+			}
+		}
+	}
+
 	vs = append(vs, checkFiles(m, p, in.Files, untracked, exempt, present, in.FixRepo)...)
 	for i, mod := range m.Modules {
 		vs = append(vs, checkLockfile(i, mod, tracked)...)
@@ -451,7 +463,7 @@ func unregistered(loose []looseFile, owned []string, m Manifest, p Provider, pre
 		narrowed := func() []string {
 			var out []string
 			for _, e := range sortedKeys(exts[key]) {
-				out = append(out, dir+"/**/*"+escapeGlob(e))
+				out = append(out, escapeGlob(dir)+"/**/*"+escapeGlob(e))
 			}
 			return out
 		}
@@ -809,7 +821,16 @@ func checkTamper(repo string, rendered []RenderedFile, tracked, untracked map[st
 			vs = append(vs, Violation{Code: "render-missing", Subject: f.Path, Message: msg, Fix: fix})
 			continue
 		}
-		cur, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(f.Path))) //nolint:gosec // G304 -- path is validated by SafeRelPath and joined under the repo root
+		full := filepath.Join(repo, filepath.FromSlash(f.Path))
+		if li, lerr := os.Lstat(full); lerr == nil && li.Mode()&os.ModeSymlink != 0 {
+			vs = append(vs, Violation{
+				Code: "tampered", Subject: f.Path,
+				Message: fmt.Sprintf("is a symlink, but the profile of module %q renders a regular file: CI may not have the target", f.Module),
+				Fix:     "rm -- " + shellArg(f.Path) + " && " + render,
+			})
+			continue
+		}
+		cur, err := os.ReadFile(full) //nolint:gosec // G304 -- path is validated by SafeRelPath and joined under the repo root
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			vs = append(vs, Violation{

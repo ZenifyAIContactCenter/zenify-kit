@@ -1,6 +1,8 @@
 package modules
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -315,5 +317,47 @@ func TestCheck_GitignoredGeneratedFileIsMissingForCI(t *testing.T) {
 	v := find(t, vs, "render-missing")
 	if !strings.Contains(v.Message, "gitignored") || !strings.Contains(v.Fix, "git add") {
 		t.Errorf("violation = %+v", v)
+	}
+}
+
+func TestCheck_DanglingLockfileSymlinkDoesNotCount(t *testing.T) {
+	dir, list := writeRepo(t, baseFiles())
+	lock := filepath.Join(dir, "requirements.txt")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "not-committed.txt"), lock); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	vs := Check(CheckInput{Repo: dir, Manifest: baseManifest(), Files: list, Provider: fakeProvider{}, Now: testNow})
+	if !has(vs, "lockfile") {
+		t.Errorf("a dangling lockfile symlink must fail: %v", vs)
+	}
+}
+
+func TestCheck_SymlinkedGeneratedConfigIsTampered(t *testing.T) {
+	dir, list := writeRepo(t, baseFiles())
+	cfg := filepath.Join(dir, "svc", "strict.cfg")
+	real := filepath.Join(dir, "elsewhere.txt")
+	if err := os.Rename(cfg, real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, cfg); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	vs := Check(CheckInput{Repo: dir, Manifest: baseManifest(), Files: list, Provider: fakeProvider{}, Now: testNow})
+	if !has(vs, "tampered") {
+		t.Errorf("a symlinked generated config must fail: %v", vs)
+	}
+}
+
+func TestCheck_NarrowedGlobEscapesDirectory(t *testing.T) {
+	files := baseFiles()
+	files["app[1]/a.py"], files["app[1]/b.ts"] = "x=1", "export {}"
+	vs := runCheck(t, baseManifest(), files, fakeProvider{})
+	for _, v := range vs {
+		if v.Code == "unregistered" && strings.Contains(v.Fix, "app[1]/**") {
+			t.Errorf("unescaped directory in glob: %s", v.Fix)
+		}
 	}
 }

@@ -22,7 +22,7 @@ func RepoRoot(r gitx.Runner, dir string) (string, error) {
 		}
 		return "", fmt.Errorf("cannot use %s as a git work tree: %s (run from the repo or pass --repo <dir>)", dir, gitErr(err))
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
 // ListFiles returns the files a commit of the work tree would contain, split
