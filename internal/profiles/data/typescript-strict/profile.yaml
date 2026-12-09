@@ -74,7 +74,7 @@ steps:
       [ -d src ] && [ -d tests ] || { echo "src/ and tests/ must both exist" >&2; exit 1; };
       for f in whitelizard.txt .jscpd.json; do [ ! -e "$f" ] || { echo "$f changes what a gate measures: delete it" >&2; exit 1; }; done;
       ! grep -qE '"jscpd"[[:space:]]*:[[:space:]]*\{' package.json || { echo "a jscpd key in package.json changes what the duplication gate measures: delete it" >&2; exit 1; };
-      if grep -rnE "(@ts-nocheck|(v8|c8|istanbul)[[:space:]]+ignore|node:coverage|lizard[[:space:]]+forgive|/\*[[:space:]]*eslint[[:space:]]|^[[:space:]]*eslint[[:space:]]+[@a-z/-]+[[:space:]]*:)" src tests;
+      if grep -rnE "(@ts-nocheck|(v8|c8|istanbul)[[:space:]]+ignore|node:coverage|lizard[[:space:]]+forgive|/\*[[:space:]]*eslint([[:space:]]|$)|^[[:space:]]*eslint[[:space:]]+[@a-z/-]+[[:space:]]*:)" src tests;
       then echo "in-source waiver of a gate: fix the code, or waive the rule in exceptions of .github/modules.json" >&2; exit 1; fi;
       bad=$(grep -rn "eslint-disable" src tests | grep -vE "eslint-disable(-next-line|-line)?[[:space:]]+[@a-z].*[[:space:]]--[[:space:]]+[^[:space:]]" || true);
       [ -z "$bad" ] || { printf "%s\n" "$bad" >&2; echo "eslint-disable must name its rule and give a reason after --" >&2; exit 1; }

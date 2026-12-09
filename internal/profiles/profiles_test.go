@@ -939,7 +939,8 @@ func TestSuppressionsStepFindsInSourceWaivers(t *testing.T) {
 		{"ts inline rule config", "typescript-strict", "typescript", "src/a.ts", `/* eslint no-alert: "off" */`, true},
 		{"ts inline rule config tight", "typescript-strict", "typescript", "src/a.ts", `/*eslint no-alert: 0*/`, true},
 		{"ts inline rule config on its own line", "typescript-strict", "typescript", "src/a.ts", "/*\n eslint @typescript-eslint/no-explicit-any: \"off\"\n*/", true},
-		{"ts comment that starts with the word eslint", "typescript-strict", "typescript", "src/a.ts", "// eslint is run in CI", false},
+		{"ts inline rule config with the rule on the next line", "typescript-strict", "typescript", "src/a.ts", "/* eslint\n no-alert: \"off\"\n*/", true},
+		{"ts plain line that starts with the word eslint", "typescript-strict", "typescript", "src/a.ts", "eslint is run in CI", false},
 		{"ts nocheck", "typescript-strict", "typescript", "src/a.ts", "// @ts-nocheck", true},
 		{"ts v8 ignore", "typescript-strict", "typescript", "src/a.ts", "/* v8 ignore next */", true},
 		{"ts v8 ignore two spaces", "typescript-strict", "typescript", "src/a.ts", "/* v8  ignore next */", true},
@@ -1029,8 +1030,8 @@ func TestScaffoldPassesItsOwnLayoutAndSuppressionsSteps(t *testing.T) {
 			if !has {
 				continue
 			}
-			if code, out := stepScript(t, profile, lang, step, contents); code != 0 {
-				t.Errorf("%s: the scaffold fails its own %s step (exit %d): %s", lang, step, code, out)
+			if code, out := stepScript(t, profile, lang, step, contents); code != 0 || out != "" {
+				t.Errorf("%s: the scaffold must pass its own %s step silently (exit %d): %q", lang, step, code, out)
 			}
 		}
 	}
