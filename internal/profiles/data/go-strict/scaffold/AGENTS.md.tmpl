@@ -1,0 +1,24 @@
+# AGENTS.md: {{.Name}}
+
+Strict Go module, profile `{{.Profile}}@{{.ProfileVersion}}`. It is new code, so the gate has no baseline: a warning is an error and every `//nolint` names its linter and a reason.
+
+## Layout
+
+- `{{.Pkg}}.go` and `{{.Pkg}}_test.go`: the code and its tests. `go.mod`, `go.sum`: dependencies.
+- `.golangci.yml`: generated from the profile. Do not edit it; CI renders it again and fails on any difference.
+
+## The gate
+
+Run from this directory:
+
+{{range .Steps -}}
+- `{{.Name}}`: `{{.Run}}`
+{{end}}
+Tools to install (`<installer>:<package>@<version>`): {{range $i, $t := .Tools}}{{if $i}}, {{end}}`{{$t.Name}}@{{$t.Version}}`{{end}}.
+
+## Rules
+
+- `//nolint:<linter> // <reason>`: a linter name and an explanation are both required, and an unused directive fails the gate.
+- To switch a linter off for the whole module, add an entry to `exceptions` of this module in `.github/modules.json` with `rule` (the linter name), `reason` and `expires`, then run `zenify modules render`. That file is reviewed as a CI gate change.
+- Coverage of the module must stay at or above 80%.
+- Keep this file under 8 KiB.

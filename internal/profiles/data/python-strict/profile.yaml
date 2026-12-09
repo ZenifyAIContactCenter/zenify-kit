@@ -1,0 +1,49 @@
+# python-strict: new Python code, no baseline. Every threshold below is a
+# starting point, tuned from measurements.
+name: python-strict
+version: "1"
+lang: python
+strict: true
+defaultRuntime: "3.12"
+lockfile: requirements.txt
+
+# Tools the runner installs before running a step. install is "<installer>:<package>":
+#   pip  -> pip install <package>==<version>, into the interpreter that holds the
+#           module's own dependencies (basedpyright resolves imports from it)
+#   npm  -> npm install -g <package>@<version>
+tools:
+  - {id: ruff, install: "pip:ruff", version: "0.17.6"}
+  - {id: basedpyright, install: "pip:basedpyright", version: "1.40.2"}
+  - {id: pytest, install: "pip:pytest", version: "9.2.0"}
+  - {id: pytest-cov, install: "pip:pytest-cov", version: "7.1.0"}
+  - {id: lizard, install: "pip:lizard", version: "1.26.1"}
+  - {id: jscpd, install: "npm:jscpd", version: "5.4.3"}
+
+# Which tool an exception rule id belongs to; first match wins.
+exceptions:
+  - {target: basedpyright, pattern: '^report[A-Za-z]+$'}
+  - {target: ruff, pattern: '^[A-Z]{1,4}[0-9]{0,4}$'}
+
+# Rendered config, path relative to the module directory.
+files:
+  - {path: ruff.toml, template: files/ruff.toml.tmpl, comment: "#"}
+  - {path: pyrightconfig.json, template: files/pyrightconfig.json.tmpl, comment: "//"}
+  - {path: pytest.ini, template: files/pytest.ini.tmpl, comment: "#"}
+
+# Steps run from the module directory. The runner has already installed the
+# module's dependencies from its lockfile and the tools above.
+steps:
+  - {name: lint, tools: [ruff], run: "ruff check --config ruff.toml --no-cache src tests"}
+  - {name: type, tools: [basedpyright], run: "basedpyright -p pyrightconfig.json"}
+  - {name: test, tools: [pytest, pytest-cov], run: "pytest -c pytest.ini"}
+  - {name: complexity, tools: [lizard], run: "lizard -C 10 -L 60 -a 6 -w src tests"}
+  - {name: duplication, tools: [jscpd], run: "jscpd --threshold 3 --min-lines 5 --min-tokens 50 --reporters console src tests"}
+
+# Files `zenify module new` writes besides the rendered config.
+scaffold:
+  - {path: AGENTS.md, template: scaffold/AGENTS.md.tmpl}
+  - {path: .gitignore, template: scaffold/gitignore.tmpl}
+  - {path: requirements.txt, template: scaffold/requirements.txt.tmpl}
+  - {path: "src/{{.Pkg}}/__init__.py", template: scaffold/init.py.tmpl}
+  - {path: "src/{{.Pkg}}/greeting.py", template: scaffold/greeting.py.tmpl}
+  - {path: "tests/test_greeting.py", template: scaffold/test_greeting.py.tmpl}

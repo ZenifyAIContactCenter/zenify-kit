@@ -1,0 +1,25 @@
+# AGENTS.md: {{.Name}}
+
+Strict Python module, profile `{{.Profile}}@{{.ProfileVersion}}`. It is new code, so the gate has no baseline: a warning is an error and every suppression names its rule and a reason.
+
+## Layout
+
+- `src/{{.Pkg}}/`: the code. `tests/`: the tests. `src/` is on the import path.
+- `requirements.txt`: runtime dependencies, one exact pin per line.
+- `ruff.toml`, `pyrightconfig.json`, `pytest.ini`: generated from the profile. Do not edit them; CI renders them again and fails on any difference.
+
+## The gate
+
+Run from this directory, with the module's dependencies and the tools below installed in one environment (basedpyright reads imports from the active interpreter).
+
+{{range .Steps -}}
+- `{{.Name}}`: `{{.Run}}`
+{{end}}
+Tools to install (`<installer>:<package>@<version>`): {{range $i, $t := .Tools}}{{if $i}}, {{end}}`{{$t.Name}}@{{$t.Version}}`{{end}}.
+
+## Rules
+
+- A suppression (`# noqa`, `# pyright: ignore`) names the rule and says why in the same comment. An unused one fails the gate. Do not use a bare `# type: ignore`.
+- To waive a rule for the whole module, add an entry to `exceptions` of this module in `.github/modules.json` with `rule`, `reason` and `expires`, then run `zenify modules render`. That file is reviewed as a CI gate change.
+- Mark an expected failure with `xfail(strict=True)`; the profile makes `xfail` strict.
+- Keep this file under 8 KiB.

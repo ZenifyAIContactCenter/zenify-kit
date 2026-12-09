@@ -1,0 +1,59 @@
+# typescript-strict: new TypeScript code, no baseline. Thresholds are starting
+# points, tuned from measurements.
+#
+# typescript is pinned to the 6.0 line, not the latest 7.x: typescript-eslint
+# 8.75.0 declares the peer range "typescript >=4.8.4 <6.1.0". Move both together.
+name: typescript-strict
+version: "1"
+lang: typescript
+strict: true
+defaultRuntime: "24"
+lockfile: package-lock.json
+# Run once in the module directory after the files are written, to create the lockfile.
+lock: "npm install --package-lock-only --ignore-scripts --no-audit --no-fund"
+
+# The module's own devDependencies: pinned in its package.json, installed from
+# its lockfile (npm ci), and checked by the "pins" step. The runner installs
+# only the tools that are not local.
+local:
+  - {id: "@eslint/js", version: "10.0.1"}
+  - {id: "@vitest/coverage-v8", version: "5.1.2"}
+  - {id: eslint, version: "10.16.0"}
+  - {id: knip, version: "6.54.0"}
+  - {id: typescript, version: "6.0.3"}
+  - {id: typescript-eslint, version: "8.75.0"}
+  - {id: vitest, version: "5.1.2"}
+
+# Tools the runner installs before running a step. install is "<installer>:<package>":
+#   pip  -> pip install <package>==<version>
+#   npm  -> npm install -g <package>@<version>
+tools:
+  - {id: lizard, install: "pip:lizard", version: "1.26.1"}
+  - {id: jscpd, install: "npm:jscpd", version: "5.4.3"}
+
+# Which tool an exception rule id belongs to; first match wins.
+exceptions:
+  - {target: eslint, pattern: '^(@[a-z0-9-]+/)?[a-z0-9-]+(/[a-z0-9-]+)*$'}
+
+files:
+  - {path: tsconfig.json, template: files/tsconfig.json.tmpl, comment: "//"}
+  - {path: eslint.config.mjs, template: files/eslint.config.mjs.tmpl, comment: "//"}
+  - {path: vitest.config.ts, template: files/vitest.config.ts.tmpl, comment: "//"}
+  - {path: knip.jsonc, template: files/knip.jsonc.tmpl, comment: "//"}
+
+# Steps run from the module directory. The runner has already run npm ci there.
+steps:
+  - {name: pins, run: "npm ls --depth=0 {{pins}}"}
+  - {name: type, run: "npx --no-install tsc -p tsconfig.json"}
+  - {name: lint, run: "npx --no-install eslint --max-warnings 0 --report-unused-disable-directives src tests"}
+  - {name: dead-code, run: "npx --no-install knip --config knip.jsonc"}
+  - {name: test, run: "npx --no-install vitest run --coverage"}
+  - {name: complexity, tools: [lizard], run: "lizard -C 10 -L 60 -a 6 -w src tests"}
+  - {name: duplication, tools: [jscpd], run: "jscpd --threshold 3 --min-lines 5 --min-tokens 50 --reporters console src tests"}
+
+scaffold:
+  - {path: AGENTS.md, template: scaffold/AGENTS.md.tmpl}
+  - {path: .gitignore, template: scaffold/gitignore.tmpl}
+  - {path: package.json, template: scaffold/package.json.tmpl}
+  - {path: src/index.ts, template: scaffold/index.ts.tmpl}
+  - {path: tests/index.test.ts, template: scaffold/index.test.ts.tmpl}

@@ -1,0 +1,4 @@
+name: shell-ratchet
+version: "1"
+lang: shell
+strict: false

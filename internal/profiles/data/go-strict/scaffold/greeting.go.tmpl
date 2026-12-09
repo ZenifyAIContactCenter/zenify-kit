@@ -1,0 +1,21 @@
+// Package {{.Pkg}} is the module's code: replace the greeting with the real thing.
+package {{.Pkg}}
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// ErrEmptyName is returned when the name is empty.
+var ErrEmptyName = errors.New("name must not be empty")
+
+// Greeting returns a greeting for name.
+func Greeting(name string) (string, error) {
+	cleaned := strings.TrimSpace(name)
+	if cleaned == "" {
+		return "", ErrEmptyName
+	}
+
+	return fmt.Sprintf("Hello, %s!", cleaned), nil
+}

@@ -1,0 +1,24 @@
+# AGENTS.md: {{.Name}}
+
+Strict shell module, profile `{{.Profile}}@{{.ProfileVersion}}`. It is new code, so the gate has no baseline: shellcheck runs at severity `style` with every optional check on, and every `# shellcheck disable` names its rule.
+
+## Layout
+
+- `src/*.sh`: the scripts. `tests/*_test.sh`: the tests; each is a script that exits non-zero on failure.
+- `.shellcheckrc`: generated from the profile. Do not edit it; CI renders it again and fails on any difference.
+- A shell module has no lockfile and no coverage gate.
+
+## The gate
+
+Run from this directory:
+
+{{range .Steps -}}
+- `{{.Name}}`: `{{.Run}}`
+{{end}}
+Tools to install (`<installer>:<package>@<version>`): {{range $i, $t := .Tools}}{{if $i}}, {{end}}`{{$t.Name}}@{{$t.Version}}`{{end}}.
+
+## Rules
+
+- `# shellcheck disable=SCxxxx` goes on its own line above the code it covers, with a reason. Do not disable a rule file-wide.
+- To waive a rule for the whole module, add an entry to `exceptions` of this module in `.github/modules.json` with `rule` (an SC code), `reason` and `expires`, then run `zenify modules render`. That file is reviewed as a CI gate change.
+- Keep this file under 8 KiB.
