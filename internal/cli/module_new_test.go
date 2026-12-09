@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -13,6 +14,23 @@ import (
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/modules"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/profiles"
 )
+
+func moduleNewGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204 -- test fixture, fixed argv
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// moduleNewRepo is an empty git repo: `module new` resolves the repo root through git.
+func moduleNewRepo(t *testing.T) string {
+	t.Helper()
+	isolateGit(t)
+	dir := t.TempDir()
+	moduleNewGit(t, dir, "init", "-q", "-b", "main")
+	return dir
+}
 
 func runModuleNewCmd(t *testing.T, repo string, args ...string) (string, error) {
 	t.Helper()
@@ -36,7 +54,7 @@ func moduleNewWriteFile(t *testing.T, path, content string) {
 }
 
 func TestModuleNewScaffoldsAndRegistersAPythonModule(t *testing.T) {
-	repo := t.TempDir()
+	repo := moduleNewRepo(t)
 	out, err := runModuleNewCmd(t, repo, "services/demo", "--lang", "python")
 	if err != nil {
 		t.Fatalf("module new: %v\n%s", err, out)
@@ -79,7 +97,7 @@ func TestModuleNewScaffoldsAndRegistersAPythonModule(t *testing.T) {
 }
 
 func TestModuleNewKeepsExistingModules(t *testing.T) {
-	repo := t.TempDir()
+	repo := moduleNewRepo(t)
 	moduleNewWriteFile(t, filepath.Join(repo, ".github/modules.json"), `{"version":1,"nonCode":["docs/**"],"modules":[{"name":"app","include":["app/**"],"lang":"python","profile":"python-ratchet","lockfile":"requirements.txt","commands":{"lint":"ruff check app"}}]}`)
 	if out, err := runModuleNewCmd(t, repo, "tools/release", "--lang", "shell"); err != nil {
 		t.Fatalf("module new: %v\n%s", err, out)
@@ -104,7 +122,7 @@ func TestModuleNewKeepsExistingModules(t *testing.T) {
 }
 
 func TestModuleNewRefusals(t *testing.T) {
-	repo := t.TempDir()
+	repo := moduleNewRepo(t)
 	moduleNewWriteFile(t, filepath.Join(repo, ".github/modules.json"), `{"version":1,"nonCode":[],"modules":[{"name":"app","include":["app/**"],"lang":"python","profile":"python-ratchet","lockfile":"requirements.txt","commands":{"lint":"x"}},{"name":"svc","include":["svc/sub/**"],"lang":"shell","profile":"shell-ratchet","commands":{"lint":"x"}}]}`)
 	moduleNewWriteFile(t, filepath.Join(repo, "taken/file.txt"), "x")
 	cases := []struct {
@@ -152,7 +170,7 @@ func fakeNpm(t *testing.T, script string) {
 
 func TestModuleNewCreatesTheTypeScriptLockfile(t *testing.T) {
 	fakeNpm(t, `echo '{"lockfileVersion":3}' > package-lock.json`)
-	repo := t.TempDir()
+	repo := moduleNewRepo(t)
 	out, err := runModuleNewCmd(t, repo, "web/api", "--lang", "typescript")
 	if err != nil {
 		t.Fatalf("module new: %v\n%s", err, out)
@@ -168,7 +186,7 @@ func TestModuleNewCreatesTheTypeScriptLockfile(t *testing.T) {
 
 func TestModuleNewReportsALockfileFailureWithTheFix(t *testing.T) {
 	fakeNpm(t, `echo boom >&2; exit 1`)
-	repo := t.TempDir()
+	repo := moduleNewRepo(t)
 	_, err := runModuleNewCmd(t, repo, "web/api", "--lang", "typescript")
 	if err == nil || exitcode.Code(err) != exitcode.Fail {
 		t.Fatalf("err = %v, want exit 1", err)
@@ -183,8 +201,20 @@ func TestModuleNewReportsALockfileFailureWithTheFix(t *testing.T) {
 	}
 }
 
+func TestModuleNewGoModulePathDefaultsToTheGitHubOrigin(t *testing.T) {
+	repo := moduleNewRepo(t)
+	moduleNewGit(t, repo, "remote", "add", "origin", "git@github.com:acme/repo.git")
+	if out, err := runModuleNewCmd(t, repo, "svc/ledger", "--lang", "go"); err != nil {
+		t.Fatalf("module new: %v\n%s", err, out)
+	}
+	gomod, _ := os.ReadFile(filepath.Join(repo, "svc/ledger/go.mod"))
+	if !strings.HasPrefix(string(gomod), "module github.com/acme/repo/svc/ledger\n") {
+		t.Errorf("go.mod = %q", gomod)
+	}
+}
+
 func TestModuleNewGoUsesTheGivenModulePath(t *testing.T) {
-	repo := t.TempDir()
+	repo := moduleNewRepo(t)
 	if out, err := runModuleNewCmd(t, repo, "svc/ledger", "--lang", "go", "--go-module", "github.com/acme/repo/svc/ledger"); err != nil {
 		t.Fatalf("module new: %v\n%s", err, out)
 	}

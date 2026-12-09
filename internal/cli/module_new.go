@@ -35,7 +35,7 @@ func newModuleNewCmd() *cobra.Command {
 		Short: "tạo module strict mới: config, AGENTS.md, một test thật, lockfile, dòng đăng ký", //znf:allow-lang
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 1 {
-				return moduleNewInputErr(fmt.Errorf("module new takes exactly one <path>, got %d", len(args)))
+				return inputErr(fmt.Errorf("module new takes exactly one <path>, got %d", len(args)))
 			}
 			return nil
 		},
@@ -51,23 +51,18 @@ func newModuleNewCmd() *cobra.Command {
 	return c
 }
 
-func moduleNewInputErr(err error) error { return exitcode.New(exitcode.BadArgs, err) }
-
 func runModuleNew(cmd *cobra.Command, arg string, o moduleNewOptions) error {
-	repo, err := filepath.Abs(o.repo)
+	repo, err := modulesRepo(o.repo)
 	if err != nil {
-		return moduleNewInputErr(err)
-	}
-	if fi, err := os.Stat(repo); err != nil || !fi.IsDir() {
-		return moduleNewInputErr(fmt.Errorf("--repo %s is not a directory", o.repo))
+		return err
 	}
 	rel, err := moduleNewPath(repo, arg)
 	if err != nil {
-		return moduleNewInputErr(err)
+		return inputErr(err)
 	}
 	mod, p, err := moduleNewModule(rel, o)
 	if err != nil {
-		return moduleNewInputErr(err)
+		return inputErr(err)
 	}
 	goModule := o.goModule
 	if goModule == "" && p.Lang == "go" {
@@ -75,11 +70,11 @@ func runModuleNew(cmd *cobra.Command, arg string, o moduleNewOptions) error {
 	}
 	scaffold, err := profiles.Scaffold(p, mod, profiles.ScaffoldOptions{GoModule: goModule})
 	if err != nil {
-		return moduleNewInputErr(err)
+		return inputErr(err)
 	}
 	rendered, err := profiles.Render(p, mod)
 	if err != nil {
-		return moduleNewInputErr(err)
+		return inputErr(err)
 	}
 	files := moduleNewFiles(scaffold, rendered)
 
@@ -88,10 +83,10 @@ func runModuleNew(cmd *cobra.Command, arg string, o moduleNewOptions) error {
 	case errors.Is(err, os.ErrNotExist):
 		m = modules.Manifest{Version: modules.SchemaVersion}
 	case err != nil:
-		return moduleNewInputErr(err)
+		return inputErr(err)
 	}
 	if err := moduleNewConflicts(repo, rel, mod, files, m); err != nil {
-		return moduleNewInputErr(err)
+		return inputErr(err)
 	}
 
 	for _, f := range files {
