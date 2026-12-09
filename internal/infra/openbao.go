@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,6 +19,14 @@ const baoSealedExit = 2
 // openBaoMissingRoot is the error for an initialized OpenBao whose root token is gone.
 var openBaoMissingRoot = fmt.Sprintf("openbao is initialized but secret %s/%s is missing; reset with zenify infra down --apply",
 	PlatformNamespace, OpenBaoRootSecret)
+
+// errNoRootSecret is readRootToken's error when Secret openbao-root does not exist.
+var errNoRootSecret = errors.New(openBaoMissingRoot)
+
+// openBaoNotReady is the error for an env step on a cluster whose OpenBao
+// was never installed or initialized (kit upgraded without rerunning up).
+var openBaoNotReady = fmt.Sprintf("openbao is not installed or not initialized on this cluster (pod %s/%s or secret %s/%s is missing); run zenify infra up --local",
+	PlatformNamespace, OpenBaoPod, PlatformNamespace, OpenBaoRootSecret)
 
 // baoExec runs script with sh in the OpenBao pod. A non-empty token is sent
 // on stdin and exported as BAO_TOKEN, so it never reaches argv.
@@ -155,7 +164,7 @@ func readRootToken(ctx context.Context, r Runner) ([]byte, error) {
 		return nil, fmt.Errorf("openbao: read secret %s/%s: %w", PlatformNamespace, OpenBaoRootSecret, err)
 	}
 	if len(bytes.TrimSpace(out)) == 0 {
-		return nil, errors.New(openBaoMissingRoot)
+		return nil, errNoRootSecret
 	}
 	var s struct {
 		Data map[string][]byte `json:"data"` // base64 in JSON, decoded by encoding/json
@@ -217,6 +226,26 @@ func enableOpenBaoMounts(ctx context.Context, r Runner, token []byte) (changed b
 // (env/<slug>/<repo>, rendered by the injector into /vault/secrets/.env).
 var InjectRepos = []string{"contact-center-be"}
 
+// InjectedRepos are the InjectRepos some app of w runs, in InjectRepos order.
+func InjectedRepos(w Workspace) []string {
+	var out []string
+	for _, repo := range InjectRepos {
+		if slices.ContainsFunc(w.EnvApps, func(a WorkspaceApp) bool { return a.Repo == repo }) {
+			out = append(out, repo)
+		}
+	}
+	return out
+}
+
+// openBaoPodExists reports whether pod openbao-0 exists in PlatformNamespace.
+func openBaoPodExists(ctx context.Context, r Runner) (bool, error) {
+	out, err := kubectl(ctx, r, nil, "-n", PlatformNamespace, "get", "pod", OpenBaoPod, "--ignore-not-found", "-o", "name")
+	if err != nil {
+		return false, fmt.Errorf("openbao: get pod %s: %w", OpenBaoPod, err)
+	}
+	return len(bytes.TrimSpace(out)) > 0, nil
+}
+
 // OpenBaoAddr is the in-cluster address of the platform OpenBao.
 const OpenBaoAddr = "http://openbao." + PlatformNamespace + ".svc:8200"
 
@@ -244,7 +273,18 @@ func EnsureEnvBao(ctx context.Context, r Runner, slug string, repos []string) er
 	if err := ValidSlug(slug); err != nil {
 		return fmt.Errorf("openbao env: %w", err)
 	}
+	// without OpenBao be would start without its .env keys: stop, never skip
+	ok, err := openBaoPodExists(ctx, r)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New(openBaoNotReady)
+	}
 	token, err := readRootToken(ctx, r)
+	if errors.Is(err, errNoRootSecret) {
+		return errors.New(openBaoNotReady)
+	}
 	if err != nil {
 		return err
 	}
@@ -283,11 +323,11 @@ func RemoveEnvBao(ctx context.Context, r Runner, slug string) error {
 	if err := ValidSlug(slug); err != nil {
 		return fmt.Errorf("openbao env: %w", err)
 	}
-	pod, err := kubectl(ctx, r, nil, "-n", PlatformNamespace, "get", "pod", OpenBaoPod, "--ignore-not-found", "-o", "name")
+	ok, err := openBaoPodExists(ctx, r)
 	if err != nil {
-		return fmt.Errorf("openbao env %s: get pod %s: %w", slug, OpenBaoPod, err)
+		return fmt.Errorf("openbao env %s: %w", slug, err)
 	}
-	if len(bytes.TrimSpace(pod)) == 0 {
+	if !ok {
 		report(ctx, "no openbao pod, nothing to remove for env %s", slug)
 		return nil
 	}
@@ -295,23 +335,39 @@ func RemoveEnvBao(ctx context.Context, r Runner, slug string) error {
 	if err != nil {
 		return err
 	}
-	var keys []string
-	out, err := baoExec(ctx, r, token, baoOrAbsent("bao kv list env/"+slug+"/"))
-	switch {
-	case err == nil:
-		keys = kvListKeys(out)
-	case exitCode(err) != baoAbsentExit:
-		return fmt.Errorf("openbao env %s: list env/%s/: %w", slug, slug, err)
+	if err := removeKVTree(ctx, r, token, "env/"+slug+"/"); err != nil {
+		return fmt.Errorf("openbao env %s: %w", slug, err)
 	}
 	name := EnvAppName(slug)
-	var deletes []string
-	for _, k := range keys {
-		deletes = append(deletes, "bao kv metadata delete env/"+slug+"/"+k)
-	}
-	deletes = append(deletes, "bao delete auth/kubernetes/role/"+name, "bao policy delete "+name)
-	for _, s := range deletes {
+	for _, s := range []string{"bao delete auth/kubernetes/role/" + name, "bao policy delete " + name} {
 		if _, err := baoExec(ctx, r, token, s); err != nil {
 			return fmt.Errorf("openbao env %s: %s: %w", slug, s, err)
+		}
+	}
+	return nil
+}
+
+// removeKVTree deletes every KV under folder (ending in "/"), descending into
+// sub-folders: deleting a folder's own metadata would leave its children.
+// A missing folder is not an error.
+func removeKVTree(ctx context.Context, r Runner, token []byte, folder string) error {
+	out, err := baoExec(ctx, r, token, baoOrAbsent("bao kv list "+folder))
+	if exitCode(err) == baoAbsentExit {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("list %s: %w", folder, err)
+	}
+	for _, k := range kvListKeys(out) {
+		if strings.HasSuffix(k, "/") {
+			if err := removeKVTree(ctx, r, token, folder+k); err != nil {
+				return err
+			}
+			continue
+		}
+		s := "bao kv metadata delete " + folder + k
+		if _, err := baoExec(ctx, r, token, s); err != nil {
+			return fmt.Errorf("%s: %w", s, err)
 		}
 	}
 	return nil

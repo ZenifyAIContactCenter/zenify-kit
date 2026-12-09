@@ -350,7 +350,7 @@ func TestInfraUp_RerunUnchangedContinuesInOrder(t *testing.T) {
 		t.Error("the GitHub token was printed")
 	}
 	order := []string{"preflight", "k3s", "argocd", "repo-credential", "platform", "wait local-platform", "openbao", "ca", "dns", "dns-restart",
-		"buildctl", "build ui-base", "build shop-web", "env-ca base pem", "env-openbao base contact-center-be", "apply phase 1", "wait app-config-base-local",
+		"buildctl", "build ui-base", "build shop-web", "env-ca base pem", "env-openbao base ", "apply phase 1", "wait app-config-base-local",
 		"apply phase 2", "wait shop-web-base-local", "save-state", "unlock"}
 	last := -1
 	for _, s := range order {

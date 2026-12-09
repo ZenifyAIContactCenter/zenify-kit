@@ -269,10 +269,11 @@ func TestEnsureOpenBaoStatusGivesUp(t *testing.T) {
 // policy. A missing path answers exit 3, the code baoOrAbsent maps
 // bao's "No value found" to.
 type envBaoFake struct {
-	noPod        bool
-	keys         []string // KV keys under env/<slug>/
-	role, policy bool
-	readErr      error // failure of kv metadata get / kv list other than absent
+	noPod, noSecret bool
+	keys            []string            // KV keys under env/<slug>/
+	folders         map[string][]string // KV keys under a nested folder path, e.g. env/x/foo/
+	role, policy    bool
+	readErr         error // failure of kv metadata get / kv list other than absent
 }
 
 func (o *envBaoFake) respond(c call) ([]byte, error) {
@@ -285,6 +286,9 @@ func (o *envBaoFake) respond(c call) ([]byte, error) {
 		}
 		return []byte("pod/" + OpenBaoPod + "\n"), nil
 	case strings.Contains(line, " get secret "+OpenBaoRootSecret):
+		if o.noSecret {
+			return nil, nil
+		}
 		enc := base64.StdEncoding.EncodeToString
 		return []byte(`{"data":{"root-token":"` + enc([]byte(fakeRootToken)) + `"}}`), nil
 	case strings.Contains(script, "bao kv metadata get"), strings.Contains(script, "bao kv list"):
@@ -292,10 +296,16 @@ func (o *envBaoFake) respond(c call) ([]byte, error) {
 			return nil, o.readErr
 		}
 		if strings.Contains(script, "bao kv list") {
-			if len(o.keys) == 0 {
+			keys := o.keys
+			for f, sub := range o.folders {
+				if strings.Contains(script, "bao kv list "+f+" ") {
+					keys = sub
+				}
+			}
+			if len(keys) == 0 {
 				return nil, exitErr(3)
 			}
-			return []byte("Keys\n----\n" + strings.Join(o.keys, "\n") + "\n"), nil
+			return []byte("Keys\n----\n" + strings.Join(keys, "\n") + "\n"), nil
 		}
 		for _, k := range o.keys {
 			if strings.Contains(script, "/"+k+" ") || strings.HasSuffix(script, "/"+k) {
@@ -306,7 +316,9 @@ func (o *envBaoFake) respond(c call) ([]byte, error) {
 	case strings.Contains(script, "bao kv put"):
 		o.keys = append(o.keys, "put")
 	case strings.Contains(script, "bao kv metadata delete"):
-		o.keys = o.keys[1:]
+		if len(o.keys) > 0 {
+			o.keys = o.keys[1:]
+		}
 	case strings.Contains(script, "bao policy write"):
 		o.policy = true
 	case strings.Contains(script, "bao write auth/kubernetes/role/"):
@@ -424,5 +436,41 @@ func TestRemoveEnvBaoListErrorFails(t *testing.T) {
 	o := &envBaoFake{readErr: exitErr(2)}
 	if err := RemoveEnvBao(context.Background(), &fakeRunner{respond: o.respond}, "x"); err == nil {
 		t.Fatal("want the list error")
+	}
+}
+
+// Business rule: a user-made folder under env/<slug>/ is emptied too; a
+// metadata delete of the folder itself would leave its children behind.
+func TestRemoveEnvBaoRecursesIntoFolders(t *testing.T) {
+	o := &envBaoFake{keys: []string{"foo/", "bar"}, folders: map[string][]string{"env/x/foo/": {"baz"}}}
+	r := &fakeRunner{respond: o.respond}
+	if err := RemoveEnvBao(context.Background(), r, "x"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"bao kv metadata delete env/x/foo/baz", "bao kv metadata delete env/x/bar"} {
+		if r.count(want) != 1 {
+			t.Errorf("missing %q: %v", want, r.calls)
+		}
+	}
+	for _, c := range r.calls {
+		if strings.HasSuffix(c.line(), "bao kv metadata delete env/x/foo/") {
+			t.Errorf("deleted the folder itself: %s", c.line())
+		}
+	}
+}
+
+// Business rule: deploy/up on a cluster whose OpenBao is not set up (kit
+// upgraded without rerunning up) stops with the command that fixes it,
+// rather than starting be without its .env keys.
+func TestEnsureEnvBaoWithoutOpenBaoSaysRunUp(t *testing.T) {
+	for name, o := range map[string]*envBaoFake{"pod absent": {noPod: true}, "secret absent": {noSecret: true}} {
+		r := &fakeRunner{respond: o.respond}
+		err := EnsureEnvBao(context.Background(), r, "x", []string{"contact-center-be"})
+		if err == nil || !strings.Contains(err.Error(), "zenify infra up --local") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if r.count("bao policy write") != 0 {
+			t.Errorf("%s: wrote to OpenBao: %v", name, r.calls)
+		}
 	}
 }

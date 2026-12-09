@@ -421,3 +421,16 @@ func TestAppValues_InjectorAnnotationsOnInjectedRepo(t *testing.T) {
 		}
 	}
 }
+
+// Business rule: only a repo some app of the active profile runs gets a
+// placeholder KV; a profile without be leaves OpenBao without its KV.
+func TestInjectedRepos(t *testing.T) {
+	be := WorkspaceApp{Key: "be", Phase: 2, Repo: "contact-center-be"}
+	api := WorkspaceApp{Key: "shop-api", Phase: 2, Repo: "shop-api"}
+	if got := InjectedRepos(Workspace{EnvApps: []WorkspaceApp{api, be}}); !reflect.DeepEqual(got, []string{"contact-center-be"}) {
+		t.Errorf("with be = %v", got)
+	}
+	if got := InjectedRepos(Workspace{EnvApps: []WorkspaceApp{api}}); len(got) != 0 {
+		t.Errorf("without be = %v", got)
+	}
+}

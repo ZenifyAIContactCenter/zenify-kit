@@ -937,7 +937,7 @@ func (d infraDeps) applyEnv(ctx context.Context, v *stepView, w infra.Workspace,
 	}
 	// before phase 2: the injected pods log in with role env-<slug> and read its KV
 	if err := v.run(ctx, "env-openbao", func(ctx context.Context) (stepOutcome, error) {
-		return stepOutcome{detail: "policy, role and kv " + infra.EnvAppName(slug) + " ready"}, d.ensureEnvBao(ctx, r, slug, infra.InjectRepos)
+		return stepOutcome{detail: "policy, role and kv " + infra.EnvAppName(slug) + " ready"}, d.ensureEnvBao(ctx, r, slug, infra.InjectedRepos(w))
 	}); err != nil {
 		return "", err
 	}
