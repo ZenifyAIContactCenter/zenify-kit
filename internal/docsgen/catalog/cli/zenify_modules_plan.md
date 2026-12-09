@@ -7,7 +7,7 @@ Trong CI, sau `zenify modules check`, để dựng matrix: mỗi module bị ch�
 
 ## Kết quả
 
-Lệnh lấy danh sách file đổi bằng `git diff --name-only <base>...HEAD`. Một module bị chạm khi một file đổi khớp `include` của nó, hoặc lockfile của nó đổi. Đổi `.github/modules.json` hoặc file config sinh từ profile thì mọi module đều bị chạm. Manifest sai thì lệnh không in plan mà thoát mã 1; vi phạm in ra stderr, stdout chỉ chứa plan. `tools` rỗng với profile ratchet; profile strict liệt kê tool đã ghim version.
+Lệnh lấy danh sách file đổi bằng `git diff --name-only <base>...HEAD`. Một module bị chạm khi một file đổi khớp `include` của nó, hoặc lockfile của nó đổi. Đổi `.github/modules.json` hoặc file config sinh từ profile thì mọi module đều bị chạm. Manifest không đọc được (thiếu, sai cú pháp JSON, version không hỗ trợ, trường lạ) thì lệnh thoát mã 2. Manifest đọc được nhưng vi phạm nội dung thì lệnh không in plan và thoát mã 1; vi phạm in ra stderr, stdout chỉ chứa plan. `tools` rỗng với profile ratchet; profile strict liệt kê tool đã ghim version.
 
 Với `--json`, stdout có đúng một dòng JSON:
 

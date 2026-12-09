@@ -119,17 +119,9 @@ func Check(in CheckInput) []Violation {
 		}
 	}
 
-	// A tracked symlink whose target is missing is no file at all in a CI checkout.
-	for _, mod := range m.Modules {
-		if mod.Lockfile != "" && tracked[mod.Lockfile] {
-			full := filepath.Join(in.Repo, filepath.FromSlash(mod.Lockfile))
-			if li, err := os.Lstat(full); err == nil && li.Mode()&os.ModeSymlink != 0 {
-				if !symlinkTargetTracked(in.Repo, full, tracked) {
-					delete(tracked, mod.Lockfile)
-				}
-			}
-		}
-	}
+	// A tracked symlink whose target is not committed is no file at all in a
+	// CI checkout: that holds for a lockfile and for an AGENTS.md/CLAUDE.md.
+	pruneDanglingSymlinks(in.Repo, m, tracked)
 
 	vs = append(vs, checkFiles(m, p, in.Files, untracked, exempt, present, in.FixRepo)...)
 	for i, mod := range m.Modules {
@@ -911,4 +903,23 @@ func symlinkTargetTracked(repo, link string, tracked map[string]bool) bool {
 		return false
 	}
 	return tracked[filepath.ToSlash(rel)]
+}
+
+// pruneDanglingSymlinks drops from tracked every lockfile and AGENTS.md or
+// CLAUDE.md that is a symlink to something the repo does not track.
+func pruneDanglingSymlinks(repo string, m Manifest, tracked map[string]bool) {
+	relevant := map[string]bool{}
+	for _, mod := range m.Modules {
+		if mod.Lockfile != "" {
+			relevant[mod.Lockfile] = true
+		}
+	}
+	for f := range tracked {
+		if relevant[f] || contains(docNames, path.Base(f)) {
+			full := filepath.Join(repo, filepath.FromSlash(f))
+			if li, err := os.Lstat(full); err == nil && li.Mode()&os.ModeSymlink != 0 && !symlinkTargetTracked(repo, full, tracked) {
+				delete(tracked, f)
+			}
+		}
+	}
 }

@@ -386,3 +386,20 @@ func TestCheck_LockfileSymlinkToUntrackedTargetDoesNotCount(t *testing.T) {
 		t.Errorf("a lockfile symlink to an uncommitted file must fail: %v (tracked %v)", vs, tracked)
 	}
 }
+
+func TestCheck_DocSymlinkToUntrackedTargetDoesNotCount(t *testing.T) {
+	files := baseFiles()
+	files["local-doc.md"] = "# local\n"
+	dir, list := writeRepo(t, files)
+	doc := filepath.Join(dir, "svc", "AGENTS.md")
+	if err := os.Remove(doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "local-doc.md"), doc); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	vs := Check(CheckInput{Repo: dir, Manifest: baseManifest(), Files: list, Untracked: []string{"local-doc.md"}, Provider: fakeProvider{}, Now: testNow})
+	if !has(vs, "agents-own") && !has(vs, "agents-missing") {
+		t.Errorf("an AGENTS.md symlink to an uncommitted file must not count: %v", vs)
+	}
+}

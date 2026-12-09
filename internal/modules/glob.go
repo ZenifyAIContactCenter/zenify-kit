@@ -99,13 +99,35 @@ func StaticDir(pattern string) string {
 	segs := strings.Split(pattern, "/")
 	var dir []string
 	for _, s := range segs[:len(segs)-1] {
-		if strings.ContainsAny(s, `*?[\`) {
+		lit, ok := literalSegment(s)
+		if !ok {
 			break
 		}
-		dir = append(dir, s)
+		dir = append(dir, lit)
 	}
 	if len(dir) == 0 {
 		return "."
 	}
 	return strings.Join(dir, "/")
+}
+
+// literalSegment is the text a glob segment matches when it has no real
+// wildcard: an escaped \* \? \[ \\ stands for itself, an unescaped one does not.
+func literalSegment(seg string) (string, bool) {
+	var b strings.Builder
+	for i := 0; i < len(seg); i++ {
+		switch c := seg[i]; c {
+		case '\\':
+			if i+1 == len(seg) {
+				return "", false
+			}
+			i++
+			b.WriteByte(seg[i])
+		case '*', '?', '[':
+			return "", false
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), true
 }
