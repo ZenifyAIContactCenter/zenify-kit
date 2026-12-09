@@ -65,8 +65,7 @@ func loadManifest(root string) (modules.Manifest, error) {
 
 // printViolations prints the violations grouped by (message, fix): a hundred
 // files under one directory become one block with one command.
-func printViolations(cmd *cobra.Command, vs []modules.Violation) {
-	u := uiOut(cmd)
+func printViolations(u *ui.Writer, vs []modules.Violation) {
 	for _, g := range modules.GroupViolations(vs) {
 		if len(g.Subjects) == 1 {
 			u.Step(ui.StatusFail, g.Subjects[0]+": "+g.Message, "")
@@ -99,13 +98,14 @@ func newModulesCheckCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			files, err := modules.ListFiles(gitx.ExecRunner(), root)
+			tracked, untracked, err := modules.ListFiles(gitx.ExecRunner(), root)
 			if err != nil {
 				return inputErr(err)
 			}
-			vs := modules.Check(modules.CheckInput{Repo: root, Manifest: m, Files: files, Provider: profileProvider, Now: modulesNow()})
+			files := append(append([]string{}, tracked...), untracked...)
+			vs := modules.Check(modules.CheckInput{Repo: root, Manifest: m, Files: files, Untracked: untracked, Provider: profileProvider, Now: modulesNow()})
 			if len(vs) > 0 {
-				printViolations(cmd, vs)
+				printViolations(uiOut(cmd), vs)
 				return exitcode.New(exitcode.Fail, fmt.Errorf("modules check: %d violation(s)", len(vs)))
 			}
 			uiOut(cmd).Step(ui.StatusOK, "modules check: clean", fmt.Sprintf("%d module(s), %d file(s)", len(m.Modules), len(files)))
@@ -141,7 +141,8 @@ func newModulesPlanCmd() *cobra.Command {
 			}
 			res, vs := modules.Plan(m, profileProvider, changed, modulesNow())
 			if len(vs) > 0 {
-				printViolations(cmd, vs)
+				printViolations(uiErr(cmd), vs) // stdout carries only the plan, CI parses it
+
 				return exitcode.New(exitcode.Fail, fmt.Errorf("modules plan: the manifest has %d violation(s); run `zenify modules check`", len(vs)))
 			}
 			res.Base = base
@@ -201,7 +202,7 @@ func newModulesRenderCmd() *cobra.Command {
 			vs := modules.ValidateManifest(m, profileProvider, modulesNow())
 			files, rvs := modules.RenderFiles(m, profileProvider)
 			if vs = append(vs, rvs...); len(vs) > 0 {
-				printViolations(cmd, vs)
+				printViolations(uiOut(cmd), vs)
 				return exitcode.New(exitcode.Fail, fmt.Errorf("modules render: the manifest has %d violation(s); nothing was written", len(vs)))
 			}
 			written, err := modules.WriteRendered(root, files)

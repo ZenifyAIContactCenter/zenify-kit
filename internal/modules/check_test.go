@@ -47,6 +47,12 @@ func runCheck(t *testing.T, m Manifest, files map[string]string, p Provider) []V
 	return Check(CheckInput{Repo: dir, Manifest: m, Files: list, Provider: p, Now: testNow})
 }
 
+func runCheckUntracked(t *testing.T, m Manifest, files map[string]string, untracked []string) []Violation {
+	t.Helper()
+	dir, list := writeRepo(t, files)
+	return Check(CheckInput{Repo: dir, Manifest: m, Files: list, Untracked: untracked, Provider: fakeProvider{}, Now: testNow})
+}
+
 func TestCheck_CleanRepo(t *testing.T) {
 	vs := runCheck(t, baseManifest(), baseFiles(), fakeProvider{})
 	if len(vs) != 0 {
@@ -100,6 +106,58 @@ func TestCheck_UnregisteredMixedLanguageDirectory(t *testing.T) {
 	}
 }
 
+// A suggested include must never match a file another module already owns:
+// the fix has to leave the repo with no overlap.
+func TestCheck_UnregisteredSuggestionNeverOverlapsAnOwnedFile(t *testing.T) {
+	files := baseFiles()
+	files["scripts/lib/util.py"] = "x = 1\n"
+	files["scripts/run.sh"] = "echo hi\n"
+	m := baseManifest()
+	m.Modules = append(m.Modules, Module{Name: "scripts-py", Include: []string{"scripts/**/*.py"}, Lang: "python", Profile: "python-ratchet", Lockfile: "requirements.txt"})
+	v := find(t, runCheck(t, m, files, fakeProvider{}), "unregistered")
+	if want := "zenify module add scripts-shell --include 'scripts/**/*.sh' --lang shell --profile shell-strict"; v.Fix != want {
+		t.Errorf("fix = %q, want %q", v.Fix, want)
+	}
+
+	// Narrowing by extension still overlaps a module on scripts/a/**: fall back
+	// to the exact paths of the loose files.
+	files = baseFiles()
+	files["scripts/a/x.py"] = "x = 1\n"
+	files["scripts/run.py"] = "y = 2\n"
+	m = baseManifest()
+	m.Modules = append(m.Modules, Module{Name: "scripts-a", Include: []string{"scripts/a/**"}, Lang: "python", Profile: "python-ratchet", Lockfile: "requirements.txt"})
+	v = find(t, runCheck(t, m, files, fakeProvider{}), "unregistered")
+	if v.Subject != "scripts/run.py" || !strings.Contains(v.Fix, "--include 'scripts/run.py'") || strings.Contains(v.Fix, "scripts/**") {
+		t.Errorf("fix = %+v", v)
+	}
+}
+
+// A language the kit has no profile for cannot be held by any module, even a
+// module that happens to include the file.
+func TestCheck_LanguageWithoutProfileInsideAModule(t *testing.T) {
+	files := baseFiles()
+	files["svc/extra.rs"] = "fn main() {}"
+	v := find(t, runCheck(t, baseManifest(), files, fakeProvider{}), "no-profile")
+	if v.Subject != "svc/extra.rs" || !strings.Contains(v.Fix, "PR to zenify-kit") {
+		t.Errorf("no-profile = %+v", v)
+	}
+}
+
+func TestCheck_NamelessModuleIsNamedByIndex(t *testing.T) {
+	m := baseManifest()
+	m.Modules = append(m.Modules, Module{Include: []string{"x/**"}, Lang: "python", Profile: "python-ratchet"})
+	vs := runCheck(t, m, baseFiles(), fakeProvider{})
+	var lock Violation
+	for _, v := range vs {
+		if v.Code == "lockfile" {
+			lock = v
+		}
+	}
+	if lock.Subject != "modules[2]" {
+		t.Errorf("lockfile subject = %q, want modules[2]", lock.Subject)
+	}
+}
+
 // A suggested name must not collide with a module already in the manifest.
 func TestCheck_UnregisteredNameAvoidsExistingModule(t *testing.T) {
 	files := baseFiles()
@@ -109,6 +167,24 @@ func TestCheck_UnregisteredNameAvoidsExistingModule(t *testing.T) {
 	v := find(t, runCheck(t, m, files, fakeProvider{}), "unregistered")
 	if !strings.Contains(v.Fix, "module add svc2-2 ") {
 		t.Errorf("fix = %q, want a name that is free", v.Fix)
+	}
+}
+
+// A scratch file that git has not seen (a sentinel, a notes file) must not make
+// the check fail on a developer's machine and pass in CI, but a new code file
+// outside every module must fail before it is even staged.
+func TestCheck_UntrackedFilesAreCheckedOnlyWhenTheyAreCode(t *testing.T) {
+	files := baseFiles()
+	files[".wt-keep"] = ""
+	files["notes.txt"] = "scratch"
+	files["new/tool.py"] = "x = 1\n"
+	vs := runCheckUntracked(t, baseManifest(), files, []string{".wt-keep", "notes.txt", "new/tool.py"})
+	if len(vs) != 1 || vs[0].Code != "unregistered" || vs[0].Subject != "new/tool.py" {
+		t.Fatalf("violations = %+v, want only new/tool.py unregistered", vs)
+	}
+	// The same files, tracked, are all reported.
+	if got := len(runCheck(t, baseManifest(), files, fakeProvider{})); got != 3 {
+		t.Errorf("tracked: %d violations, want 3", got)
 	}
 }
 

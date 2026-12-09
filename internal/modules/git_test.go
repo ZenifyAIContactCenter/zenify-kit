@@ -76,13 +76,15 @@ func TestListFiles(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "gone.py")); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ListFiles(gitx.ExecRunner(), dir)
+	tracked, untracked, err := ListFiles(gitx.ExecRunner(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ".gitignore,new/untracked.py,tracked.py," + accentedDir
-	if strings.Join(got, ",") != want {
-		t.Errorf("ListFiles = %v, want %s", got, want)
+	if want := ".gitignore,tracked.py," + accentedDir; strings.Join(tracked, ",") != want {
+		t.Errorf("tracked = %v, want %s", tracked, want)
+	}
+	if want := "new/untracked.py"; strings.Join(untracked, ",") != want {
+		t.Errorf("untracked = %v, want %s (ignored and deleted files must not appear)", untracked, want)
 	}
 }
 

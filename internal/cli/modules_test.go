@@ -180,6 +180,14 @@ func TestModulesCheck_FindsUntrackedFilesToo(t *testing.T) {
 	}
 }
 
+func TestModulesCheck_IgnoresUntrackedScratchFiles(t *testing.T) {
+	dir := modRepo(t, nil)
+	modPut(t, dir, map[string]string{".wt-keep": "", "notes.txt": "scratch"}) // a sentinel and a note, never added
+	if _, _, err := modRun(t, "modules", "check", "--repo", dir); err != nil {
+		t.Errorf("untracked non-code files must not fail the check: %v", err)
+	}
+}
+
 func TestModulesCheck_RunsFromASubdirectory(t *testing.T) {
 	dir := modRepo(t, nil)
 	_, _, err := modRun(t, "modules", "check", "--repo", filepath.Join(dir, "app"))
@@ -305,10 +313,13 @@ func TestModulesPlan_Errors(t *testing.T) {
 	}
 	bad := strings.Replace(modManifest, `"python-ratchet"`, `"python-bogus"`, 1)
 	modPut(t, dir, map[string]string{".github/modules.json": bad})
-	out, _, err := modRun(t, "modules", "plan", "--repo", dir, "--base", "main", "--json")
+	out, errOut, err := modRun(t, "modules", "plan", "--repo", dir, "--base", "main", "--json")
 	wantCode(t, err, exitcode.Fail)
-	if strings.Contains(out, `"modules"`) {
-		t.Errorf("an invalid manifest must not produce a plan: %q", out)
+	if out != "" {
+		t.Errorf("stdout must stay empty when the plan is refused, got %q", out)
+	}
+	if !strings.Contains(errOut, "python-bogus") {
+		t.Errorf("the violations belong on stderr: %q", errOut)
 	}
 }
 
@@ -393,11 +404,12 @@ func TestModulesFixCommandsAreRunnable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := modules.ListFiles(gitx.ExecRunner(), dir)
+	tracked, untracked, err := modules.ListFiles(gitx.ExecRunner(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	vs := modules.Check(modules.CheckInput{Repo: dir, Manifest: m, Files: files, Provider: profileProvider, Now: modulesNow()})
+	files := append(append([]string{}, tracked...), untracked...)
+	vs := modules.Check(modules.CheckInput{Repo: dir, Manifest: m, Files: files, Untracked: untracked, Provider: profileProvider, Now: modulesNow()})
 	var cmds []string
 	for _, v := range vs {
 		if v.Fix == "" {
@@ -437,6 +449,17 @@ func TestModulesFixCommandsAreRunnable(t *testing.T) {
 	for _, gone := range []string{"frontend/src/App.tsx", "tools/run.py", "differs from what the profile"} {
 		if strings.Contains(out, gone) {
 			t.Errorf("after running the suggested fixes %q is still reported:\n%s", gone, out)
+		}
+	}
+	// The fixes may leave work (a strict module still needs its AGENTS.md) but
+	// must never leave an overlap, a loose file or a malformed module.
+	tracked, untracked, _ = modules.ListFiles(gitx.ExecRunner(), dir)
+	m, _ = modules.Load(dir)
+	after := modules.Check(modules.CheckInput{Repo: dir, Manifest: m, Files: append(append([]string{}, tracked...), untracked...), Untracked: untracked, Provider: profileProvider, Now: modulesNow()})
+	for _, v := range after {
+		switch v.Code {
+		case "overlap", "unregistered", "module-invalid", "bad-profile", "no-profile":
+			t.Errorf("a suggested fix left a %q violation behind: %+v", v.Code, v)
 		}
 	}
 }

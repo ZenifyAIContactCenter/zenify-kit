@@ -21,31 +21,38 @@ func RepoRoot(r gitx.Runner, dir string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// ListFiles returns the files a commit of the work tree would contain:
-// tracked plus untracked-but-not-ignored, minus anything deleted from disk
-// and minus directories (submodules, nested repos). Paths are repo-relative
-// with forward slashes, sorted. It reads NUL-separated output so a non-ASCII
-// name is never quoted.
-func ListFiles(r gitx.Runner, root string) ([]string, error) {
-	out, err := r.Run(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-	if err != nil {
-		return nil, fmt.Errorf("git ls-files failed in %s: %s", root, gitErr(err))
-	}
-	seen := map[string]bool{}
-	var files []string
-	for _, f := range strings.Split(string(out), "\x00") {
-		if f == "" || seen[f] {
-			continue
+// ListFiles returns the files a commit of the work tree would contain, split
+// into tracked and untracked-but-not-ignored, each sorted. Files deleted from
+// disk and directories (submodules, nested repos) are left out. Paths are
+// repo-relative with forward slashes. It reads NUL-separated output so a
+// non-ASCII name is never quoted.
+func ListFiles(r gitx.Runner, root string) (tracked, untracked []string, err error) {
+	read := func(args ...string) ([]string, error) {
+		out, err := r.Run(root, append([]string{"ls-files", "-z"}, args...)...)
+		if err != nil {
+			return nil, fmt.Errorf("git ls-files failed in %s: %s", root, gitErr(err))
 		}
-		seen[f] = true
-		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(f)))
-		if err != nil || info.IsDir() {
-			continue
+		var files []string
+		for _, f := range strings.Split(string(out), "\x00") {
+			if f == "" {
+				continue
+			}
+			info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(f)))
+			if err != nil || info.IsDir() {
+				continue
+			}
+			files = append(files, f)
 		}
-		files = append(files, f)
+		sort.Strings(files)
+		return files, nil
 	}
-	sort.Strings(files)
-	return files, nil
+	if tracked, err = read("--cached"); err != nil {
+		return nil, nil, err
+	}
+	if untracked, err = read("--others", "--exclude-standard"); err != nil {
+		return nil, nil, err
+	}
+	return tracked, untracked, nil
 }
 
 // ChangedFiles lists the files that differ between the merge base of base and

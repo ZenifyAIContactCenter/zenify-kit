@@ -24,13 +24,17 @@ type Violation struct {
 }
 
 // CheckInput is everything Check reads. Files is the repo's tracked and
-// not-ignored paths, repo-relative with forward slashes.
+// untracked-but-not-ignored paths, repo-relative with forward slashes.
+// Untracked is the subset of Files git does not track yet: such a file is
+// checked only if it is code, so a scratch file never makes the check fail
+// locally while it passes in CI.
 type CheckInput struct {
-	Repo     string
-	Manifest Manifest
-	Files    []string
-	Provider Provider
-	Now      time.Time
+	Repo      string
+	Manifest  Manifest
+	Files     []string
+	Untracked []string
+	Provider  Provider
+	Now       time.Time
 }
 
 var moduleNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -74,9 +78,9 @@ func Check(in CheckInput) []Violation {
 		present[f] = true
 	}
 
-	vs = append(vs, checkFiles(m, p, in.Files, exempt, present)...)
-	for _, mod := range m.Modules {
-		vs = append(vs, checkLockfile(mod, present)...)
+	vs = append(vs, checkFiles(m, p, in.Files, setOf(in.Untracked...), exempt, present)...)
+	for i, mod := range m.Modules {
+		vs = append(vs, checkLockfile(i, mod, present)...)
 	}
 	vs = append(vs, checkDocs(in.Repo, m, present)...)
 	vs = append(vs, checkTamper(in.Repo, rendered)...)
@@ -263,22 +267,35 @@ func validateExceptions(subj string, mod Module, mode string, now time.Time) []V
 	return vs
 }
 
-func checkFiles(m Manifest, p Provider, files []string, exempt, present map[string]bool) []Violation {
+func checkFiles(m Manifest, p Provider, files []string, untracked, exempt, present map[string]bool) []Violation {
 	var vs []Violation
 	var loose []looseFile
+	var owned []string
 	for _, f := range files {
 		if exempt[f] || matchesAny(m.NonCode, f) || isAsset(f) {
 			continue
 		}
 		lang := languageOf(f)
 		if lang == "" {
-			vs = append(vs, unknownExtension(f))
+			if !untracked[f] {
+				vs = append(vs, unknownExtension(f))
+			}
 			continue
 		}
 		var owners []string
 		for _, mod := range m.Modules {
 			if matchesAny(mod.Include, f) {
 				owners = append(owners, mod.Name)
+			}
+		}
+		if len(owners) > 0 {
+			owned = append(owned, f)
+			if !langHasProfile(p, lang) {
+				vs = append(vs, Violation{
+					Code: "no-profile", Subject: f,
+					Message: fmt.Sprintf("%s file has no profile in this kit, so no module can hold it", lang),
+					Fix:     fmt.Sprintf("add a %s profile to zenify-kit with a %s (internal/profiles); until it merges this file cannot be merged", lang, kitPR),
+				})
 			}
 		}
 		switch {
@@ -293,7 +310,7 @@ func checkFiles(m Manifest, p Provider, files []string, exempt, present map[stri
 			})
 		}
 	}
-	return append(vs, unregistered(loose, m, p, present)...)
+	return append(vs, unregistered(loose, owned, m, p, present)...)
 }
 
 func unknownExtension(f string) Violation {
@@ -313,13 +330,20 @@ func unknownExtension(f string) Violation {
 // looseFile is a code file that matches no module.
 type looseFile struct{ path, lang string }
 
+// maxExactIncludes caps how many file paths a suggested command lists when it
+// has to fall back to one include per file.
+const maxExactIncludes = 10
+
 // unregistered builds one violation per loose file, each carrying a runnable
 // `zenify module add` for the directory and language it sits in. A directory
 // holding several languages gets one module per language, narrowed by
-// extension so the modules do not overlap.
-func unregistered(loose []looseFile, m Manifest, p Provider, present map[string]bool) []Violation {
+// extension so the modules do not overlap. A suggestion is never allowed to
+// match a file another module already owns: it is narrowed by extension, then
+// by exact path, then given up on in favour of a prose fix.
+func unregistered(loose []looseFile, owned []string, m Manifest, p Provider, present map[string]bool) []Violation {
 	langs := map[string]map[string]bool{}   // top dir to languages
 	exts := map[[2]string]map[string]bool{} // (top dir, language) to extensions
+	paths := map[[2]string][]string{}       // (top dir, language) to loose files
 	for _, f := range loose {
 		d := topDir(f.path)
 		if langs[d] == nil {
@@ -331,6 +355,7 @@ func unregistered(loose []looseFile, m Manifest, p Provider, present map[string]
 			exts[key] = map[string]bool{}
 		}
 		exts[key][extOf(f.path)] = true
+		paths[key] = append(paths[key], f.path)
 	}
 	taken := map[string]bool{}
 	for _, mod := range m.Modules {
@@ -339,39 +364,74 @@ func unregistered(loose []looseFile, m Manifest, p Provider, present map[string]
 
 	var vs []Violation
 	for _, f := range loose {
-		dir := topDir(f.path)
+		dir, key := topDir(f.path), [2]string{topDir(f.path), f.lang}
 		v := Violation{Code: "unregistered", Subject: f.path, Message: fmt.Sprintf("%s file belongs to no module", f.lang)}
+		narrowed := func() []string {
+			var out []string
+			for _, e := range sortedKeys(exts[key]) {
+				out = append(out, dir+"/**/*"+e)
+			}
+			return out
+		}
+
 		var includes []string
-		name := ""
+		name := sanitizeName(dir) + "-" + f.lang
 		switch {
 		case dir == ".":
 			includes, name = []string{f.path}, sanitizeName(strings.TrimSuffix(path.Base(f.path), path.Ext(f.path)))
 		case len(langs[dir]) == 1:
 			includes, name = []string{dir + "/**"}, sanitizeName(dir)
-		default:
-			for _, e := range sortedKeys(exts[[2]string{dir, f.lang}]) {
-				includes = append(includes, dir+"/**/*"+e)
+			if overlapsOwned(includes, owned) {
+				includes, name = narrowed(), sanitizeName(dir)+"-"+f.lang
 			}
-			name = sanitizeName(dir) + "-" + f.lang
+		default:
+			includes = narrowed()
+		}
+		if overlapsOwned(includes, owned) {
+			includes = nil
+			if len(paths[key]) <= maxExactIncludes {
+				includes = paths[key]
+			}
 		}
 		for base, n := name, 2; taken[name]; n++ {
 			name = fmt.Sprintf("%s-%d", base, n)
 		}
+
 		profile := pickProfile(p, f.lang)
-		if profile == "" {
+		switch {
+		case includes == nil:
+			v.Fix = fmt.Sprintf("these files sit next to files of other modules, so no short include matches only them: register them with `zenify module add <name> --include '<path>' --lang %s --profile %s`, one --include per file or per narrower directory", f.lang, orStrict(profile, f.lang))
+		case profile == "":
 			v.Fix = fmt.Sprintf("language %q has no profile yet: add one to zenify-kit with a %s (internal/profiles), then register the files with `zenify module add %s%s --lang %s --profile %s-strict`",
 				f.lang, kitPR, name, includeFlags(includes), f.lang, f.lang)
-			vs = append(vs, v)
-			continue
+		default:
+			cmd := fmt.Sprintf("zenify module add %s%s --lang %s --profile %s", name, includeFlags(includes), f.lang, profile)
+			if lock := guessLockfile(f.lang, dir, present); lock != "" {
+				cmd += " --lockfile " + lock
+			}
+			v.Fix = cmd
 		}
-		cmd := fmt.Sprintf("zenify module add %s%s --lang %s --profile %s", name, includeFlags(includes), f.lang, profile)
-		if lock := guessLockfile(f.lang, dir, present); lock != "" {
-			cmd += " --lockfile " + lock
-		}
-		v.Fix = cmd
 		vs = append(vs, v)
 	}
 	return vs
+}
+
+func orStrict(profile, lang string) string {
+	if profile != "" {
+		return profile
+	}
+	return lang + "-strict"
+}
+
+// overlapsOwned reports whether any include glob matches a file that already
+// belongs to a module.
+func overlapsOwned(includes, owned []string) bool {
+	for _, f := range owned {
+		if matchesAny(includes, f) {
+			return true
+		}
+	}
+	return false
 }
 
 func includeFlags(includes []string) string {
@@ -468,8 +528,8 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-func checkLockfile(mod Module, present map[string]bool) []Violation {
-	subj := subjectOf(0, mod)
+func checkLockfile(i int, mod Module, present map[string]bool) []Violation {
+	subj := subjectOf(i, mod)
 	switch {
 	case mod.Lockfile == "" && langNoLockfile[mod.Lang]:
 		return nil

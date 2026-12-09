@@ -36,7 +36,7 @@ Vi phạm cùng loại và cùng cách sửa được gộp thành một khối:
 
 ```bash
 zenify modules check
-zenify modules check --repo ../lumi-agent
+zenify modules check --repo ../other-repo
 ```
 
 ## Cờ
