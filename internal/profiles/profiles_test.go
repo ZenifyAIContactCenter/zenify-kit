@@ -891,9 +891,26 @@ func runStep(t *testing.T, repo, profile, lang, step string) (int, string) {
 // stepScript runs a step in a git checkout holding files (layout reads git's file list).
 func stepScript(t *testing.T, profile, lang, step string, files map[string]string) (int, string) {
 	t.Helper()
+	return stepScriptAdd(t, profile, lang, step, files, nil)
+}
+
+// stepScriptAdd is stepScript with `git add -f` run on the given module-relative paths first, so a tracked
+// file under a gitignored directory can be tested. Git's global and system config are ignored: a developer's
+// own ignore rules must not change a result.
+func stepScriptAdd(t *testing.T, profile, lang, step string, files map[string]string, add []string) (int, string) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := stepTree(t, files)
-	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil { //nolint:gosec // G204 -- fixed arguments, repo is a temp dir
-		t.Fatalf("git init: %v\n%s", err, out)
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // G204 -- fixed git subcommands, repo is a temp dir
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	for _, rel := range add {
+		git("add", "-f", "--", "services/demo/"+rel)
 	}
 	return runStep(t, repo, profile, lang, step)
 }
@@ -905,15 +922,15 @@ func TestLayoutStepFailsOnCodeOutsideSrcAndTests(t *testing.T) {
 		fail                bool
 	}{
 		{"python clean", "python-strict", "python", map[string]string{"src/a/x.py": "", "tests/test_x.py": "", "ruff.toml": "", ".gitignore": ".venv/\nvenv/\nbuild/\n", ".venv/lib/y.py": "", "venv/lib/z.py": "", "build/lib/w.py": ""}, false},
-		{"python committed build output", "python-strict", "python", map[string]string{"src/a/x.py": "", "build/worker.py": ""}, true},
-		{"python committed dist", "python-strict", "python", map[string]string{"src/a/x.py": "", ".gitignore": "build/\n", "dist/run.py": ""}, true},
+		{"python build output that is not ignored", "python-strict", "python", map[string]string{"src/a/x.py": "", "build/worker.py": ""}, true},
+		{"python dist that is not ignored", "python-strict", "python", map[string]string{"src/a/x.py": "", ".gitignore": "build/\n", "dist/run.py": ""}, true},
 		{"python stray module", "python-strict", "python", map[string]string{"src/a/x.py": "", "scripts/tool.py": ""}, true},
 		{"python stray at root", "python-strict", "python", map[string]string{"src/a/x.py": "", "setup.py": ""}, true},
 		{"python stray stub", "python-strict", "python", map[string]string{"src/a/x.py": "", "stubs/y.pyi": ""}, true},
 		{"python stray in a hidden directory", "python-strict", "python", map[string]string{"src/a/x.py": "", ".tools/x.py": ""}, true},
 		{"ts clean", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", "tests/a.test.ts": "", "eslint.config.mjs": "", "vitest.config.ts": "", ".gitignore": "node_modules/\ncoverage/\ndist/\n", "node_modules/p/i.js": "", "coverage/l.js": "", "dist/o.js": ""}, false},
-		{"ts committed dist", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", "dist/x.js": ""}, true},
-		{"ts committed build", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", ".gitignore": "dist/\n", "build/x.mjs": ""}, true},
+		{"ts dist that is not ignored", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", "dist/x.js": ""}, true},
+		{"ts build that is not ignored", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", ".gitignore": "dist/\n", "build/x.mjs": ""}, true},
 		{"ts stray file", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", "lib/util.ts": ""}, true},
 		{"ts stray script", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", "build.js": ""}, true},
 		{"ts stray in a hidden directory", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", ".tools/x.ts": ""}, true},
@@ -926,6 +943,25 @@ func TestLayoutStepFailsOnCodeOutsideSrcAndTests(t *testing.T) {
 			t.Errorf("%s: want exit 1 naming the fix, got %d: %s", tc.name, code, out)
 		case !tc.fail && code != 0:
 			t.Errorf("%s: want exit 0, got %d: %s", tc.name, code, out)
+		}
+	}
+}
+
+// A file under a gitignored directory is still code once it is tracked (git add -f).
+func TestLayoutStepCatchesATrackedFileUnderAnIgnoredDirectory(t *testing.T) {
+	cases := []struct {
+		profile, lang, file, ignore string
+	}{
+		{"python-strict", "python", "build/worker.py", "build/\n"},
+		{"typescript-strict", "typescript", "dist/x.js", "dist/\n"},
+	}
+	for _, tc := range cases {
+		files := map[string]string{"src/ok.txt": "", ".gitignore": tc.ignore, tc.file: ""}
+		if code, out := stepScript(t, tc.profile, tc.lang, "layout", files); code != 0 {
+			t.Errorf("%s: an ignored, untracked %s must pass, got %d: %s", tc.lang, tc.file, code, out)
+		}
+		if code, out := stepScriptAdd(t, tc.profile, tc.lang, "layout", files, []string{tc.file}); code != 1 || !strings.Contains(out, tc.file) {
+			t.Errorf("%s: a tracked %s must fail naming it, got %d: %s", tc.lang, tc.file, code, out)
 		}
 	}
 }

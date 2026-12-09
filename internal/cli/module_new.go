@@ -86,6 +86,8 @@ func runModuleNew(cmd *cobra.Command, arg string, o moduleNewOptions) error {
 	}
 	files := moduleNewFiles(scaffold, rendered)
 
+	// The snapshot of the manifest is taken before Load reads it, so a change in between is caught at write time.
+	rb := newModuleNewRollback(repo, rel)
 	// modules.Load looks at the manifest file only; a symlinked .github would send the write elsewhere.
 	if fi, lerr := os.Lstat(filepath.Join(repo, filepath.Dir(filepath.FromSlash(modules.ManifestPath)))); lerr == nil && !fi.IsDir() {
 		return inputErr(fmt.Errorf("%s is a symlink or a file, not a directory: replace it with the real directory before adding a module", path.Dir(modules.ManifestPath)))
@@ -113,7 +115,6 @@ func runModuleNew(cmd *cobra.Command, arg string, o moduleNewOptions) error {
 		return err
 	}
 
-	rb := newModuleNewRollback(repo, rel)
 	for _, f := range files {
 		if err := rb.write(f); err != nil {
 			return rb.undo(err)

@@ -57,7 +57,7 @@ steps:
       files=$(git -c core.quotePath=false ls-files -co --exclude-standard --
       "*.ts" "*.tsx" "*.mts" "*.cts" "*.js" "*.jsx" "*.mjs" "*.cjs")
       || { echo "layout reads git's file list: run it inside a git checkout" >&2; exit 1; };
-      bad=$(printf "%s\n" "$files" | grep -vE "^(src|tests)/|^(eslint\.config\.mjs|vitest\.config\.ts)$" || true);
+      bad=$(printf "%s\n" "$files" | grep -avE "^(src|tests)/|^(eslint\.config\.mjs|vitest\.config\.ts)$" || true);
       [ -z "$bad" ] || { printf "%s\n" "$bad" >&2;
       echo "code outside src/ and tests/ is never linted, type-checked or measured: move it there" >&2; exit 1; }
   - {name: type, run: "npx --no-install tsc -p tsconfig.json"}

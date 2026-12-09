@@ -55,7 +55,7 @@ steps:
     run: >-
       files=$(git -c core.quotePath=false ls-files -co --exclude-standard -- "*.py" "*.pyi")
       || { echo "layout reads git's file list: run it inside a git checkout" >&2; exit 1; };
-      bad=$(printf "%s\n" "$files" | grep -vE "^(src|tests)/" || true);
+      bad=$(printf "%s\n" "$files" | grep -avE "^(src|tests)/" || true);
       [ -z "$bad" ] || { printf "%s\n" "$bad" >&2;
       echo "code outside src/ and tests/ is never linted, type-checked or measured: move it there" >&2; exit 1; }
   # whitelizard.txt, .jscpd.json and a jscpd key in package.json would change

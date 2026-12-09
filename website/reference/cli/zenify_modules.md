@@ -40,7 +40,7 @@ Repo khai module của nó trong `.github/modules.json`. CI chạy `modules chec
       "lang": "go",
       "profile": "go-strict",
       "lockfile": "svc/go.sum",
-      "exceptions": [{"rule": "varnamelen", "reason": "parser cũ", "expires": "2027-06-30"}]
+      "exceptions": [{"rule": "mnd", "reason": "hằng số trong parser cũ", "expires": "2027-06-30"}]
     }
   ]
 }
