@@ -350,6 +350,37 @@ func TestModuleAdd(t *testing.T) {
 	}
 }
 
+func TestModuleAdd_RatchetCommands(t *testing.T) {
+	dir := modRepo(t, nil)
+	base := []string{"module", "add", "web", "--repo", dir, "--include", "web/**", "--lang", "typescript", "--lockfile", "web/package-lock.json"}
+	with := func(rest ...string) []string { return append(append([]string{}, base...), rest...) }
+	before, _ := os.ReadFile(filepath.Join(dir, ".github", "modules.json"))
+	for name, args := range map[string][]string{
+		"ratchet without a command": with("--profile", "typescript-ratchet"),
+		"strict with --lint":        with("--profile", "typescript-strict", "--lint", "eslint ."),
+		"strict with --test":        with("--profile", "typescript-strict", "--test", "vitest run"),
+	} {
+		_, _, err := modRun(t, args...)
+		wantCode(t, err, exitcode.BadArgs)
+		if name == "ratchet without a command" && !strings.Contains(err.Error(), "--lint") {
+			t.Errorf("%s: error must name the flags: %v", name, err)
+		}
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, ".github", "modules.json")); string(before) != string(after) {
+		t.Error("a rejected add must not touch the manifest")
+	}
+	_, _, err := modRun(t, with("--profile", "typescript-ratchet", "--lint", "eslint .", "--type", "tsc --noEmit", "--test", "vitest run")...)
+	wantCode(t, err, exitcode.OK)
+	m, err := modules.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := m.Modules[len(m.Modules)-1].Commands
+	if got["lint"] != "eslint ." || got["type"] != "tsc --noEmit" || got["test"] != "vitest run" || len(got) != 3 {
+		t.Errorf("commands = %v", got)
+	}
+}
+
 func TestModuleAdd_CreatesAMissingManifest(t *testing.T) {
 	isolateGit(t)
 	useModFake(t)

@@ -7,7 +7,7 @@ Repo khai báo module trong `.github/modules.json`. Mỗi file code (`.py`, `.ts
 0. Repo chưa có `.github/modules.json`: tạo bằng `zenify module add <tên> --include <glob> --lang <ngôn ngữ> --profile <profile>` (lệnh tự tạo manifest); `modules check` thoát mã 2 cho tới khi file có.
 1. Thêm file code mới. Chạy `zenify modules check`: file nào không thuộc module sẽ được liệt kê, kèm dòng `fix:` là lệnh `zenify module add ...` chạy được ngay.
 2. Chạy lệnh trong `fix:`. Lệnh ghi module vào `.github/modules.json` (tạo file nếu repo chưa có).
-3. Module `*-strict`: chạy `zenify modules render` để sinh config, rồi `git add`. Module `*-ratchet`: tự thêm khóa `commands` (`lint`, `type`, `test`) vào manifest, vì CI chỉ chạy các lệnh khai ở đó.
+3. Module `*-strict`: chạy `zenify modules render` để sinh config, rồi `git add`. Module `*-ratchet`: khai lệnh ngay lúc đăng ký bằng `--lint`, `--type`, `--test` (ít nhất một), vì CI chỉ chạy các lệnh khai ở đó.
 4. Chạy lại `zenify modules check` đến khi sạch.
 
 ## Điều CI đọc

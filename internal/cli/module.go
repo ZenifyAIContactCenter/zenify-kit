@@ -26,7 +26,7 @@ func newModuleCmd() *cobra.Command {
 }
 
 func newModuleAddCmd() *cobra.Command {
-	var repo, lang, profile, runtime, lockfile string
+	var repo, lang, profile, runtime, lockfile, lint, typeCmd, test string
 	var include []string
 	c := &cobra.Command{
 		Use:   "add <name>",
@@ -39,6 +39,14 @@ func newModuleAddCmd() *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			mod := modules.Module{Name: args[0], Include: include, Lang: lang, Profile: profile, Runtime: runtime, Lockfile: lockfile}
+			for k, v := range map[string]string{"lint": lint, "type": typeCmd, "test": test} {
+				if v != "" {
+					if mod.Commands == nil {
+						mod.Commands = map[string]string{}
+					}
+					mod.Commands[k] = v
+				}
+			}
 			if err := validateNewModule(mod); err != nil {
 				return inputErr(err)
 			}
@@ -72,12 +80,15 @@ func newModuleAddCmd() *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().StringVar(&repo, "repo", "", "thư mục repo (mặc định: thư mục hiện tại)")                                                      //znf:allow-lang
-	c.Flags().StringArrayVar(&include, "include", nil, "glob file thuộc module, tính từ gốc repo; lặp cờ để thêm glob (bắt buộc)")           //znf:allow-lang
-	c.Flags().StringVar(&lang, "lang", "", "ngôn ngữ của module, ví dụ python, typescript, go, shell (bắt buộc)")                            //znf:allow-lang
-	c.Flags().StringVar(&profile, "profile", "", "profile của kit, ví dụ python-strict hoặc python-ratchet (bắt buộc)")                      //znf:allow-lang
-	c.Flags().StringVar(&lockfile, "lockfile", "", "lockfile của module, tính từ gốc repo (`modules check` đòi lockfile, trừ module shell)") //znf:allow-lang
-	c.Flags().StringVar(&runtime, "runtime", "", "phiên bản runtime CI dựng cho module, ví dụ 3.12")                                         //znf:allow-lang
+	c.Flags().StringVar(&repo, "repo", "", "thư mục repo (mặc định: thư mục hiện tại)")                                                                             //znf:allow-lang
+	c.Flags().StringArrayVar(&include, "include", nil, "glob file thuộc module, tính từ gốc repo; lặp cờ để thêm glob (bắt buộc)")                                  //znf:allow-lang
+	c.Flags().StringVar(&lang, "lang", "", "ngôn ngữ của module, ví dụ python, typescript, go, shell (bắt buộc)")                                                   //znf:allow-lang
+	c.Flags().StringVar(&profile, "profile", "", "profile của kit, ví dụ python-strict hoặc python-ratchet (bắt buộc)")                                             //znf:allow-lang
+	c.Flags().StringVar(&lockfile, "lockfile", "", "lockfile của module, tính từ gốc repo (`modules check` đòi lockfile, trừ module shell)")                        //znf:allow-lang
+	c.Flags().StringVar(&lint, "lint", "", "lệnh lint của module (bắt buộc ít nhất một trong --lint/--type/--test cho profile *-ratchet; không dùng với *-strict)") //znf:allow-lang
+	c.Flags().StringVar(&typeCmd, "type", "", "lệnh kiểm kiểu của module (chỉ cho profile *-ratchet)")                                                              //znf:allow-lang
+	c.Flags().StringVar(&test, "test", "", "lệnh test của module (chỉ cho profile *-ratchet)")                                                                      //znf:allow-lang
+	c.Flags().StringVar(&runtime, "runtime", "", "phiên bản runtime CI dựng cho module, ví dụ 3.12")                                                                //znf:allow-lang
 	return c
 }
 
@@ -105,11 +116,28 @@ func validateNewModule(mod modules.Module) error {
 	if err := modules.CheckRuntimeShape(mod.Runtime); err != nil {
 		return err
 	}
+	if err := validateNewCommands(mod); err != nil {
+		return err
+	}
 	if !profileProvider.Has(mod.Profile) {
 		return fmt.Errorf("profile %q does not exist, known profiles: %s; a new language needs a PR to zenify-kit that adds its profile", mod.Profile, strings.Join(profileProvider.Names(), ", "))
 	}
 	if pl, _, ok := modules.SplitProfile(mod.Profile); ok && pl != mod.Lang {
 		return fmt.Errorf("profile %q is for %s but --lang is %q", mod.Profile, pl, mod.Lang)
+	}
+	return nil
+}
+
+// validateNewCommands applies the command rule at registration time: a
+// ratchet module needs at least one command, a strict one must have none
+// (its commands come from the profile).
+func validateNewCommands(mod modules.Module) error {
+	_, mode, ok := modules.SplitProfile(mod.Profile)
+	switch {
+	case ok && mode == modules.ModeRatchet && len(mod.Commands) == 0:
+		return fmt.Errorf("profile %q runs only the commands you declare: pass at least one of --lint, --type, --test, for example --lint 'ruff check .'", mod.Profile)
+	case ok && mode == modules.ModeStrict && len(mod.Commands) > 0:
+		return fmt.Errorf("profile %q takes its commands from the kit: drop --lint/--type/--test (they are only for *-ratchet profiles)", mod.Profile)
 	}
 	return nil
 }
