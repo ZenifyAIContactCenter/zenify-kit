@@ -362,3 +362,27 @@ func TestCheck_NarrowedGlobEscapesDirectory(t *testing.T) {
 		}
 	}
 }
+
+// A symlink to a file that exists locally but is not committed fails in CI.
+func TestCheck_LockfileSymlinkToUntrackedTargetDoesNotCount(t *testing.T) {
+	files := baseFiles()
+	files["local-only.txt"] = "requests==2.0\n"
+	dir, list := writeRepo(t, files)
+	lock := filepath.Join(dir, "requirements.txt")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "local-only.txt"), lock); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	var tracked []string
+	for _, f := range list {
+		if f != "local-only.txt" {
+			tracked = append(tracked, f)
+		}
+	}
+	vs := Check(CheckInput{Repo: dir, Manifest: baseManifest(), Files: list, Untracked: []string{"local-only.txt"}, Provider: fakeProvider{}, Now: testNow})
+	if !has(vs, "lockfile") {
+		t.Errorf("a lockfile symlink to an uncommitted file must fail: %v (tracked %v)", vs, tracked)
+	}
+}

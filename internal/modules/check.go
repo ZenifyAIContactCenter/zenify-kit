@@ -124,7 +124,7 @@ func Check(in CheckInput) []Violation {
 		if mod.Lockfile != "" && tracked[mod.Lockfile] {
 			full := filepath.Join(in.Repo, filepath.FromSlash(mod.Lockfile))
 			if li, err := os.Lstat(full); err == nil && li.Mode()&os.ModeSymlink != 0 {
-				if _, err := os.Stat(full); err != nil {
+				if !symlinkTargetTracked(in.Repo, full, tracked) {
 					delete(tracked, mod.Lockfile)
 				}
 			}
@@ -893,4 +893,22 @@ func GroupViolations(vs []Violation) []Group {
 		out[i].Subjects = append(out[i].Subjects, v.Subject)
 	}
 	return out
+}
+
+// symlinkTargetTracked reports whether the file a symlink points at is inside
+// the repo and tracked: a CI checkout only has what git committed.
+func symlinkTargetTracked(repo, link string, tracked map[string]bool) bool {
+	target, err := filepath.EvalSymlinks(link)
+	if err != nil {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return tracked[filepath.ToSlash(rel)]
 }

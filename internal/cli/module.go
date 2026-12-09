@@ -40,7 +40,7 @@ func newModuleAddCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			mod := modules.Module{Name: args[0], Include: include, Lang: lang, Profile: profile, Runtime: runtime, Lockfile: lockfile}
 			for k, v := range map[string]string{"lint": lint, "type": typeCmd, "test": test} {
-				if v = strings.TrimSpace(v); v != "" {
+				if strings.TrimSpace(v) != "" {
 					if mod.Commands == nil {
 						mod.Commands = map[string]string{}
 					}
