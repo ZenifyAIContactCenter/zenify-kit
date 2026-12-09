@@ -1,0 +1,242 @@
+package cli
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
+)
+
+// kubectlExit is a failed command's exit code, as *exec.ExitError carries it.
+type kubectlExit int
+
+func (e kubectlExit) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e kubectlExit) ExitCode() int { return int(e) }
+
+// envVarsCluster fakes kubectl against a cluster with OpenBao and env x:
+// child Application contact-center-be-x-local owns Deployments api and
+// be-worker; kv holds env/x/contact-center-be.
+type envVarsCluster struct {
+	kv      map[string]string
+	envs    map[string][]string // container env names per Deployment
+	calls   [][]string
+	patches []string // stdin of each bao kv patch, token line removed
+}
+
+func (c *envVarsCluster) Run(_ context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
+	c.calls = append(c.calls, append([]string{name}, args...))
+	line := strings.Join(args, " ")
+	script := args[len(args)-1]
+	var in string
+	if stdin != nil {
+		b, err := io.ReadAll(stdin)
+		if err != nil {
+			return nil, err
+		}
+		in = string(b)
+	}
+	body := in[strings.Index(in, "\n")+1:]
+	switch {
+	case strings.Contains(line, "get pod openbao-0"):
+		return []byte("pod/openbao-0\n"), nil
+	case strings.Contains(line, "get secret openbao-root"):
+		return []byte(`{"data":{"root-token":"` + base64.StdEncoding.EncodeToString([]byte("s.root")) + `"}}`), nil
+	case strings.Contains(script, "bao kv metadata get"), strings.Contains(script, "bao kv get"):
+		if c.kv == nil {
+			return nil, kubectlExit(3)
+		}
+		if strings.Contains(script, "metadata") {
+			return []byte(`{}`), nil
+		}
+		return json.Marshal(c.kv)
+	case strings.Contains(script, "bao kv patch"):
+		c.patches = append(c.patches, body)
+		var m map[string]string
+		if err := json.Unmarshal([]byte(body), &m); err != nil {
+			return nil, err
+		}
+		for k, v := range m {
+			c.kv[k] = v
+		}
+		return nil, nil
+	case strings.Contains(script, "bao kv put"):
+		c.kv = map[string]string{}
+		return nil, json.Unmarshal([]byte(body), &c.kv)
+	case strings.Contains(line, "get application contact-center-be-x-local"):
+		return []byte(`{"status":{"resources":[
+			{"kind":"Service","namespace":"env-x","name":"api"},
+			{"kind":"Deployment","namespace":"env-x","name":"api"},
+			{"kind":"Deployment","namespace":"env-x","name":"be-worker"},
+			{"kind":"Deployment","namespace":"other","name":"stray"}]}}`), nil
+	case strings.Contains(line, "get application"):
+		return nil, nil
+	case strings.Contains(line, "get deploy "):
+		for n, names := range c.envs {
+			if strings.Contains(line, "get deploy "+n+" ") {
+				var env []string
+				for _, e := range names {
+					env = append(env, `{"name":"`+e+`","value":"v"}`)
+				}
+				return []byte(`{"spec":{"template":{"spec":{"containers":[{"env":[` + strings.Join(env, ",") + `]}]}}}}`), nil
+			}
+		}
+		return nil, kubectlExit(1)
+	}
+	return nil, nil
+}
+
+// has reports whether some call's argv contains every part, in any order.
+func (c *envVarsCluster) has(parts ...string) bool {
+	for _, call := range c.calls {
+		line := strings.Join(call, " ")
+		ok := true
+		for _, p := range parts {
+			ok = ok && strings.Contains(line, p)
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+func envVarsInfra(t *testing.T) (infraDeps, *envVarsCluster) {
+	t.Helper()
+	d, _, _ := fakeInfra(t, true)
+	c := &envVarsCluster{
+		kv:   map[string]string{"ZNF_ENV": "x"},
+		envs: map[string][]string{"api": {"NODE_ENV", "APP_ENV"}, "be-worker": {"NODE_ENV"}},
+	}
+	d.runner = c
+	d.spec = func(string) (infra.Workspace, error) {
+		return infra.Workspace{EnvApps: []infra.WorkspaceApp{
+			{Key: "mongo", Phase: 1},
+			{Key: "contact-center-be", Phase: 2, Repo: "contact-center-be", Svc: "be"},
+			{Key: "contact-center-web", Phase: 2, Repo: "contact-center-web", Svc: "web"},
+		}}, nil
+	}
+	return d, c
+}
+
+func TestInfraEnvSet_PatchesKVOnStdinAndRestartsRepoDeployments(t *testing.T) {
+	d, c := envVarsInfra(t)
+	if _, _, err := runInfra(d, "env", "set", "FEATURE_X=true", "--local", "--app", "contact-center-be", "--slug", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.patches) != 1 || c.patches[0] != `{"FEATURE_X":"true"}` {
+		t.Fatalf("patches = %q", c.patches)
+	}
+	if !c.has("bao kv patch env/x/contact-center-be -") {
+		t.Fatalf("no kv patch of env/x/contact-center-be: %v", c.calls)
+	}
+	for _, call := range c.calls {
+		if strings.Contains(strings.Join(call, " "), "FEATURE_X") {
+			t.Fatalf("key or value in argv: %v", call)
+		}
+	}
+	for _, dep := range []string{"deploy/api", "deploy/be-worker"} {
+		if !c.has("-n env-x rollout restart "+dep) || !c.has("-n env-x rollout status "+dep, "--timeout=5m") {
+			t.Fatalf("%s not restarted and awaited: %v", dep, c.calls)
+		}
+	}
+	if c.has("deploy/stray") {
+		t.Fatal("restarted a Deployment outside env-x")
+	}
+	if c.kv["ZNF_ENV"] != "x" {
+		t.Fatalf("patch dropped other keys: %v", c.kv)
+	}
+}
+
+func TestInfraEnvSet_KeyOwnedByChartStopsBeforeKV(t *testing.T) {
+	d, c := envVarsInfra(t)
+	_, _, err := runInfra(d, "env", "set", "NODE_ENV=x", "--local", "--app", "contact-center-be", "--slug", "x")
+	if exitcode.Code(err) == 0 || !strings.Contains(err.Error(), "envs/local/contact-center-be.yaml") {
+		t.Fatalf("err = %v", err)
+	}
+	if c.has("bao kv") {
+		t.Fatalf("kv touched although the key belongs to the chart: %v", c.calls)
+	}
+}
+
+func TestInfraEnvSet_BadKeysAreBadArgs(t *testing.T) {
+	for _, arg := range []string{"1BAD=x", "ZNF_ENV=y", "NOVALUE"} {
+		d, c := envVarsInfra(t)
+		_, _, err := runInfra(d, "env", "set", arg, "--local", "--app", "contact-center-be", "--slug", "x")
+		if exitcode.Code(err) != exitcode.BadArgs {
+			t.Fatalf("%s: err = %v", arg, err)
+		}
+		if len(c.calls) != 0 {
+			t.Fatalf("%s: ran %v", arg, c.calls)
+		}
+	}
+}
+
+func TestInfraEnvLs_MasksValuesUnlessReveal(t *testing.T) {
+	d, c := envVarsInfra(t)
+	c.kv["FEATURE_X"] = "true"
+	out, _, err := runInfra(d, "env", "ls", "--local", "--app", "contact-center-be", "--slug", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "FEATURE_X=***\n" {
+		t.Fatalf("out = %q", out)
+	}
+	out, _, err = runInfra(d, "env", "ls", "--local", "--app", "contact-center-be", "--slug", "x", "--reveal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "FEATURE_X=true\n" {
+		t.Fatalf("out = %q", out)
+	}
+	out, _, err = runInfra(d, "env", "ls", "--local", "--app", "contact-center-be", "--slug", "x", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep struct {
+		Slug, App string
+		Keys      map[string]string
+	}
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Slug != "x" || rep.App != "contact-center-be" || len(rep.Keys) != 1 || rep.Keys["FEATURE_X"] != "***" {
+		t.Fatalf("json = %s", out)
+	}
+}
+
+func TestInfraEnvUnset_RemovesPresentKeysOnly(t *testing.T) {
+	d, c := envVarsInfra(t)
+	c.kv["FEATURE_X"] = "true"
+	out, _, err := runInfra(d, "env", "unset", "FEATURE_X", "GONE", "--local", "--app", "contact-center-be", "--slug", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.kv) != 1 || c.kv["ZNF_ENV"] != "x" {
+		t.Fatalf("kv = %v", c.kv)
+	}
+	if !strings.Contains(out, "GONE") || !c.has("rollout restart deploy/api") {
+		t.Fatalf("out = %q calls = %v", out, c.calls)
+	}
+
+	d, c = envVarsInfra(t)
+	if _, _, err := runInfra(d, "env", "unset", "GONE", "--local", "--app", "contact-center-be", "--slug", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if c.has("bao kv put") || c.has("rollout") {
+		t.Fatalf("nothing to remove, yet wrote or restarted: %v", c.calls)
+	}
+}
+
+func TestInfraEnv_RepoWithoutOpenBaoIsNotSupported(t *testing.T) {
+	d, _ := envVarsInfra(t)
+	_, _, err := runInfra(d, "env", "ls", "--local", "--app", "chatting", "--slug", "x")
+	if exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "not supported yet") {
+		t.Fatalf("err = %v", err)
+	}
+}

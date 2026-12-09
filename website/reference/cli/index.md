@@ -78,6 +78,10 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify infra config](./zenify_infra_config) | Xem hoặc đặt domain và số env tối đa của devbox k3s cục bộ. |
 | [zenify infra deploy](./zenify_infra_deploy) | Deploy worktree hiện tại lên một env riêng `env-<slug>` trên devbox k3s cục bộ, build image từ code trong worktree. |
 | [zenify infra down](./zenify_infra_down) | Gỡ các env và platform khỏi devbox k3s cục bộ; `--purge` gỡ luôn k3s, CA và DNS. |
+| [zenify infra env](./zenify_infra_env) | Đặt, xoá và liệt kê biến `.env` của một repo trong OpenBao của env (`env/<slug>/<repo>`). |
+| [zenify infra env ls](./zenify_infra_env_ls) | Liệt kê key trong KV OpenBao `env/<slug>/<repo>`; giá trị ẩn là `***` trừ khi có `--reveal`. |
+| [zenify infra env set](./zenify_infra_env_set) | Ghi một hoặc nhiều `KEY=VALUE` vào KV OpenBao `env/<slug>/<repo>` rồi restart các Deployment của repo trong env. |
+| [zenify infra env unset](./zenify_infra_env_unset) | Xoá key khỏi KV OpenBao `env/<slug>/<repo>` rồi restart các Deployment của repo trong env. |
 | [zenify infra logs](./zenify_infra_logs) | Xem log của một svc trong env (mặc định env của worktree hiện tại, ngoài worktree là `base`). |
 | [zenify infra ls](./zenify_infra_ls) | Liệt kê các env trên devbox k3s cục bộ kèm profile, trạng thái sync/health, URL web và env mồ côi. |
 | [zenify infra rm](./zenify_infra_rm) | Xoá một env (Application, namespace, volume và secret OpenBao); `--orphans` xoá mọi env không còn worktree. Mặc định chỉ preview. |

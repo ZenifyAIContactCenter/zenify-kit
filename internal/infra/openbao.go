@@ -31,10 +31,17 @@ var openBaoNotReady = fmt.Sprintf("openbao is not installed or not initialized o
 // baoExec runs script with sh in the OpenBao pod. A non-empty token is sent
 // on stdin and exported as BAO_TOKEN, so it never reaches argv.
 func baoExec(ctx context.Context, r Runner, token []byte, script string) ([]byte, error) {
+	return baoExecInput(ctx, r, token, nil, script)
+}
+
+// baoExecInput is baoExec with input sent on stdin after the token line, for
+// a script that reads it (e.g. `bao kv patch <path> -`): secret values given
+// this way never reach argv either.
+func baoExecInput(ctx context.Context, r Runner, token, input []byte, script string) ([]byte, error) {
 	var stdin io.Reader
 	if len(token) > 0 {
 		script = `read -r T; export BAO_TOKEN="$T"; ` + script
-		stdin = bytes.NewReader(append(append([]byte{}, token...), '\n'))
+		stdin = bytes.NewReader(append(append(append([]byte{}, token...), '\n'), input...))
 	}
 	return kubectl(ctx, r, stdin, "exec", "-i", "-n", PlatformNamespace, OpenBaoPod, "--", "sh", "-c", script)
 }
@@ -274,17 +281,7 @@ func EnsureEnvBao(ctx context.Context, r Runner, slug string, repos []string) er
 		return fmt.Errorf("openbao env: %w", err)
 	}
 	// without OpenBao be would start without its .env keys: stop, never skip
-	ok, err := openBaoPodExists(ctx, r)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return errors.New(openBaoNotReady)
-	}
-	token, err := readRootToken(ctx, r)
-	if errors.Is(err, errNoRootSecret) {
-		return errors.New(openBaoNotReady)
-	}
+	token, err := envBaoToken(ctx, r)
 	if err != nil {
 		return err
 	}
@@ -309,11 +306,28 @@ func EnsureEnvBao(ctx context.Context, r Runner, slug string, repos []string) er
 			return fmt.Errorf("openbao env %s: read %s: %w", slug, path, err)
 		}
 		report(ctx, "creating openbao kv %s", path)
-		if _, err := baoExec(ctx, r, token, "bao kv put "+path+" ZNF_ENV="+slug); err != nil {
+		if _, err := baoExec(ctx, r, token, "bao kv put "+path+" "+EnvKVPlaceholder+"="+slug); err != nil {
 			return fmt.Errorf("openbao env %s: put %s: %w", slug, path, err)
 		}
 	}
 	return nil
+}
+
+// envBaoToken is the root token of an installed, initialized OpenBao, else
+// the error that says to run zenify infra up --local.
+func envBaoToken(ctx context.Context, r Runner) ([]byte, error) {
+	ok, err := openBaoPodExists(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New(openBaoNotReady)
+	}
+	token, err := readRootToken(ctx, r)
+	if errors.Is(err, errNoRootSecret) {
+		return nil, errors.New(openBaoNotReady)
+	}
+	return token, err
 }
 
 // RemoveEnvBao deletes every KV under env/<slug>/ (all versions and

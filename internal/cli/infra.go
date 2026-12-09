@@ -181,7 +181,7 @@ func newInfraCmdWith(d infraDeps) *cobra.Command {
 		Short: "Devbox k3s cục bộ: cài k3s, ArgoCD, platform và env base", //znf:allow-lang
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(d.upCmd(), d.deployCmd(), d.lsCmd(), d.logsCmd(), d.rmCmd(), d.statusCmd(), d.showCmd(), d.targetCmd(), d.downCmd(), d.configCmd())
+	cmd.AddCommand(d.upCmd(), d.deployCmd(), d.lsCmd(), d.logsCmd(), d.rmCmd(), d.statusCmd(), d.showCmd(), d.targetCmd(), d.downCmd(), d.configCmd(), d.envCmd())
 	return cmd
 }
 

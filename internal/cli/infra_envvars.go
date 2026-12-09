@@ -1,0 +1,280 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/infra"
+)
+
+// envKeyRe is a valid .env key.
+var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// envVarsOpts are the flags shared by `zenify infra env` subcommands.
+type envVarsOpts struct {
+	local bool
+	app   string
+	slug  string
+}
+
+func (o *envVarsOpts) bind(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&o.local, "local", false, "target the local k3s devbox (required)")
+	cmd.Flags().StringVar(&o.app, "app", "", "repo whose .env keys to manage, e.g. contact-center-be (required)")
+	cmd.Flags().StringVar(&o.slug, "slug", "", "env slug (default: the worktree the current directory is in)")
+}
+
+func (d infraDeps) envCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "env",
+		Short: "Đặt, xoá, liệt kê biến .env của một repo trong OpenBao của env", //znf:allow-lang
+		Args:  cobra.NoArgs,
+	}
+	cmd.AddCommand(d.envSetCmd(), d.envUnsetCmd(), d.envLsCmd())
+	return cmd
+}
+
+func (d infraDeps) envSetCmd() *cobra.Command {
+	var o envVarsOpts
+	cmd := &cobra.Command{
+		Use:   "set KEY=VALUE [KEY=VALUE...]",
+		Short: "Ghi biến vào OpenBao rồi restart các Deployment của repo", //znf:allow-lang
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return d.runEnvSet(cmd.Context(), cmd.OutOrStdout(), o, args)
+		},
+	}
+	o.bind(cmd)
+	return cmd
+}
+
+func (d infraDeps) envUnsetCmd() *cobra.Command {
+	var o envVarsOpts
+	cmd := &cobra.Command{
+		Use:   "unset KEY [KEY...]",
+		Short: "Xoá biến khỏi OpenBao rồi restart các Deployment của repo", //znf:allow-lang
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return d.runEnvUnset(cmd.Context(), cmd.OutOrStdout(), o, args)
+		},
+	}
+	o.bind(cmd)
+	return cmd
+}
+
+func (d infraDeps) envLsCmd() *cobra.Command {
+	var (
+		o              envVarsOpts
+		asJSON, reveal bool
+	)
+	cmd := &cobra.Command{
+		Use:   "ls",
+		Short: "Liệt kê biến trong OpenBao (giá trị ẩn trừ khi --reveal)", //znf:allow-lang
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return d.runEnvLs(cmd.Context(), cmd.OutOrStdout(), o, asJSON, reveal)
+		},
+	}
+	o.bind(cmd)
+	cmd.Flags().BoolVar(&asJSON, "json", false, `print {"slug","app","keys"} as JSON`)
+	cmd.Flags().BoolVar(&reveal, "reveal", false, "print the values instead of ***")
+	return cmd
+}
+
+// checkEnvKey rejects a key that is not a valid .env name or that the kit owns.
+func checkEnvKey(k string) error {
+	if !envKeyRe.MatchString(k) {
+		return exitcode.New(exitcode.BadArgs, fmt.Errorf("invalid key %q: must match %s", k, envKeyRe))
+	}
+	if k == infra.EnvKVPlaceholder {
+		return exitcode.New(exitcode.BadArgs, fmt.Errorf("key %s belongs to the kit", k))
+	}
+	return nil
+}
+
+// envVarsSlug checks --local and --app, then returns the env slug: --slug,
+// else the worktree the current directory is in.
+func (d infraDeps) envVarsSlug(o envVarsOpts) (string, error) {
+	if err := requireLocal(o.local); err != nil {
+		return "", err
+	}
+	if o.app == "" {
+		return "", exitcode.New(exitcode.BadArgs, errors.New("--app is required"))
+	}
+	if !slices.Contains(infra.InjectRepos, o.app) {
+		return "", exitcode.New(exitcode.BadArgs, fmt.Errorf("--app %s: not supported yet (supported: %s)", o.app, strings.Join(infra.InjectRepos, ", ")))
+	}
+	slug := o.slug
+	if slug == "" {
+		ws, ok, err := d.workspace()
+		if err != nil {
+			return "", failStep("workspace", err)
+		}
+		if !ok {
+			return "", failStep("workspace", errors.New("no zenify workspace found (run zenify up first)"))
+		}
+		if slug, ok, err = d.cwdWorktreeSlug(ws); err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", exitcode.New(exitcode.BadArgs, errors.New("not in a worktree: pass --slug"))
+		}
+	}
+	if err := infra.ValidSlug(slug); err != nil {
+		return "", exitcode.New(exitcode.BadArgs, err)
+	}
+	return slug, nil
+}
+
+// repoDeployments lists the Deployments of o.app in env slug.
+func (d infraDeps) repoDeployments(ctx context.Context, slug, app string) ([]string, error) {
+	ws, ok, err := d.workspace()
+	if err != nil {
+		return nil, failStep("workspace", err)
+	}
+	if !ok {
+		return nil, failStep("workspace", errors.New("no zenify workspace found (run zenify up first)"))
+	}
+	w, err := d.spec(ws)
+	if err != nil {
+		return nil, failStep("workspace", err)
+	}
+	deps, err := infra.RepoDeployments(ctx, d.runner, w, slug, app)
+	if err != nil {
+		return nil, failStep("deployments", err)
+	}
+	return deps, nil
+}
+
+// restart restarts deps and waits for them.
+func (d infraDeps) restart(ctx context.Context, out io.Writer, slug string, deps []string) error {
+	fmt.Fprintf(out, "restarting %s in %s\n", strings.Join(deps, ", "), infra.EnvNamespace(slug))
+	if err := infra.RestartDeployments(ctx, d.runner, slug, deps); err != nil {
+		return failStep("rollout", err)
+	}
+	fmt.Fprintln(out, "rolled out")
+	return nil
+}
+
+func (d infraDeps) runEnvSet(ctx context.Context, out io.Writer, o envVarsOpts, args []string) error {
+	vals := map[string]string{}
+	var keys []string
+	for _, a := range args {
+		k, v, ok := strings.Cut(a, "=")
+		if !ok {
+			return exitcode.New(exitcode.BadArgs, fmt.Errorf("%q: expected KEY=VALUE", k))
+		}
+		if err := checkEnvKey(k); err != nil {
+			return err
+		}
+		if _, dup := vals[k]; !dup {
+			keys = append(keys, k)
+		}
+		vals[k] = v
+	}
+	slug, err := d.envVarsSlug(o)
+	if err != nil {
+		return err
+	}
+	deps, err := d.repoDeployments(ctx, slug, o.app)
+	if err != nil {
+		return err
+	}
+	var owned []string
+	for _, dep := range deps {
+		names, err := infra.DeploymentEnvNames(ctx, d.runner, slug, dep)
+		if err != nil {
+			return failStep("deployments", err)
+		}
+		for _, k := range keys {
+			if slices.Contains(names, k) {
+				owned = append(owned, k+" (deployment "+dep+")")
+			}
+		}
+	}
+	if len(owned) > 0 {
+		return exitcode.New(exitcode.BadArgs, fmt.Errorf("set by the chart, not openbao: %s; change it in envs/local/%s.yaml of the helm repo",
+			strings.Join(owned, ", "), o.app))
+	}
+	if err := infra.PatchEnvKV(ctx, d.runner, slug, o.app, vals); err != nil {
+		return failStep("kv", err)
+	}
+	fmt.Fprintf(out, "set %s in openbao %s\n", strings.Join(keys, ", "), infra.EnvKVPath(slug, o.app))
+	return d.restart(ctx, out, slug, deps)
+}
+
+func (d infraDeps) runEnvUnset(ctx context.Context, out io.Writer, o envVarsOpts, keys []string) error {
+	for _, k := range keys {
+		if err := checkEnvKey(k); err != nil {
+			return err
+		}
+	}
+	slug, err := d.envVarsSlug(o)
+	if err != nil {
+		return err
+	}
+	deps, err := d.repoDeployments(ctx, slug, o.app)
+	if err != nil {
+		return err
+	}
+	removed, err := infra.UnsetEnvKV(ctx, d.runner, slug, o.app, keys)
+	if err != nil {
+		return failStep("kv", err)
+	}
+	path := infra.EnvKVPath(slug, o.app)
+	for _, k := range keys {
+		if !slices.Contains(removed, k) {
+			fmt.Fprintf(out, "%s is not set in openbao %s\n", k, path)
+		}
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	fmt.Fprintf(out, "unset %s in openbao %s\n", strings.Join(removed, ", "), path)
+	return d.restart(ctx, out, slug, deps)
+}
+
+func (d infraDeps) runEnvLs(ctx context.Context, out io.Writer, o envVarsOpts, asJSON, reveal bool) error {
+	slug, err := d.envVarsSlug(o)
+	if err != nil {
+		return err
+	}
+	data, err := infra.ReadEnvKV(ctx, d.runner, slug, o.app)
+	if err != nil {
+		return failStep("kv", err)
+	}
+	delete(data, infra.EnvKVPlaceholder)
+	shown := make(map[string]string, len(data))
+	for k, v := range data {
+		if !reveal {
+			v = "***"
+		}
+		shown[k] = v
+	}
+	if asJSON {
+		b, err := json.MarshalIndent(map[string]any{"slug": slug, "app": o.app, "keys": shown}, "", "  ")
+		if err != nil {
+			return failStep("report", err)
+		}
+		fmt.Fprintln(out, string(b))
+		return nil
+	}
+	keys := make([]string, 0, len(shown))
+	for k := range shown {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(out, "%s=%s\n", k, shown[k])
+	}
+	return nil
+}

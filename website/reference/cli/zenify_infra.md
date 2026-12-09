@@ -20,7 +20,7 @@ Khi bạn muốn chạy stack của workspace trên chính devbox Linux của m�
 
 ## Kết quả
 
-`zenify infra up --local` cài hoặc tiếp tục cài, `zenify infra status --local` đọc trạng thái, `zenify infra show --local` in URL, image tag và tài khoản seed của từng env, `zenify infra down --local` gỡ (mặc định chỉ preview), `zenify infra config --local` xem hoặc đặt domain và số env tối đa. `zenify infra target` cho agent biết nên verify trên env local hay dev server trên host. Env theo worktree: `zenify infra deploy --local` dựng env `env-<slug>` từ worktree hiện tại, `zenify infra ls --local` liệt kê env (kèm cờ `orphan`), `zenify infra logs <svc> --local` xem log, `zenify infra rm --local` xoá env (mặc định chỉ preview; `--orphans` xoá env không còn worktree). Mọi lệnh `kubectl` đều chạy với `--kubeconfig /etc/rancher/k3s/k3s.yaml`, không bao giờ dùng context mặc định của bạn. Hai lần `up`/`down --apply`/`deploy`/`rm --apply` không chạy cùng lúc: lần sau dừng với lỗi nêu file khoá `~/.zenify/infra/infra.lock`.
+`zenify infra up --local` cài hoặc tiếp tục cài, `zenify infra status --local` đọc trạng thái, `zenify infra show --local` in URL, image tag và tài khoản seed của từng env, `zenify infra down --local` gỡ (mặc định chỉ preview), `zenify infra config --local` xem hoặc đặt domain và số env tối đa. `zenify infra target` cho agent biết nên verify trên env local hay dev server trên host. Env theo worktree: `zenify infra deploy --local` dựng env `env-<slug>` từ worktree hiện tại, `zenify infra ls --local` liệt kê env (kèm cờ `orphan`), `zenify infra logs <svc> --local` xem log, `zenify infra rm --local` xoá env (mặc định chỉ preview; `--orphans` xoá env không còn worktree), `zenify infra env set|unset|ls --local --app <repo>` quản lý biến `.env` của repo trong OpenBao của env. Mọi lệnh `kubectl` đều chạy với `--kubeconfig /etc/rancher/k3s/k3s.yaml`, không bao giờ dùng context mặc định của bạn. Hai lần `up`/`down --apply`/`deploy`/`rm --apply` không chạy cùng lúc: lần sau dừng với lỗi nêu file khoá `~/.zenify/infra/infra.lock`.
 
 ## File `infra.json`
 
@@ -56,6 +56,7 @@ zenify infra status --local --json
 - [zenify infra config](./zenify_infra_config): Xem hoặc đặt domain và số env tối đa của devbox k3s cục bộ.
 - [zenify infra deploy](./zenify_infra_deploy): Deploy worktree hiện tại lên một env riêng `env-<slug>` trên devbox k3s cục bộ, build image từ code trong worktree.
 - [zenify infra down](./zenify_infra_down): Gỡ các env và platform khỏi devbox k3s cục bộ; `--purge` gỡ luôn k3s, CA và DNS.
+- [zenify infra env](./zenify_infra_env): Đặt, xoá và liệt kê biến `.env` của một repo trong OpenBao của env (`env/<slug>/<repo>`).
 - [zenify infra logs](./zenify_infra_logs): Xem log của một svc trong env (mặc định env của worktree hiện tại, ngoài worktree là `base`).
 - [zenify infra ls](./zenify_infra_ls): Liệt kê các env trên devbox k3s cục bộ kèm profile, trạng thái sync/health, URL web và env mồ côi.
 - [zenify infra rm](./zenify_infra_rm): Xoá một env (Application, namespace, volume và secret OpenBao); `--orphans` xoá mọi env không còn worktree. Mặc định chỉ preview.
