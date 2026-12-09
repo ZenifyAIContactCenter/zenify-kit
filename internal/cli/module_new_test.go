@@ -536,3 +536,63 @@ func TestModuleNewRollbackWalksPastADirectoryThatNeverGotCreated(t *testing.T) {
 		t.Errorf("the parent the command created must go too: %v %v", entries, rerr)
 	}
 }
+
+// A .github that is a symlink would send the manifest write outside the repo: refused before anything is written.
+func TestModuleNewRefusesASymlinkedGitHubDirectory(t *testing.T) {
+	repo := moduleNewRepo(t)
+	outside := t.TempDir()
+	moduleNewWriteFile(t, filepath.Join(outside, "modules.json"), `{"version":1,"nonCode":[],"modules":[]}`)
+	if err := os.Symlink(outside, filepath.Join(repo, ".github")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runModuleNewCmd(t, repo, "svc/demo", "--lang", "shell")
+	if err == nil || exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), ".github") {
+		t.Fatalf("err = %v (code %d), want BadArgs naming .github", err, exitcode.Code(err))
+	}
+	if b, _ := os.ReadFile(filepath.Join(outside, "modules.json")); string(b) != `{"version":1,"nonCode":[],"modules":[]}` {
+		t.Errorf("the file behind the symlink must not change: %q", b)
+	}
+	if _, serr := os.Stat(filepath.Join(repo, "svc")); !errors.Is(serr, os.ErrNotExist) {
+		t.Errorf("nothing may be written: %v", serr)
+	}
+}
+
+// The rollback removes what this command wrote, never a directory another process filled.
+func TestModuleNewRollbackKeepsADirectoryAnotherProcessFilled(t *testing.T) {
+	repo := moduleNewRepo(t)
+	moduleNewWriteFile(t, filepath.Join(repo, "svc/a/x.txt"), "ours")
+	moduleNewWriteFile(t, filepath.Join(repo, "svc/b/y.txt"), "someone else's module")
+	rb := &moduleNewRollback{repo: repo, rel: "svc/a", top: "svc", written: []string{filepath.Join(repo, "svc/a/x.txt")}}
+	if err := rb.undo(errors.New("boom")); err == nil || !strings.Contains(err.Error(), "were removed") {
+		t.Fatalf("undo = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "svc/a")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("our directory must go: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(repo, "svc/b/y.txt")); err != nil || string(b) != "someone else's module" {
+		t.Errorf("the other module must survive: %q %v", b, err)
+	}
+}
+
+// A manifest another command replaced while the scaffold was being written is not overwritten.
+func TestModuleNewDoesNotOverwriteAManifestThatChangedMeanwhile(t *testing.T) {
+	repo := moduleNewRepo(t)
+	const first = `{"version":1,"nonCode":[],"modules":[]}`
+	const second = `{"version":1,"nonCode":["a/**"],"modules":[]}`
+	moduleNewWriteFile(t, filepath.Join(repo, ".github/modules.json"), first)
+	rb := newModuleNewRollback(repo, "svc/demo")
+	moduleNewWriteFile(t, filepath.Join(repo, ".github/modules.json"), second)
+	if err := rb.writeManifest([]byte(`{"version":1,"nonCode":[],"modules":[{}]}`)); err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Fatalf("err = %v, want the refusal that names the concurrent change", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, ".github/modules.json")); string(b) != second {
+		t.Errorf("the other command's manifest must stay: %q", b)
+	}
+	// Absent at the start and present at the end is the same race.
+	repo2 := moduleNewRepo(t)
+	rb2 := newModuleNewRollback(repo2, "svc/demo")
+	moduleNewWriteFile(t, filepath.Join(repo2, ".github/modules.json"), second)
+	if err := rb2.writeManifest([]byte(first)); err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Fatalf("err = %v, want the refusal for a manifest that appeared meanwhile", err)
+	}
+}

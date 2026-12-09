@@ -19,6 +19,6 @@ Tools to install (`<installer>:<package>@<version>`): {{range $i, $t := .Tools}}
 
 ## Rules
 
-- `# shellcheck disable=SCxxxx` goes on its own line above the code it covers, with a reason. Do not disable a rule file-wide.
+- No `# shellcheck disable=` comment, anywhere: the `suppressions` step fails on one. Fix the code, or waive the rule for the module in `exceptions` (below).
 - To waive a rule for the whole module, add an entry to `exceptions` of this module in `.github/modules.json` with `rule` (an SC code), `reason` and `expires`, then run `zenify modules render`. That file is reviewed as a CI gate change.
 - Keep this file under 8 KiB.

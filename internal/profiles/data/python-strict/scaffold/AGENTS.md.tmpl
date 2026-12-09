@@ -4,7 +4,7 @@ Strict Python module, profile `{{.Profile}}@{{.ProfileVersion}}`. It is new code
 
 ## Layout
 
-- `src/{{.Pkg}}/`: the code. `tests/`: the tests. `src/` is on the import path. Python files live only there: the `layout` step fails on a `.py` anywhere else, because the other steps only look at `src` and `tests`.
+- `src/{{.Pkg}}/`: the code. `tests/`: the tests. `src/` is on the import path. Python files live only there: the `layout` step fails on a `.py` anywhere else (tracked, or untracked and not gitignored), because the other steps only look at `src` and `tests`.
 - `requirements.txt`: runtime dependencies, one exact pin per line.
 - `ruff.toml`, `pyrightconfig.json`, `pytest.ini`: generated from the profile. Do not edit them; CI renders them again and fails on any difference.
 

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -85,6 +86,10 @@ func runModuleNew(cmd *cobra.Command, arg string, o moduleNewOptions) error {
 	}
 	files := moduleNewFiles(scaffold, rendered)
 
+	// modules.Load looks at the manifest file only; a symlinked .github would send the write elsewhere.
+	if fi, lerr := os.Lstat(filepath.Join(repo, filepath.Dir(filepath.FromSlash(modules.ManifestPath)))); lerr == nil && !fi.IsDir() {
+		return inputErr(fmt.Errorf("%s is a symlink or a file, not a directory: replace it with the real directory before adding a module", path.Dir(modules.ManifestPath)))
+	}
 	m, err := modules.Load(repo)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -331,10 +336,12 @@ type moduleNewRollback struct {
 	top       string   // the shallowest part of rel that did not exist, "" when rel existed
 	written   []string // absolute paths of the files written so far
 	ghDir     string   // the manifest's directory, when this command created it
+	manifest  []byte   // the manifest as it was when the command started, nil when absent
 }
 
 func newModuleNewRollback(repo, rel string) *moduleNewRollback {
 	rb := &moduleNewRollback{repo: repo, rel: rel}
+	rb.manifest, _ = os.ReadFile(filepath.Join(repo, filepath.FromSlash(modules.ManifestPath))) //nolint:gosec // G304 -- fixed manifest path under the resolved repo root
 	parts := strings.Split(rel, "/")
 	for i := range parts {
 		p := strings.Join(parts[:i+1], "/")
@@ -361,6 +368,11 @@ func (r *moduleNewRollback) writeManifest(content []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301 -- repo directories are world-readable like any tracked path
 		return err
 	}
+	// Another `zenify module new` or `module add` may have replaced the manifest while the
+	// scaffold was written; replacing it now would drop that registration.
+	if cur, rerr := os.ReadFile(full); (rerr != nil && !errors.Is(rerr, os.ErrNotExist)) || !bytes.Equal(cur, r.manifest) { //nolint:gosec // G304 -- fixed manifest path under the resolved repo root
+		return fmt.Errorf("%s changed while the module was being written (another zenify command?): run `zenify module new` again", modules.ManifestPath)
+	}
 	tmp, err := os.CreateTemp(dir, ".modules-*.json")
 	if err != nil {
 		return err
@@ -383,13 +395,13 @@ func (r *moduleNewRollback) undo(cause error) error {
 	if r.ghDir != "" {
 		_ = os.Remove(r.ghDir) // only succeeds when empty
 	}
-	if r.top != "" {
-		if err := os.RemoveAll(filepath.Join(r.repo, filepath.FromSlash(r.top))); err != nil {
-			return fmt.Errorf("%w (and %s could not be removed: %v)", cause, r.top, err)
-		}
-		return fmt.Errorf("%w (the files this command wrote were removed)", cause)
-	}
+	// Only what this command wrote goes: its files, then each directory above them that is now
+	// empty, up to (and including) the shallowest directory it created. A directory another
+	// process put something into is left alone.
 	root := filepath.Join(r.repo, filepath.FromSlash(r.rel))
+	if r.top != "" {
+		root = filepath.Dir(filepath.Join(r.repo, filepath.FromSlash(r.top)))
+	}
 	var failed []string
 	for _, f := range r.written {
 		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {

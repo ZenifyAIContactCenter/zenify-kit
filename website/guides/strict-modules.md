@@ -22,26 +22,27 @@ Hiện có bốn ngôn ngữ: `python`, `typescript`, `go`, `shell`. Ngôn ngữ
 
 ## Một profile strict chạy gì
 
-Mọi lệnh chạy từ thư mục module. Ngưỡng dưới đây là điểm xuất phát, chỉnh theo số đo.
+Bảng dưới ghi lệnh của từng bước như chạy trong thư mục module. Chuỗi `run` mà `zenify modules plan` trả về đã có `cd <thư mục module>` ở đầu: runner chạy nguyên chuỗi đó từ gốc repo bằng `sh -c`, không `cd` trước. Ngưỡng dưới đây là điểm xuất phát, chỉnh theo số đo.
 
 | Profile | Bước | Luật và ngưỡng |
 |---|---|---|
-| `python-strict` | `layout` | file `.py` chỉ nằm trong `src/` và `tests/`; chỗ khác không có bước nào quét tới nên bị chặn |
+| `python-strict` | `layout` | file `.py` chỉ nằm trong `src/` và `tests/`; chỗ khác không có bước nào quét tới nên bị chặn. Bước đọc danh sách file của git (đã track, hoặc chưa track mà không bị gitignore), nên `build/x.py` đã commit vẫn bị bắt còn venv hay thư mục build nằm trong `.gitignore` thì không; cần chạy trong một git checkout |
 | | `suppressions` | không có `# noqa`, `# ruff:`, `# type: ignore`, `# pyright:`, `# pragma: no cover` (và `no branch`), `lizard forgive` trong `src/` và `tests/`: ngân sách suppress inline bằng 0, muốn tắt luật thì dùng `exceptions` có lý do và hạn; cũng từ chối `whitelizard.txt`, `.jscpd.json` và khóa `jscpd` (dạng object) trong `package.json` của thư mục module |
 | | `lint` | ruff `select = ["ALL"]` trừ `D`, `COM812`, `ISC001`, `CPY`; `RUF100` (noqa thừa) bật; mccabe tối đa 10; tối đa 6 tham số, 10 nhánh, 50 câu lệnh |
 | | `type` | basedpyright `typeCheckingMode: all`, `failOnWarnings`, `reportIgnoreCommentWithoutRule`, `reportUnnecessaryTypeIgnoreComment` |
 | | `test` | pytest `--strict-markers`, `xfail_strict`, `filterwarnings = error`, coverage nhánh từ 80% |
 | `typescript-strict` | `pins` | devDependency trong `package.json` đúng version profile ghim |
-| | `layout` | file `.ts`/`.js` chỉ nằm trong `src/` và `tests/` (trừ `eslint.config.mjs`, `vitest.config.ts` do profile sinh) |
+| | `layout` | file `.ts`/`.js` chỉ nằm trong `src/` và `tests/` (trừ `eslint.config.mjs`, `vitest.config.ts` do profile sinh); cũng đọc danh sách file của git như bước `layout` của Python |
 | | `type` | `tsc` với `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` |
 | | `lint` | typescript-eslint `strictTypeChecked`, `--max-warnings 0`, cấm `@ts-ignore`, `eslint-disable` thừa là lỗi |
-| | `dead-code` | knip, entry là `src/index.ts` |
+| | `dead-code` | knip, entry là `src/index.ts`, quét `src/**/*.{ts,tsx,mts,cts}` |
 | | `test` | vitest, coverage từ 80% |
 | | `suppressions` | cấm `@ts-nocheck`, `v8 ignore`, `c8 ignore`, `istanbul ignore`, `node:coverage`, `lizard forgive`, comment cấu hình `/* eslint ... */`; mỗi `eslint-disable` phải nêu luật và lý do sau `--`; từ chối `whitelizard.txt`, `.jscpd.json` và khóa `jscpd` (dạng object) trong `package.json`; `src/` và `tests/` phải có đủ |
 | `go-strict` | `lint` | golangci-lint v2 `default: all` trừ một danh sách có lý do ghi ngay trong config; `nolintlint` đòi tên linter và giải thích, không cho directive thừa; gocognit tối đa 15; gofumpt, goimports |
 | | `test` | `go test -race`, coverage từ 80% |
 | | `suppressions` | cấm `lizard forgive` trong module; từ chối `whitelizard.txt`, `.jscpd.json` và khóa `jscpd` (dạng object) trong `package.json` |
 | `shell-strict` | `lint` | shellcheck bật mọi check tùy chọn (`enable=all`); mặc định shellcheck báo cả mức `style`, và mọi phát hiện đều làm bước fail |
+| | `suppressions` | cấm mọi comment `# shellcheck disable=`: muốn tắt một luật thì dùng `exceptions` (sinh vào `.shellcheckrc`) |
 | | `test` | chạy từng `tests/*_test.sh` |
 
 Python, TypeScript và Go còn hai bước chung: `complexity` (lizard, CCN tối đa 10, hàm dài tối đa 60 dòng, tối đa 6 tham số) và `duplication` (jscpd, trùng lặp tối đa 3%).

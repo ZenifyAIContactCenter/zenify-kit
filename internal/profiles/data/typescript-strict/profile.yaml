@@ -49,14 +49,15 @@ steps:
   # npm ls with several names exits 0 when only some match, so each pin is checked alone.
   - name: pins
     run: 'for p in {{pins}}; do npm ls --depth=0 "$p" >/dev/null || { echo "pin mismatch: $p is not what package.json and the lockfile install; the profile owns these versions" >&2; exit 1; }; done'
-  # The gate covers src/ and tests/, so layout fails on code anywhere else.
+  # The gate covers src/ and tests/, so layout fails on code anywhere else. It
+  # reads git's file list (tracked or not ignored): a committed dist/x.js is
+  # caught, a gitignored node_modules or coverage output is not.
   - name: layout
     run: >-
-      bad=$(find . \( -path ./src -o -path ./tests -o -path ./node_modules -o -path ./dist -o -path ./coverage
-      -o -path ./build -o -path ./.git \) -prune
-      -o -type f \( -name "*.ts" -o -name "*.tsx" -o -name "*.mts" -o -name "*.cts"
-      -o -name "*.js" -o -name "*.jsx" -o -name "*.mjs" -o -name "*.cjs" \)
-      ! -path ./eslint.config.mjs ! -path ./vitest.config.ts -print);
+      files=$(git -c core.quotePath=false ls-files -co --exclude-standard --
+      "*.ts" "*.tsx" "*.mts" "*.cts" "*.js" "*.jsx" "*.mjs" "*.cjs")
+      || { echo "layout reads git's file list: run it inside a git checkout" >&2; exit 1; };
+      bad=$(printf "%s\n" "$files" | grep -vE "^(src|tests)/|^(eslint\.config\.mjs|vitest\.config\.ts)$" || true);
       [ -z "$bad" ] || { printf "%s\n" "$bad" >&2;
       echo "code outside src/ and tests/ is never linted, type-checked or measured: move it there" >&2; exit 1; }
   - {name: type, run: "npx --no-install tsc -p tsconfig.json"}

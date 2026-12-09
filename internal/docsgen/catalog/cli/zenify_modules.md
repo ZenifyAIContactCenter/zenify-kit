@@ -27,7 +27,7 @@ Repo khai module của nó trong `.github/modules.json`. CI chạy `modules chec
       "lang": "go",
       "profile": "go-strict",
       "lockfile": "svc/go.sum",
-      "exceptions": [{"rule": "gocognit", "reason": "parser cũ", "expires": "2027-06-30"}]
+      "exceptions": [{"rule": "varnamelen", "reason": "parser cũ", "expires": "2027-06-30"}]
     }
   ]
 }
@@ -48,4 +48,4 @@ Repo khai module của nó trong `.github/modules.json`. CI chạy `modules chec
 
 ## Lưu ý
 
-Manifest và config sinh từ profile là gate của CI. Để review coi một thay đổi ở đó là thay đổi gate, repo phải tự đưa `.github/modules.json` và các file sinh ra vào nhóm `ci-gate` của `.github/risk-paths.json`: các lệnh module không tạo hay bảo đảm điều đó. Catalog profile đi kèm bản kit này chưa sinh config và chưa có bước cho profile `*-strict`, nên `modules plan` trả `steps` rỗng cho module strict cho tới khi catalog đầy đủ được merge; module `*-ratchet` chạy đúng các `commands` đã khai.
+Manifest và config sinh từ profile là gate của CI. Để review coi một thay đổi ở đó là thay đổi gate, repo phải tự đưa `.github/modules.json` và các file sinh ra vào nhóm `ci-gate` của `.github/risk-paths.json`: các lệnh module không tạo hay bảo đảm điều đó. Catalog profile đi kèm bản kit này sinh config và có bước cho profile `*-strict` (xem [Module strict và profile](/guides/strict-modules)), nên `modules plan` trả các bước đó cho module strict; module `*-ratchet` chạy đúng các `commands` đã khai.

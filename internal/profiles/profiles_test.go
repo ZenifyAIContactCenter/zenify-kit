@@ -784,6 +784,7 @@ func TestScaffoldRefusesNamesThatBreakTheScaffold(t *testing.T) {
 	cases := []struct{ lang, name string }{
 		{"python", "class"}, {"python", "os"}, {"python", "json"}, {"python", "test"}, {"python", "pass"}, {"python", "lambda"},
 		{"go", "func"}, {"go", "range"}, {"go", "go"}, {"go", "type"},
+		{"go", "main"}, {"go", "m-ain"}, {"go", "ma_in"},
 	}
 	opts := ScaffoldOptions{GoModule: "github.com/acme/repo/services/demo"}
 	for _, tc := range cases {
@@ -814,12 +815,12 @@ func TestScaffoldRefusesABadRuntimeOrGoModulePath(t *testing.T) {
 	if _, err := Scaffold(mustLookup(t, "shell-strict"), sh, ScaffoldOptions{}); err == nil {
 		t.Error("a shell module has no runtime")
 	}
-	for _, path := range []string{"", "github.com//x", "github.com/a/../b", "a/./b", "github.com/a/", "/abs/path", "github.com/a b", "github.com/a\nb", "-flag"} {
+	for _, path := range []string{"", "github.com//x", "github.com/a/../b", "a/./b", "github.com/a/", "/abs/path", "github.com/a b", "github.com/a\nb", "-flag", "github.com/acme/repo/v1", "github.com/acme/repo/v0", "github.com/acme/repo/v01", "github.com/acme/v1"} {
 		if _, err := Scaffold(mustLookup(t, "go-strict"), strictModule("go"), ScaffoldOptions{GoModule: path}); err == nil {
 			t.Errorf("go module path %q must be refused", path)
 		}
 	}
-	for _, path := range []string{"example.com/x", "github.com/acme/repo/services/demo", "git.corp.example/team/Repo_v2.git-x"} {
+	for _, path := range []string{"example.com/x", "github.com/acme/repo/services/demo", "git.corp.example/team/Repo_v2.git-x", "github.com/acme/repo/v2", "github.com/acme/repo/v10", "github.com/acme/repo/v1x", "github.com/acme/repo/version", "github.com/acme/v"} {
 		if _, err := Scaffold(mustLookup(t, "go-strict"), strictModule("go"), ScaffoldOptions{GoModule: path}); err != nil {
 			t.Errorf("go module path %q must be accepted: %v", path, err)
 		}
@@ -847,7 +848,8 @@ func TestNonCodeFilesAreTheOnesModulesCheckCannotClassify(t *testing.T) {
 
 // stepScript runs the named step's command in a fresh module directory laid out
 // from files (path -> content) and returns its exit code and output.
-func stepScript(t *testing.T, profile, lang, step string, files map[string]string) (int, string) {
+// stepTree writes files under services/demo of a fresh temp repo.
+func stepTree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	repo := t.TempDir()
 	for rel, content := range files {
@@ -859,6 +861,12 @@ func stepScript(t *testing.T, profile, lang, step string, files map[string]strin
 			t.Fatal(err)
 		}
 	}
+	return repo
+}
+
+// runStep runs one profile step with `sh -c` from repo, the way the runner does.
+func runStep(t *testing.T, repo, profile, lang, step string) (int, string) {
+	t.Helper()
 	for _, s := range Commands(mustLookup(t, profile), strictModule(lang)) {
 		if s.Name != step {
 			continue
@@ -880,18 +888,32 @@ func stepScript(t *testing.T, profile, lang, step string, files map[string]strin
 	return 0, ""
 }
 
+// stepScript runs a step in a git checkout holding files (layout reads git's file list).
+func stepScript(t *testing.T, profile, lang, step string, files map[string]string) (int, string) {
+	t.Helper()
+	repo := stepTree(t, files)
+	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil { //nolint:gosec // G204 -- fixed arguments, repo is a temp dir
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	return runStep(t, repo, profile, lang, step)
+}
+
 func TestLayoutStepFailsOnCodeOutsideSrcAndTests(t *testing.T) {
 	cases := []struct {
 		name, profile, lang string
 		files               map[string]string
 		fail                bool
 	}{
-		{"python clean", "python-strict", "python", map[string]string{"src/a/x.py": "", "tests/test_x.py": "", "ruff.toml": "", ".venv/lib/y.py": "", "venv/lib/z.py": ""}, false},
+		{"python clean", "python-strict", "python", map[string]string{"src/a/x.py": "", "tests/test_x.py": "", "ruff.toml": "", ".gitignore": ".venv/\nvenv/\nbuild/\n", ".venv/lib/y.py": "", "venv/lib/z.py": "", "build/lib/w.py": ""}, false},
+		{"python committed build output", "python-strict", "python", map[string]string{"src/a/x.py": "", "build/worker.py": ""}, true},
+		{"python committed dist", "python-strict", "python", map[string]string{"src/a/x.py": "", ".gitignore": "build/\n", "dist/run.py": ""}, true},
 		{"python stray module", "python-strict", "python", map[string]string{"src/a/x.py": "", "scripts/tool.py": ""}, true},
 		{"python stray at root", "python-strict", "python", map[string]string{"src/a/x.py": "", "setup.py": ""}, true},
 		{"python stray stub", "python-strict", "python", map[string]string{"src/a/x.py": "", "stubs/y.pyi": ""}, true},
 		{"python stray in a hidden directory", "python-strict", "python", map[string]string{"src/a/x.py": "", ".tools/x.py": ""}, true},
-		{"ts clean", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", "tests/a.test.ts": "", "eslint.config.mjs": "", "vitest.config.ts": "", "node_modules/p/i.js": "", "coverage/l.js": ""}, false},
+		{"ts clean", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", "tests/a.test.ts": "", "eslint.config.mjs": "", "vitest.config.ts": "", ".gitignore": "node_modules/\ncoverage/\ndist/\n", "node_modules/p/i.js": "", "coverage/l.js": "", "dist/o.js": ""}, false},
+		{"ts committed dist", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", "dist/x.js": ""}, true},
+		{"ts committed build", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", ".gitignore": "dist/\n", "build/x.mjs": ""}, true},
 		{"ts stray file", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", "lib/util.ts": ""}, true},
 		{"ts stray script", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", "build.js": ""}, true},
 		{"ts stray in a hidden directory", "typescript-strict", "typescript", map[string]string{"src/index.ts": "", ".tools/x.ts": ""}, true},
@@ -904,6 +926,17 @@ func TestLayoutStepFailsOnCodeOutsideSrcAndTests(t *testing.T) {
 			t.Errorf("%s: want exit 1 naming the fix, got %d: %s", tc.name, code, out)
 		case !tc.fail && code != 0:
 			t.Errorf("%s: want exit 0, got %d: %s", tc.name, code, out)
+		}
+	}
+}
+
+// layout reads git's file list; outside a git checkout it must fail, not pass.
+func TestLayoutStepFailsClosedOutsideAGitCheckout(t *testing.T) {
+	for _, lang := range []string{"python", "typescript"} {
+		repo := stepTree(t, map[string]string{"src/a.txt": ""})
+		t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(repo)) // never find a parent repository
+		if code, out := runStep(t, repo, lang+"-strict", lang, "layout"); code != 1 || !strings.Contains(out, "git checkout") {
+			t.Errorf("%s: want exit 1 naming the git checkout, got %d: %s", lang, code, out)
 		}
 	}
 }
@@ -949,6 +982,12 @@ func TestSuppressionsStepFindsInSourceWaivers(t *testing.T) {
 		{"ts istanbul", "typescript-strict", "typescript", "src/a.ts", "/* istanbul ignore next */", true},
 		{"ts whitelizard", "typescript-strict", "typescript", "whitelizard.txt", "big", true},
 		{"ts jscpd config", "typescript-strict", "typescript", ".jscpd.json", "{}", true},
+		{"shell clean", "shell-strict", "shell", "src/a.sh", "# shellcheck source=lib.sh", false},
+		{"shell disable", "shell-strict", "shell", "src/a.sh", "# shellcheck disable=SC2086", true},
+		{"shell disable with a reason", "shell-strict", "shell", "src/a.sh", "# shellcheck disable=SC2086 # intentional word splitting", true},
+		{"shell disable tight", "shell-strict", "shell", "tests/a_test.sh", "#shellcheck disable=SC2034", true},
+		{"shell directive with shell= first", "shell-strict", "shell", "src/a.sh", "# shellcheck shell=bash disable=SC2034", true},
+		{"shell file-wide disable", "shell-strict", "shell", "src/a.bash", "#!/bin/bash\n# shellcheck disable=SC2034\necho x", true},
 		{"go clean", "go-strict", "go", "demo.go", "package demo // fine", false},
 		{"go lizard", "go-strict", "go", "demo.go", "// #lizard forgives", true},
 		{"go whitelizard", "go-strict", "go", "whitelizard.txt", "big", true},
@@ -980,7 +1019,7 @@ func TestSuppressionsStepFindsInSourceWaivers(t *testing.T) {
 		}
 	}
 	// A clean module must also pass under `sh -e`, the shell some runners use.
-	for _, profile := range []string{"python-strict", "typescript-strict", "go-strict"} {
+	for _, profile := range []string{"python-strict", "typescript-strict", "go-strict", "shell-strict"} {
 		lang := strings.TrimSuffix(profile, "-strict")
 		for _, s := range Commands(mustLookup(t, profile), strictModule(lang)) {
 			if s.Name != "suppressions" {
@@ -1007,7 +1046,7 @@ func TestSuppressionsStepFindsInSourceWaivers(t *testing.T) {
 
 // What `module new` writes must pass the profile's own layout and suppressions steps.
 func TestScaffoldPassesItsOwnLayoutAndSuppressionsSteps(t *testing.T) {
-	for _, lang := range []string{"python", "typescript", "go"} {
+	for _, lang := range []string{"python", "typescript", "go", "shell"} {
 		profile := lang + "-strict"
 		p := mustLookup(t, profile)
 		files, err := Scaffold(p, strictModule(lang), ScaffoldOptions{GoModule: "github.com/acme/repo/services/demo"})

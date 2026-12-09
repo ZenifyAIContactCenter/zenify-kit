@@ -45,15 +45,17 @@ files:
 
 # Steps run from the module directory. The runner has already installed the
 # module's dependencies from its lockfile and the tools above. The gate covers
-# src/ and tests/, so layout fails on code anywhere else, and suppressions
+# src/ and tests/, so layout fails on code anywhere else (it reads git's file
+# list, tracked or not ignored, so a committed build/x.py is caught and a
+# gitignored venv or build output is not), and suppressions
 # keeps the suppression budget at zero: a rule is waived in exceptions of the
 # manifest, never in the source.
 steps:
   - name: layout
     run: >-
-      bad=$(find . \( -path ./src -o -path ./tests -o -path ./.venv -o -path ./venv -o -path ./.git -o -path ./.tox
-      -o -path ./build -o -path ./dist -o -path ./.eggs -o -path ./node_modules \) -prune
-      -o -type f \( -name "*.py" -o -name "*.pyi" \) -print);
+      files=$(git -c core.quotePath=false ls-files -co --exclude-standard -- "*.py" "*.pyi")
+      || { echo "layout reads git's file list: run it inside a git checkout" >&2; exit 1; };
+      bad=$(printf "%s\n" "$files" | grep -vE "^(src|tests)/" || true);
       [ -z "$bad" ] || { printf "%s\n" "$bad" >&2;
       echo "code outside src/ and tests/ is never linted, type-checked or measured: move it there" >&2; exit 1; }
   # whitelizard.txt, .jscpd.json and a jscpd key in package.json would change

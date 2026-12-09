@@ -324,13 +324,16 @@ func (p Profile) scaffoldCtx(m modules.Module, root string, o ScaffoldOptions) (
 		if !goRuntime.MatchString(m.Runtime) {
 			return c, fmt.Errorf("runtime %q must look like 1.27 for a go module", m.Runtime)
 		}
-		if !goModulePath.MatchString(o.GoModule) {
+		if !goModulePath.MatchString(o.GoModule) || !goMajorSuffixOK(o.GoModule) {
 			return c, fmt.Errorf("go module path %q is not valid: pass --go-module, for example github.com/org/repo/%s", o.GoModule, m.Name)
 		}
 		c.GoModule = o.GoModule
 		c.Pkg = strings.NewReplacer("-", "", "_", "").Replace(m.Name)
 		if token.IsKeyword(c.Pkg) {
 			return c, fmt.Errorf("module name %q gives the go package %q, which is a keyword: pass another --name", m.Name, c.Pkg)
+		}
+		if c.Pkg == "main" {
+			return c, fmt.Errorf("module name %q gives the go package main, which has no main function here and cannot be imported: pass another --name", m.Name)
 		}
 	case "typescript":
 		if !tsRuntime.MatchString(m.Runtime) {
@@ -360,4 +363,15 @@ func (p Profile) scaffoldCtx(m modules.Module, root string, o ScaffoldOptions) (
 		}
 	}
 	return c, nil
+}
+
+// goMajorSuffixOK reports whether the last element of a Go module path is a
+// legal major-version suffix when it looks like one: v2 and up, no leading
+// zero. "v1" and "v0" are never written in a module path.
+func goMajorSuffixOK(modPath string) bool {
+	last := modPath[strings.LastIndex(modPath, "/")+1:]
+	if len(last) < 2 || last[0] != 'v' || strings.Trim(last[1:], "0123456789") != "" {
+		return true
+	}
+	return last[1] >= '2' && last[1] <= '9' || len(last) > 2 && last[1] != '0'
 }
