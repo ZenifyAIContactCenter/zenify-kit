@@ -3,6 +3,7 @@ package wt
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/gitx"
 )
@@ -26,7 +27,7 @@ func CountSweepable(r gitx.Runner, repoRoot string) (RepoCount, error) {
 	if err != nil {
 		return RepoCount{}, err
 	}
-	items, err := sweepPlan(r, repoRoot, cfg.BaseRef, cfg.WorktreeDir, st)
+	items, err := sweepPlan(r, repoRoot, cfg.BaseRef, cfg.WorktreeDir, st, time.Now().Unix())
 	if err != nil {
 		return RepoCount{}, err
 	}

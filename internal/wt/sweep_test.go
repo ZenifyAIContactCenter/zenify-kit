@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -72,7 +73,7 @@ func TestSweepPlan_Classifies(t *testing.T) {
 			root + "|merge-base --is-ancestor namph/feat/dirty origin/main": errors.New("x"),
 		},
 	}
-	items, err := sweepPlan(s, root, "origin/main", wd, nil)
+	items, err := sweepPlan(s, root, "origin/main", wd, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +110,7 @@ func TestSweepPlan_DetachedKept(t *testing.T) {
 		"/repo/.worktrees/det|config --get wt.slug":              "det",
 		"/repo/.worktrees/det|symbolic-ref --quiet --short HEAD": "", // detached
 	}}
-	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", nil)
+	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", nil, 0)
 	if len(items) != 1 || items[0].Remove || !strings.Contains(items[0].Reason, "detached") {
 		t.Fatalf("detached must be kept: %+v", items)
 	}
@@ -136,7 +137,7 @@ func TestRunSweep_DryRunCountsAndRemovesNothing(t *testing.T) {
 			root + "|merge-base --is-ancestor namph/feat/wip origin/main":  errors.New("x"),
 		},
 	}
-	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", nil)
+	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", nil, 0)
 	removable := 0
 	for _, it := range items {
 		if it.Remove {
@@ -177,7 +178,7 @@ func TestSweepPlan_StaleStateEntries(t *testing.T) {
 		{Slug: "gone-merged", Branch: "namph/feat/gone-merged", Path: filepath.Join(root, ".worktrees", "gone-merged"), Ports: []int{3202}},
 		{Slug: "gone-open", Branch: "namph/feat/gone-open", Path: filepath.Join(root, ".worktrees", "gone-open"), Ports: []int{3203}},
 	}}
-	items, err := sweepPlan(s, root, "origin/main", wd, st)
+	items, err := sweepPlan(s, root, "origin/main", wd, st, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +214,7 @@ func TestSweepPlan_GoneDirStillInGitIsNotStale(t *testing.T) {
 		gone + "|symbolic-ref --quiet --short HEAD": "",
 	}}
 	st := &StateFile{Worktrees: []Worktree{{Slug: "gone", Branch: "b", Path: gone, Ports: []int{3204}}}}
-	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", st)
+	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", st, 0)
 	for _, it := range items {
 		if it.Stale {
 			t.Fatalf("entry still registered in git must not be classified stale: %+v", it)
@@ -337,5 +338,64 @@ func TestRunSweep_StaleMergedOrphanDirIsDeleted(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "wt: swept 1, left 0") {
 		t.Fatalf("summary line missing: %q", out.String())
+	}
+}
+
+// commitless builds a one-worktree stub whose branch tip is an ancestor of base
+// (what a task just opened looks like: "merged"), with the given status and
+// reflog output.
+func commitless(status, reflog string, statusErr error) swStub {
+	root, wt, br := "/repo", "/repo/.worktrees/t", "namph/fix/t"
+	s := swStub{
+		out: map[string]string{
+			root + "|worktree list --porcelain":                         swList(wt),
+			wt + "|config --get wt.slug":                                "t",
+			wt + "|symbolic-ref --quiet --short HEAD":                   br,
+			wt + "|config --get wt.port":                                "3000",
+			wt + "|status --porcelain":                                  status,
+			root + "|reflog show --format=%ct " + br:                    reflog,
+		},
+		err: map[string]error{},
+	}
+	if statusErr != nil {
+		s.err[wt+"|status --porcelain"] = statusErr
+	}
+	return s
+}
+
+func planOne(t *testing.T, s swStub, now int64) SweepItem {
+	t.Helper()
+	items, err := sweepPlan(s, "/repo", "origin/main", ".worktrees/", nil, now)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("want 1 item, got %+v err %v", items, err)
+	}
+	return items[0]
+}
+
+func TestSweepPlan_InProgressWorktreeIsKept(t *testing.T) {
+	const now = int64(1_800_000_000)
+	hour := int64(3600)
+	for _, c := range []struct {
+		name      string
+		status    string
+		statusErr error
+		reflog    string
+		remove    bool
+	}{
+		{"merged with commits and clean is swept", "", nil, "1799999000\n1799000000\n", true},
+		{"commit-less but dirty is kept", " M x.go", nil, "1799999000\n", false},
+		{"commit-less with untracked file is kept", "?? new.go", nil, "1700000000\n", false},
+		{"commit-less status failure is kept", "", errors.New("index.lock"), "1700000000\n", false},
+		{"commit-less clean and fresh is kept", "", nil, strconv.FormatInt(now-hour, 10) + "\n", false},
+		{"commit-less clean and old is swept", "", nil, strconv.FormatInt(now-25*hour, 10) + "\n", true},
+		{"merged with commits is swept even if just created", "", nil, strconv.FormatInt(now-hour, 10) + "\n" + strconv.FormatInt(now-2*hour, 10) + "\n", true},
+		{"expired reflog proves no age and is swept", "", nil, "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			it := planOne(t, commitless(c.status, c.reflog, c.statusErr), now)
+			if it.Remove != c.remove {
+				t.Fatalf("Remove = %v, want %v (%s)", it.Remove, c.remove, it.Reason)
+			}
+		})
 	}
 }
