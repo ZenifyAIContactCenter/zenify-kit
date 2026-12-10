@@ -86,6 +86,12 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify infra target](./zenify_infra_target) | Quyết định agent verify trên env local của devbox hay trên dev server ở host, theo feature `infra`, `state.json` và sức khoẻ platform. |
 | [zenify infra up](./zenify_infra_up) | Cài hoặc tiếp tục cài devbox k3s cục bộ tới env `base` chạy được, chạy lại an toàn. |
 | [zenify migrate](./zenify_migrate) | Gom các repo đang nằm rải ở gốc workspace vào một thư mục con theo layout chuẩn của team. |
+| [zenify module](./zenify_module) | Nhóm lệnh làm việc với một module trong `.github/modules.json`. |
+| [zenify module add](./zenify_module_add) | Đăng ký một module có sẵn vào `.github/modules.json`, tạo manifest nếu repo chưa có. |
+| [zenify modules](./zenify_modules) | Nhóm lệnh kiểm tra module của một repo theo `.github/modules.json`: mọi file code thuộc đúng một module, mỗi module có profile của kit. |
+| [zenify modules check](./zenify_modules_check) | Kiểm tra mọi file code của repo thuộc đúng một module, và mỗi module đủ điều kiện: profile, lockfile, AGENTS.md, ngoại lệ còn hạn, config sinh ra không bị sửa tay. |
+| [zenify modules plan](./zenify_modules_plan) | Liệt kê module bị chạm so với một base ref, kèm lệnh đã resolve, tool cần cài và version; `--json` là định dạng CI đọc. |
+| [zenify modules render](./zenify_modules_render) | Sinh lại file config của từng module từ profile và exceptions trong manifest. |
 | [zenify npm](./zenify_npm) | Nhóm lệnh cấu hình npm cho package private trên GitHub Packages. |
 | [zenify npm login](./zenify_npm_login) | Đặt NPM_TOKEN từ gh vào shell profile và cấp scope read:packages để npm install được package private. |
 | [zenify obs](./zenify_obs) | Tóm tắt sức khỏe một route hoặc một trace qua broker, đã che PII và giới hạn kích thước. |
