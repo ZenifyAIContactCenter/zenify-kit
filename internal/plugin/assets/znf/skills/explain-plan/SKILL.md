@@ -28,9 +28,9 @@ zenify db-perf --json           # scans origin/staging..HEAD by default
 ```
 
 Read the JSON `findings[]`: each has `tier` (BLOCKING/ADVISORY/WAIVED), `signal`, `file`, `line`,
-`collection`, `hint`. If `sites_scanned == 0` and `unscanned_files` is non-empty, write
-"coverage: unsupported stack" with that file list — never "no query in this diff" — and stop. If
-both are empty, write "no query in this diff" and stop cleanly.
+`collection`, `hint`. `unscanned_files` non-empty: write "coverage: unsupported stack (not
+applicable)" with that file list, also beside findings — never "no query in this diff"; with
+`sites_scanned == 0` stop there. If both are empty, write "no query in this diff" and stop cleanly.
 
 ## Step 2 — dynamic layer (only if the DB is reachable)
 

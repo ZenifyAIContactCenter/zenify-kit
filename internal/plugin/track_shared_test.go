@@ -25,9 +25,9 @@ func TestTrackSharedDoc(t *testing.T) {
 	})
 }
 
-// FR-12.2: the four skills already at the byte cap stay at their pinned size (cook/hotfix re-pinned by the Plane-key pointer, cook/fix again by the read-the-item pointer, cook/fix once more by the plane-auto pointer, ship by the move of its PR review loop to znf:pr-review, again by the ENGINE=project pointer, again by the agent+project one and again by the Figma-link pointer).
+// FR-12.2: the four skills already at the byte cap stay at their pinned size (cook/hotfix re-pinned by the Plane-key pointer, cook/fix again by the read-the-item pointer, cook/fix once more by the plane-auto pointer, ship by the move of its PR review loop to znf:pr-review, again by the ENGINE=project pointer, again by the agent+project one, again by the Figma-link pointer and again by the Python-area pointer).
 func TestTrackLeavesCappedSkillsAlone(t *testing.T) {
-	sizes := map[string]int64{"cook": 8189, "fix": 8169, "hotfix": 8191, "ship": 8184}
+	sizes := map[string]int64{"cook": 8189, "fix": 8169, "hotfix": 8191, "ship": 8177}
 	for name, want := range sizes {
 		fi, err := os.Stat(filepath.Join("assets", "znf", "skills", name, "SKILL.md"))
 		if err != nil {

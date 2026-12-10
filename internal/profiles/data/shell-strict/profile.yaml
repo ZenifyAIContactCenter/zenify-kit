@@ -1,0 +1,39 @@
+# shell-strict: new shell code, no baseline. No lockfile and no coverage: a
+# shell module has no dependency manifest, and its tests are scripts.
+name: shell-strict
+version: "1"
+lang: shell
+strict: true
+nonCode: [AGENTS.md]
+
+# Tools the runner installs before running a step. install is "<installer>:<package>":
+#   pip  -> pip install <package>==<version>
+# shellcheck-py ships the shellcheck binary; its version is shellcheck 0.11.0.
+tools:
+  - {id: shellcheck, install: "pip:shellcheck-py", version: "0.11.0.1"}
+
+# Which tool an exception rule id belongs to; first match wins.
+exceptions:
+  - {target: shellcheck, pattern: '^SC[0-9]{4}$'}
+
+files:
+  - {path: .shellcheckrc, template: files/shellcheckrc.tmpl, comment: "#"}
+
+# Steps run from the module directory. Tests are tests/*_test.sh; a module with
+# none fails the test step. suppressions keeps the suppression budget at zero:
+# a ShellCheck rule is waived in exceptions of the manifest (rendered into
+# .shellcheckrc), never with a `# shellcheck disable=` comment in the source.
+steps:
+  - {name: lint, tools: [shellcheck], run: "find . -type f \\( -name '*.sh' -o -name '*.bash' \\) -print0 | xargs -0 shellcheck --rcfile=.shellcheckrc"}
+  - name: suppressions
+    run: >-
+      grep -rnE "#[[:space:]]*shellcheck[[:space:]].*disable[[:space:]]*="
+      --include="*.sh" --include="*.bash" .
+      && { echo "inline suppression: fix the code, or waive the rule in exceptions of .github/modules.json" >&2; exit 1; };
+      [ $? -ne 2 ]
+  - {name: test, run: "for t in tests/*_test.sh; do bash \"$t\" || exit 1; done"}
+
+scaffold:
+  - {path: AGENTS.md, template: scaffold/AGENTS.md.tmpl}
+  - {path: src/greet.sh, template: scaffold/greet.sh.tmpl, exec: true}
+  - {path: tests/greet_test.sh, template: scaffold/greet_test.sh.tmpl, exec: true}

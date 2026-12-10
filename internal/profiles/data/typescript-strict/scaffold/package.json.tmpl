@@ -1,0 +1,11 @@
+{
+  "name": "{{.Name}}",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+{{- range $i, $d := .DevDeps}}{{if $i}},{{end}}
+    "{{$d.Name}}": "{{$d.Version}}"
+{{- end}}
+  }
+}

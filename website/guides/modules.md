@@ -1,0 +1,23 @@
+# Module và gate code mới
+
+Repo khai báo module trong `.github/modules.json`. Mỗi file code (`.py`, `.ts`, `.go`, `.sh`...) phải thuộc đúng một module; CI chạy `zenify modules check` để chặn file code mới không có chủ.
+
+## Luồng làm việc
+
+0. Repo chưa có `.github/modules.json`: tạo bằng `zenify module add <tên> --include <glob> --lang <ngôn ngữ> --profile <profile>` (lệnh tự tạo manifest); `modules check` thoát mã 2 cho tới khi file có.
+1. Thêm file code mới. Chạy `zenify modules check`: file nào không thuộc module sẽ được liệt kê, kèm dòng `fix:`, thường là lệnh `zenify module add ...` chạy được ngay. Hai trường hợp `fix:` là hướng dẫn bằng lời: ngôn ngữ chưa có profile (thêm profile vào zenify-kit trước), và thư mục có quá nhiều file xen kẽ với module khác để gợi ý một include gọn (tự chọn `--include` hẹp hơn).
+2. Chạy lệnh trong `fix:`. Lệnh ghi module vào `.github/modules.json` (tạo file nếu repo chưa có).
+3. Module `*-strict`: chạy `zenify modules render` để sinh config, rồi `git add`. Module `*-ratchet`: khai lệnh ngay lúc đăng ký bằng `--lint`, `--type`, `--test` (ít nhất một), vì CI chỉ chạy các lệnh khai ở đó.
+4. Chạy lại `zenify modules check` đến khi sạch.
+
+## Điều CI đọc
+
+`zenify modules plan --base origin/main --json` in một dòng JSON: các module bị chạm và lệnh đã resolve. CI dựng matrix từ dòng này, không tự viết lệnh. Định dạng đầy đủ: [zenify modules plan](/reference/cli/zenify_modules_plan).
+
+## Quy tắc ngắn
+
+- Config sinh từ profile (strict) không sửa tay: sửa manifest rồi `zenify modules render`.
+- Ngoại lệ của module strict có hạn, tối đa 12 tháng; quá hạn là lỗi.
+- Ngôn ngữ chưa có profile thì chưa đăng ký được: thêm profile bằng một PR vào zenify-kit.
+
+Chi tiết từng lệnh: [zenify modules check](/reference/cli/zenify_modules_check), [zenify modules render](/reference/cli/zenify_modules_render), [zenify module add](/reference/cli/zenify_module_add).

@@ -1,0 +1,28 @@
+package {{.Pkg}}
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestGreeting(t *testing.T) {
+	t.Parallel()
+
+	got, err := Greeting(" Ada ")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if got != "Hello, Ada!" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestGreetingRejectsEmptyName(t *testing.T) {
+	t.Parallel()
+
+	_, err := Greeting("   ")
+	if !errors.Is(err, ErrEmptyName) {
+		t.Fatalf("got %v, want ErrEmptyName", err)
+	}
+}

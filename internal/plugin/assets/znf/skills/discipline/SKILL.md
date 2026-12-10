@@ -17,7 +17,7 @@ Two **independent** dials; never collapse them — a one-line change can have hu
 **Dial A — blast radius → how much spine.** Runs whether or not a skill applies:
 
 ```
-first    fetch the declared base before you ground or design (fetch, never pull; `git show <base>:<path>`)
+first    fetch the declared base before you ground or design (fetch, never pull; `git show <base>:<path>`; first Read `repos/<repo>/CLAUDE.md`)
 then     worktree BEFORE the first edit (rule #8; no conditions) — one per TASK: already in one? cd there
 + touches a shared resource → the project's contract gate    + gate reports cross-repo → znf:ship (mandatory)
 always   verify with real output before saying it works

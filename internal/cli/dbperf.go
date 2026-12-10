@@ -30,13 +30,17 @@ func runDbPerf(diffText string, cfg dbperf.Config, asJSON bool, stdout, stderr i
 		fmt.Fprintln(stdout, string(b))
 		return nil
 	}
+	unscannedLine := func() {
+		fmt.Fprintf(stdout, "db-perf: %d file thuộc stack scanner không đọc được (%s) — coverage: unsupported stack, không áp dụng (chưa quét, không có kết luận an toàn)\n", len(res.UnscannedFiles), strings.Join(res.UnscannedFiles, ", ")) //znf:allow-lang
+	}
 	if res.SitesScanned == 0 {
 		// Plain, never styled (776b154): ui.Note would put ANSI on stdout on a
 		// real TTY; this line is read by scripts and agents as-is.
-		fmt.Fprintln(stdout, "db-perf: không có query backend trong diff — gate pass") //znf:allow-lang
-		if n := len(res.UnscannedFiles); n > 0 {
-			fmt.Fprintf(stdout, "db-perf: %d file thuộc stack scanner không đọc được (%s) — coverage: unsupported stack\n", n, strings.Join(res.UnscannedFiles, ", ")) //znf:allow-lang
+		if len(res.UnscannedFiles) > 0 {
+			unscannedLine() // not applicable: never "gate pass" for code the scanner cannot read
+			return nil
 		}
+		fmt.Fprintln(stdout, "db-perf: không có query backend trong diff — gate pass") //znf:allow-lang
 		return nil
 	}
 	var nBlock int
@@ -56,6 +60,9 @@ func runDbPerf(diffText string, cfg dbperf.Config, asJSON bool, stdout, stderr i
 		u.Step(ui.StatusFail, fmt.Sprintf("%d finding BLOCKING", nBlock), "phải xử lý hoặc waive trước khi ship.") //znf:allow-lang
 	} else {
 		u.Note("Không có BLOCKING (chỉ advisory) — không chặn.") //znf:allow-lang
+	}
+	if len(res.UnscannedFiles) > 0 {
+		unscannedLine()
 	}
 	return nil
 }

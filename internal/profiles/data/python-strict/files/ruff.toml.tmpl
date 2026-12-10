@@ -1,0 +1,32 @@
+target-version = "{{.PyTarget}}"
+line-length = 100
+src = ["src", "tests"]
+
+[lint]
+# Every rule, so a rule added by a new ruff release is a profile decision (the
+# ruff version is pinned), not something a module opts into. RUF100 (unused
+# noqa), C901 (mccabe), PLR0912 and PLR0915 are part of ALL.
+select = ["ALL"]
+ignore = [
+  "D",      # docstring rules: they reward filler docstrings, not documentation
+  "COM812", # conflicts with the formatter
+  "ISC001", # conflicts with the formatter
+  "CPY",    # copyright headers: not a rule of this team
+{{- range exc "ruff"}}
+  "{{.Rule}}", # exception: {{.Reason}} (expires {{.Expires}})
+{{- end}}
+]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-args = 6
+max-branches = 10
+max-statements = 50
+
+[lint.per-file-ignores]
+"tests/**" = [
+  "S101",    # assert is how pytest tests assert
+  "PLR2004", # magic values are expected values in a test
+]

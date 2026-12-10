@@ -1,0 +1,6 @@
+[pytest]
+addopts = --strict-markers --strict-config -ra --cov=src --cov-branch --cov-fail-under=80 --cov-config=pytest.ini
+testpaths = tests
+pythonpath = src
+xfail_strict = true
+filterwarnings = error

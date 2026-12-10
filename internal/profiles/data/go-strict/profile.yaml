@@ -1,0 +1,58 @@
+# go-strict: new Go code, no baseline. Thresholds are starting points, tuned
+# from measurements. Go itself comes from the runner's toolchain (setup-go).
+name: go-strict
+version: "1"
+lang: go
+strict: true
+defaultRuntime: "1.27"
+lockfile: go.sum
+nonCode: [AGENTS.md, go.mod]
+
+# Tools the runner installs before running a step. install is "<installer>:<package>":
+#   pip  -> pip install <package>==<version>
+#   npm  -> npm install -g --ignore-scripts <package>@<version>
+#   go   -> go install <package>@v<version>
+tools:
+  - {id: golangci-lint, install: "go:github.com/golangci/golangci-lint/v2/cmd/golangci-lint", version: "2.15.0"}
+  - {id: lizard, install: "pip:lizard", version: "1.26.1"}
+  - {id: jscpd, install: "npm:jscpd", version: "5.4.3"}
+
+# Which tool an exception rule id belongs to; first match wins. A golangci-lint
+# exception names a linter and switches it off for the whole module.
+exceptions:
+  - target: golangci-lint
+    pattern: '^[a-z0-9_]+$'
+    deny: [nolintlint, gocognit]
+
+files:
+  - {path: .golangci.yml, template: files/golangci.yml.tmpl, comment: "#"}
+
+# Steps run from the module directory. The coverage gate is the awk: go test
+# has no fail-under, and a missing "total:" line fails instead of passing.
+steps:
+  - {name: lint, tools: [golangci-lint], run: "golangci-lint run --timeout 10m --config .golangci.yml ./..."}
+  - name: test
+    run: >-
+      go test -race -count=1 -coverprofile=coverage.out ./... &&
+      go tool cover -func=coverage.out |
+      awk '/^total:/ { seen = 1; sub("%", "", $3); if ($3 + 0 < 80) { printf "coverage %s%% is below 80%%\n", $3; exit 1 } }
+      END { if (!seen) { print "no coverage total found"; exit 1 } }'
+  # whitelizard.txt, .jscpd.json and a jscpd key in package.json would change
+  # what lizard and jscpd measure without being rendered, so they are refused.
+  - name: suppressions
+    run: >-
+      for f in whitelizard.txt .jscpd.json; do [ ! -e "$f" ] || { echo "$f changes what a gate measures: delete it" >&2; exit 1; }; done;
+      [ ! -f package.json ] || ! grep -qE '"jscpd"[[:space:]]*:[[:space:]]*\{' package.json || { echo "a jscpd key in package.json changes what the duplication gate measures: delete it" >&2; exit 1; };
+      grep -rn --include="*.go" -E "lizard[[:space:]]+forgive" .
+      && { echo "in-source waiver of the complexity gate: fix the code" >&2; exit 1; };
+      [ $? -ne 2 ]
+  - {name: complexity, tools: [lizard], run: "lizard -C 10 -L 60 -a 6 -w -x \"./vendor/*\" -x \"*/testdata/*\" ."}
+  - {name: duplication, tools: [jscpd], run: "jscpd --threshold 3 --min-lines 5 --min-tokens 50 --reporters console --ignore \"**/vendor/**,**/testdata/**\" ."}
+
+scaffold:
+  - {path: AGENTS.md, template: scaffold/AGENTS.md.tmpl}
+  - {path: .gitignore, template: scaffold/gitignore.tmpl}
+  - {path: go.mod, template: scaffold/go.mod.tmpl}
+  - {path: go.sum, template: scaffold/go.sum.tmpl}
+  - {path: "{{.Pkg}}.go", template: scaffold/greeting.go.tmpl}
+  - {path: "{{.Pkg}}_test.go", template: scaffold/greeting_test.go.tmpl}

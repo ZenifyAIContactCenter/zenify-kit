@@ -1,0 +1,84 @@
+# python-strict: new Python code, no baseline. Every threshold below is a
+# starting point, tuned from measurements.
+name: python-strict
+version: "1"
+lang: python
+strict: true
+defaultRuntime: "3.12"
+lockfile: requirements.txt
+# Files `zenify module new` writes that `modules check` cannot classify, so it
+# lists them in nonCode of the manifest (paths relative to the module directory).
+nonCode: [AGENTS.md]
+
+# Tools the runner installs before running a step. install is "<installer>:<package>":
+#   pip  -> pip install <package>==<version>, into the interpreter that holds the
+#           module's own dependencies (basedpyright resolves imports from it)
+#   npm  -> npm install -g --ignore-scripts <package>@<version>
+tools:
+  - {id: ruff, install: "pip:ruff", version: "0.17.6"}
+  - {id: basedpyright, install: "pip:basedpyright", version: "1.40.2"}
+  - {id: pytest, install: "pip:pytest", version: "9.2.0"}
+  - {id: pytest-cov, install: "pip:pytest-cov", version: "7.1.0"}
+  - {id: lizard, install: "pip:lizard", version: "1.26.1"}
+  - {id: jscpd, install: "npm:jscpd", version: "5.4.3"}
+
+# Which tool an exception rule id belongs to; first match wins. A ruff rule is
+# a full code, because ruff also accepts a prefix such as PLR091 and would switch
+# off ten rules under one reason. The pylint codes (PLC, PLE, PLR, PLW) have four
+# digits, every other code three, so the pattern keeps PL* out of the
+# three-digit branch. deny lists the
+# rules no module may waive: thresholds that lizard also enforces, and the rules
+# that police suppressions.
+exceptions:
+  - target: basedpyright
+    pattern: '^report[A-Za-z]+$'
+    deny: [reportIgnoreCommentWithoutRule, reportUnnecessaryTypeIgnoreComment]
+  - target: ruff
+    pattern: '^(?:PL[CERW][0-9]{4}|(?:[A-OQ-Z][A-Z]{0,4}|P(?:[A-KM-Z][A-Z]{0,3})?)[0-9]{3})$'
+    deny: [C901, PLR0912, PLR0913, PLR0915, RUF100, PGH003]
+
+# Rendered config, path relative to the module directory.
+files:
+  - {path: ruff.toml, template: files/ruff.toml.tmpl, comment: "#"}
+  - {path: pyrightconfig.json, template: files/pyrightconfig.json.tmpl, comment: "//"}
+  - {path: pytest.ini, template: files/pytest.ini.tmpl, comment: "#"}
+
+# Steps run from the module directory. The runner has already installed the
+# module's dependencies from its lockfile and the tools above. The gate covers
+# src/ and tests/, so layout fails on code anywhere else (it reads git's file
+# list, tracked or not ignored, so a committed build/x.py is caught and a
+# gitignored venv or build output is not), and suppressions
+# keeps the suppression budget at zero: a rule is waived in exceptions of the
+# manifest, never in the source.
+steps:
+  - name: layout
+    run: >-
+      files=$(git -c core.quotePath=false ls-files -co --exclude-standard -- "*.py" "*.pyi")
+      || { echo "layout reads git's file list: run it inside a git checkout" >&2; exit 1; };
+      bad=$(printf "%s\n" "$files" | grep -avE "^(src|tests)/" || true);
+      [ -z "$bad" ] || { printf "%s\n" "$bad" >&2;
+      echo "code outside src/ and tests/ is never linted, type-checked or measured: move it there" >&2; exit 1; }
+  # whitelizard.txt, .jscpd.json and a jscpd key in package.json would change
+  # what lizard and jscpd measure without being rendered, so they are refused;
+  # pytest.ini points coverage at itself (--cov-config), so a .coveragerc is ignored.
+  - name: suppressions
+    run: >-
+      for f in whitelizard.txt .jscpd.json; do [ ! -e "$f" ] || { echo "$f changes what a gate measures: delete it" >&2; exit 1; }; done;
+      [ ! -f package.json ] || ! grep -qE '"jscpd"[[:space:]]*:[[:space:]]*\{' package.json || { echo "a jscpd key in package.json changes what the duplication gate measures: delete it" >&2; exit 1; };
+      grep -rniE "#[[:space:]]*(noqa|ruff:|flake8:|(based)?pyright:|mypy:|type:[[:space:]]*ignore|pragma[[:space:]:]*no[[:space:]]*(cover|branch)|lizard[[:space:]]+forgive)" src tests
+      && { echo "inline suppression: fix the code, or waive the rule in exceptions of .github/modules.json" >&2; exit 1; };
+      [ $? -ne 2 ]
+  - {name: lint, tools: [ruff], run: "ruff check --config ruff.toml --no-cache src tests"}
+  - {name: type, tools: [basedpyright], run: "basedpyright -p pyrightconfig.json"}
+  - {name: test, tools: [pytest, pytest-cov], run: "pytest -c pytest.ini"}
+  - {name: complexity, tools: [lizard], run: "lizard -C 10 -L 60 -a 6 -w src tests"}
+  - {name: duplication, tools: [jscpd], run: "jscpd --threshold 3 --min-lines 5 --min-tokens 50 --reporters console src tests"}
+
+# Files `zenify module new` writes besides the rendered config.
+scaffold:
+  - {path: AGENTS.md, template: scaffold/AGENTS.md.tmpl}
+  - {path: .gitignore, template: scaffold/gitignore.tmpl}
+  - {path: requirements.txt, template: scaffold/requirements.txt.tmpl}
+  - {path: "src/{{.Pkg}}/__init__.py", template: scaffold/init.py.tmpl}
+  - {path: "src/{{.Pkg}}/greeting.py", template: scaffold/greeting.py.tmpl}
+  - {path: "tests/test_greeting.py", template: scaffold/test_greeting.py.tmpl}

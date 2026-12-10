@@ -87,3 +87,19 @@ func TestUnscannedFilesNeverNil(t *testing.T) {
 		t.Fatalf("want empty non-nil slice, got %#v", got)
 	}
 }
+
+// Python `str.find(` / SQLAlchemy `.distinct(` are not Mongo scans: no site, no finding.
+func TestPythonLinesAreNotMongoSites(t *testing.T) {
+	added := []AddedLine{
+		{File: "svc_comment_review/app/x.py", Line: 1, Text: `i = "abc".find("b")`},
+		{File: "app/repo.py", Line: 2, Text: "rows = session.query(Bot.brand_id).distinct()"},
+		{File: "app/repo.py", Line: 3, Text: "q = db.query(Bot).sort(1)"},
+	}
+	r := ScanStatic(added, Defaults())
+	if r.SitesScanned != 0 || len(r.Findings) != 0 {
+		t.Fatalf("python lines must not be scanned: %+v", r)
+	}
+	if got := UnscannedFiles(added); len(got) != 2 {
+		t.Fatalf("UnscannedFiles = %v, want both .py files", got)
+	}
+}

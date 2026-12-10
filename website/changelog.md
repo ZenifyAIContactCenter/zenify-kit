@@ -8,6 +8,17 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.89.0
+
+*2026-12-10*
+
+- **Module và gate code mới:** lệnh `zenify modules check|plan|render` và `zenify module add` đọc manifest `.github/modules.json`: mỗi file code thuộc đúng một module, mỗi module khai lockfile, `AGENTS.md`/`CLAUDE.md` (≤ 8 KiB), ngoại lệ có hạn. `modules plan --base <ref> --json` cho CI biết module nào bị đổi và chạy bước nào. Config sinh từ profile bị so từng byte, sửa tay là đỏ. Xem [Module và gate code mới](/guides/modules). ([#466](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/466))
+- **`zenify module new` dựng module strict:** catalog profile `*-strict` và `*-ratchet` cho python, typescript, go, shell; lệnh `module new <path> --lang <ngôn ngữ>` tạo module đã có config gate nghiêm ngặt, `AGENTS.md`, một test chạy được, lockfile và dòng manifest. Mọi tool ghim version; `# noqa`, `eslint-disable` thiếu lý do, `pragma: no cover` và các file đổi cách đo bị chặn. Xem [Module strict](/guides/strict-modules). ([#467](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/467))
+- **Gate kit không còn chặn nhầm diff Python:** ui-verify không coi `svc_comment_review/`, `views/x.py` là UI; db-perf bỏ qua file `.py` và nói rõ "không áp dụng"; review tier đọc `.github/risk-paths.json` ở base và coi `alembic/` là vùng nhạy cảm; `mechanical-gate` chạy lớp tĩnh Python cả khi ship đã chạy lint. ([#465](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/465))
+- **Ngữ cảnh repo nạp từ lần chạm đầu:** session mở ở root workspace giờ được gắn `CLAUDE.md` và danh sách skill của repo ở tool call đầu tiên chạm `repos/<r>/` (cả `git show`, `git grep`, Bash), một lần cho mỗi agent và repo. ([#463](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/463))
+- **Agent verify trên env devbox:** feature `infra` (`zenify feature infra on|off`), lệnh `zenify infra target` chọn chỗ verify; `znf:run` deploy worktree lên env local thay vì dựng dev server khi feature bật. ([#459](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/459))
+- **e2e và visual trên env local:** `zenify e2e login|run` và `zenify visual check --base-url` nhận domain env local; `infra deploy` ghi file tài khoản 6 role cho agent đăng nhập. ([#461](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/461))
+
 ## v0.88.1
 
 *2026-12-04*

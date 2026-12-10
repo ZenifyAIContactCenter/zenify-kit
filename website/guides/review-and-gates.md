@@ -33,7 +33,7 @@ Engine review hợp nhất của kit, đi qua bốn gate: PRE, BUNDLE, REVIEW, V
 |---|---|
 | Nhỏ | T1: một reviewer độc lập |
 | Trên 200 dòng | T2: năm reviewer chạy song song, mỗi người phụ trách một trục: lỗi, bảo mật, hiệu năng, hợp đồng, ý định (`intent`) |
-| Chạm vùng nhạy cảm, bất kể kích thước: một file đổi nằm trong thư mục, hoặc có tên, đúng bằng `auth`, `iam`, `oauth`, `security`, `permission(s)`, `tenant(s)`, `migration(s)` | T3: năm trục như T2, cả năm reviewer chạy opus; không còn Workflow hay vòng skeptic |
+| Chạm vùng nhạy cảm, bất kể kích thước: một file đổi nằm trong thư mục, hoặc có tên, đúng bằng `auth`, `iam`, `oauth`, `security`, `permission(s)`, `tenant(s)`, `migration(s)`, `alembic/`, hoặc khớp một glob trong `.github/risk-paths.json` của repo (đọc ở base ref) | T3: năm trục như T2, cả năm reviewer chạy opus; không còn Workflow hay vòng skeptic |
 
 Diff chạm hợp đồng chung (một collection, endpoint, queue, hoặc kênh pub/sub) được nâng mức soi tối thiểu lên mức vừa, kể cả khi diff nhỏ.
 
@@ -109,12 +109,13 @@ Finding chuyển sang WAIVED và lý do được ghi lại. Một collection ch�
 | `/znf:review` | Danh sách finding xếp theo mức độ nghiêm trọng, kèm câu trả lời có ship được hay không |
 | `/znf:gate` | Bảng usage theo repo, kèm nhận định phá vỡ hay không và thứ tự deploy an toàn |
 | `/znf:contract-sweep` | Verdict BREAKING/RISKY/SAFE cho từng chỗ dùng, cùng các thay đổi cần có trước khi deploy |
-| `zenify db-perf` | Finding BLOCKING hoặc ADVISORY kèm gợi ý sửa, hoặc "gate pass" nếu diff không có query; kèm dòng `coverage: unsupported stack` khi diff chạm stack scanner không đọc được |
+| `zenify db-perf` | Finding BLOCKING hoặc ADVISORY kèm gợi ý sửa, hoặc "gate pass" nếu diff không có query; kèm dòng `coverage: unsupported stack` (không áp dụng, không phải pass) khi diff chạm stack scanner không đọc được, ví dụ file `.py` |
 
 ## Lưu ý
 
 - `/znf:gate` và `/znf:contract-sweep` dùng cùng danh sách repo và cùng ba lượt tìm, nên hai công cụ không được cho kết quả lệch nhau.
 - Khi không đọc được diff, không kết nối được DB, hoặc không có `zenify` trong PATH, các gate này bỏ qua và không chặn phiên làm việc. Xem [Gate fail-open](/concepts/gate-fail-open) để hiểu nguyên tắc đó.
+- Repo Python (`pyproject.toml` hoặc `requirements*.txt` ở gốc): bước 2 của `/znf:ship` không chạy `pm run lint|build`. Ship chạy `ruff check` trên file `.py` đã đổi khi repo có cấu hình ruff, và `python3 -m compileall`; mechanical gate của `/znf:review` chạy lại lớp Python này kể cả khi ship truyền `STATIC_OK=1`. Chi tiết trong `references/python-static.md` của skill ship.
 - Merge PR luôn là quyết định của bạn. Review sạch hay CI xanh không thay thế bước verify hành vi trong board của `/znf:ship`.
 
 ## Xem thêm

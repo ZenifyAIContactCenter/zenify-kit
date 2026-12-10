@@ -29,7 +29,8 @@ var (
 func ScanStatic(added []AddedLine, cfg Config) Result {
 	var r Result
 	for _, a := range added {
-		if !callSiteRe.MatchString(a.Text) {
+		// callSiteRe is the JS Mongo API: in Python, `"x".find(` / `.distinct(` are str/ORM calls, not scans.
+		if unscannedExts[strings.ToLower(filepath.Ext(a.File))] || !callSiteRe.MatchString(a.Text) {
 			continue
 		}
 		r.SitesScanned++
