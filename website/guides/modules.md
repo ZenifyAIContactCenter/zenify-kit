@@ -1,11 +1,11 @@
 # Module và gate code mới
 
-Repo khai báo module trong `.github/modules.json`. Mỗi file code (`.py`, `.ts`, `.go`, `.sh`...) phải thuộc đúng một module; CI chạy `zenify modules check` để chặn file code mới không có chủ.
+Repo khai báo module trong `.github/modules.json`. Mỗi file code (`.py`, `.ts`, `.go`, `.sh`...) phải thuộc đúng một module, và module đó phải cùng ngôn ngữ (`lang`) với file; CI chạy `zenify modules check` để chặn file code mới không có chủ.
 
 ## Luồng làm việc
 
 0. Repo chưa có `.github/modules.json`: tạo bằng `zenify module add <tên> --include <glob> --lang <ngôn ngữ> --profile <profile>` (lệnh tự tạo manifest); `modules check` thoát mã 2 cho tới khi file có.
-1. Thêm file code mới. Chạy `zenify modules check`: file nào không thuộc module sẽ được liệt kê, kèm dòng `fix:`, thường là lệnh `zenify module add ...` chạy được ngay. Hai trường hợp `fix:` là hướng dẫn bằng lời: ngôn ngữ chưa có profile (thêm profile vào zenify-kit trước), và thư mục có quá nhiều file xen kẽ với module khác để gợi ý một include gọn (tự chọn `--include` hẹp hơn).
+1. Thêm file code mới. Chạy `zenify modules check`: file nào không thuộc module sẽ được liệt kê, kèm dòng `fix:`, thường là lệnh `zenify module add ...` chạy được ngay. Một file `.ts` hay `.go` mà `include` của module python vô tình nuốt vào bị báo `wrong-language` (gate của ngôn ngữ đó không chạy trên file ấy): thu hẹp `include` của module python rồi chạy lệnh `zenify module add ...` kèm theo. Hai trường hợp `fix:` là hướng dẫn bằng lời: ngôn ngữ chưa có profile (thêm profile vào zenify-kit trước), và thư mục có quá nhiều file xen kẽ với module khác để gợi ý một include gọn (tự chọn `--include` hẹp hơn).
 2. Chạy lệnh trong `fix:`. Lệnh ghi module vào `.github/modules.json` (tạo file nếu repo chưa có).
 3. Module `*-strict`: chạy `zenify modules render` để sinh config, rồi `git add`. Module `*-ratchet`: khai lệnh ngay lúc đăng ký bằng `--lint`, `--type`, `--test` (ít nhất một), vì CI chỉ chạy các lệnh khai ở đó.
 4. Chạy lại `zenify modules check` đến khi sạch.

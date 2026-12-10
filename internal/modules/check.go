@@ -355,10 +355,20 @@ func checkFiles(m Manifest, p Provider, files []string, untracked, exempt, prese
 			}
 			continue
 		}
-		var owners []string
+		// A module owns a file only in its own language: the language's gates
+		// run per module, so a python module whose glob swallows a .ts file
+		// would leave that file unchecked. A module with no lang is already
+		// reported by validateModule and keeps owning, to avoid a second error
+		// per file.
+		var owners, foreign []string
 		for _, mod := range m.Modules {
-			if matchesAny(mod.Include, f) {
+			if !matchesAny(mod.Include, f) {
+				continue
+			}
+			if mod.Lang == "" || mod.Lang == lang {
 				owners = append(owners, mod.Name)
+			} else {
+				foreign = append(foreign, mod.Name+" ("+mod.Lang+")")
 			}
 		}
 		if len(owners) > 0 {
@@ -372,18 +382,37 @@ func checkFiles(m Manifest, p Provider, files []string, untracked, exempt, prese
 			}
 		}
 		switch {
+		case len(owners) == 0 && len(foreign) > 0 && !langHasProfile(p, lang):
+			// No module could hold it anyway: report the missing profile, as for an owned file.
+			vs = append(vs, Violation{
+				Code: "no-profile", Subject: f,
+				Message: fmt.Sprintf("%s file has no profile in this kit, so no module can hold it", lang),
+				Fix:     fmt.Sprintf("add a %s profile to zenify-kit with a %s (internal/profiles); until it merges this file cannot be merged", lang, kitPR),
+			})
 		case len(owners) == 0:
-			loose = append(loose, looseFile{path: f, lang: lang})
-		case len(owners) > 1:
-			sort.Strings(owners)
+			sort.Strings(foreign)
+			loose = append(loose, looseFile{path: f, lang: lang, foreign: foreign})
+		case len(owners)+len(foreign) > 1:
+			// A module of another language matching an owned file is still an overlap.
+			all := append(append([]string(nil), owners...), foreignNames(foreign)...)
+			sort.Strings(all)
 			vs = append(vs, Violation{
 				Code: "overlap", Subject: f,
-				Message: "matches more than one module: " + strings.Join(owners, ", "),
+				Message: "matches more than one module: " + strings.Join(all, ", "),
 				Fix:     `narrow "include" of one of those modules in ` + ManifestPath + " so exactly one module matches the file",
 			})
 		}
 	}
 	return append(vs, unregistered(loose, owned, m, p, present, fixRepo)...)
+}
+
+// foreignNames strips the " (lang)" suffix checkFiles adds for messages.
+func foreignNames(foreign []string) []string {
+	out := make([]string, len(foreign))
+	for i, f := range foreign {
+		out[i], _, _ = strings.Cut(f, " (")
+	}
+	return out
 }
 
 func unknownExtension(f string) Violation {
@@ -400,8 +429,12 @@ func unknownExtension(f string) Violation {
 	}
 }
 
-// looseFile is a code file that matches no module.
-type looseFile struct{ path, lang string }
+// looseFile is a code file that no module of its language owns. foreign names
+// the modules of another language whose include still matches it.
+type looseFile struct {
+	path, lang string
+	foreign    []string
+}
 
 // maxExactIncludes caps how many file paths a suggested command lists when it
 // has to fall back to one include per file.
@@ -431,6 +464,26 @@ func unregistered(loose []looseFile, owned []string, m Manifest, p Provider, pre
 		}
 		exts[key][path.Ext(path.Base(f.path))] = true
 		paths[key] = append(paths[key], f.path)
+	}
+	// One fix covers a whole (directory, language) group, and its include can
+	// reach files other than the one reported: every other-language module that
+	// matches any file of the group has to be narrowed, not only the ones that
+	// match the reported file. Root-level files get a fix each.
+	groupKey := func(f looseFile) string {
+		if topDir(f.path) == "." {
+			return "file\x00" + f.path
+		}
+		return topDir(f.path) + "\x00" + f.lang
+	}
+	groupForeign := map[string]map[string]bool{}
+	for _, f := range loose {
+		k := groupKey(f)
+		if groupForeign[k] == nil {
+			groupForeign[k] = map[string]bool{}
+		}
+		for _, n := range f.foreign {
+			groupForeign[k][n] = true
+		}
 	}
 	ownedBy := map[string][]string{} // top dir to the files modules already own
 	for _, f := range owned {
@@ -510,10 +563,22 @@ func unregistered(loose []looseFile, owned []string, m Manifest, p Provider, pre
 
 	var vs []Violation
 	for _, f := range loose {
+		narrow := ""
+		if mods := sortedKeys(groupForeign[groupKey(f)]); len(mods) > 0 {
+			narrow = `narrow "include" of ` + strings.Join(mods, ", ") + " in " + ManifestPath + " so they no longer match the " + f.lang + " files, then register them: "
+		}
+		if len(f.foreign) > 0 {
+			vs = append(vs, Violation{
+				Code: "wrong-language", Subject: f.path,
+				Message: fmt.Sprintf("%s file is matched only by module(s) of another language: %s, so the %s gates never run on it", f.lang, strings.Join(f.foreign, ", "), f.lang),
+				Fix:     narrow + fixFor(f),
+			})
+			continue
+		}
 		vs = append(vs, Violation{
 			Code: "unregistered", Subject: f.path,
 			Message: fmt.Sprintf("%s file belongs to no module", f.lang),
-			Fix:     fixFor(f),
+			Fix:     narrow + fixFor(f),
 		})
 	}
 	return vs
