@@ -1,0 +1,46 @@
+version: "2"
+
+linters:
+  # Every linter, so one added by a new golangci-lint release is a profile
+  # decision (the version is pinned). The list below is what is switched off,
+  # each with its reason.
+  default: all
+  disable:
+    - cyclop         # cyclomatic complexity: lizard (CCN <= 10) and gocognit cover it
+    - depguard       # needs a per-repo allow list; an empty one is noise
+    - dupl           # duplication: jscpd covers it
+    - exhaustruct    # deprecated; every struct literal must set every field
+    - exhaustruct_v5 # every struct literal must set every field
+    - funlen         # function length: lizard (<= 60 lines) covers it
+    - gocyclo        # cyclomatic complexity: lizard and gocognit cover it
+    - gomodguard     # deprecated; needs a per-repo allow list
+    - gomodguard_v2  # needs a per-repo allow list
+    - ireturn        # "return concrete types" conflicts with idiomatic constructors
+    - lll            # line length: the formatter owns layout
+    - nlreturn       # blank-line style, no defect behind it
+    - paralleltest   # forces t.Parallel into every test
+    - tagliatelle    # struct tag casing follows the external contract, not a rule
+    - testpackage    # forces external test packages
+    - tparallel      # forces t.Parallel into every test
+    - varnamelen     # flags i, err, ok, t
+    - wsl            # deprecated; blank-line style
+    - wsl_v5         # blank-line style, no defect behind it
+{{- range exc "golangci-lint"}}
+    - {{.Rule}} # exception: {{.Reason}} (expires {{.Expires}})
+{{- end}}
+  settings:
+    gocognit:
+      min-complexity: 15
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

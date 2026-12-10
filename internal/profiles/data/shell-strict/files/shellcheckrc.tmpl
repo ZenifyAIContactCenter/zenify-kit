@@ -1,0 +1,8 @@
+shell=bash
+enable=all
+external-sources=true
+source-path=SCRIPTDIR
+{{- range exc "shellcheck"}}
+# exception: {{.Reason}} (expires {{.Expires}})
+disable={{.Rule}}
+{{- end}}

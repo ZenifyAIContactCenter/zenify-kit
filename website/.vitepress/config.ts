@@ -100,6 +100,7 @@ export default withMermaid({
         { text: 'Chế độ không người', link: '/guides/autonomous' },
         { text: 'Review và gate', link: '/guides/review-and-gates' },
         { text: 'Module và gate code mới', link: '/guides/modules' },
+        { text: 'Module strict và profile', link: '/guides/strict-modules' },
         { text: 'Zenie review trên PR', link: '/guides/zenie-review' },
         { text: 'Pane track', link: '/guides/track-pane' },
         { text: 'Spec, plan và kiểm tra', link: '/guides/spec-and-plan' },

@@ -1,0 +1,10 @@
+"""Greeting helpers: the one real function the scaffold ships with."""
+
+
+def greet(name: str) -> str:
+    """Return a greeting for ``name``."""
+    cleaned = name.strip()
+    if not cleaned:
+        message = "name must not be empty"
+        raise ValueError(message)
+    return f"Hello, {cleaned}!"

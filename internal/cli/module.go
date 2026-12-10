@@ -15,13 +15,15 @@ import (
 var moduleNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // newModuleCmd builds `zenify module` — one module of the manifest. `add`
-// registers a module that already exists in the repo.
+// registers a module that already exists in the repo; `new` scaffolds a strict
+// one that does not.
 func newModuleCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "module",
 		Short: "quản lý từng module trong .github/modules.json", //znf:allow-lang
 	}
 	c.AddCommand(newModuleAddCmd())
+	c.AddCommand(newModuleNewCmd())
 	return c
 }
 
