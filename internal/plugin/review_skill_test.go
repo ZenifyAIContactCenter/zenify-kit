@@ -161,7 +161,7 @@ func TestShipPRTitle_ZenKey(t *testing.T) {
 	ship := syncedAsset(t, "skills/ship/SKILL.md")
 	assertContainsAll(t, "ship/SKILL.md", ship, []string{"ZEN-<n>", "Part of ZEN-"})
 	pr := syncedAsset(t, "skills/ship/references/pr-message-language.md")
-	assertContainsAll(t, "pr-message-language.md", pr, []string{"(^|[/-])(zen|ops)-(\\d+)(-|$)", "OPS-38, OPS-32", "slug boundary", "frozen-12-x", "first wins", "ZEN-<n>", "Part of ZEN-<n>", "**Việc Plane:**", "ZEN-305, ZEN-306", "Liên quan", "never at the end"}) //znf:allow-lang
+	assertContainsAll(t, "pr-message-language.md", pr, []string{"(^|[/-])(zen|ops|<declared key>)-(\\d+)(-|$)", "OPS-38, OPS-32", "slug boundary", "frozen-12-x", "first wins", "ZEN-<n>", "Part of ZEN-<n>", "**Việc Plane:**", "ZEN-305, ZEN-306", "Liên quan", "never at the end"}) //znf:allow-lang
 	st := syncedAsset(t, "skills/ship/references/stacked-ship.md")
 	assertContainsAll(t, "stacked-ship.md", st, []string{"Part of <KEY>-<n>", "every layer except the top"})
 }

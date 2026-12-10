@@ -6,7 +6,7 @@ allowed-tools: Read Grep Glob Bash Agent WebFetch Write
 ---
 
 **Rigid on diagnosis-first.** Never guess the fix before seeing the real error. Tool names:
-`znf:_shared/harness-tools` (harness mapping table).
+`znf:_shared/harness-tools`.
 
 ## How much diagnosis
 
@@ -21,7 +21,7 @@ parallel hypotheses) — criteria in `references/why-diagnosis-first.md`. State 
 
 **Input:** no argument (latest `*.log` + `pm test`), a description, or a GitHub Actions URL
 (`gh run view --log-failed`) — `references/feedback-loop.md` § Inputs.
-A `ZEN-<a>`/`OPS-<a>` key → read the item first (`_shared/plane-key.md`).
+A Plane key → read the item first; none → `plane auto` after Step 2 (`_shared/plane-key.md`).
 
 **Prod/staging symptom (any input):** pull evidence in order: Loki, Tempo,
 `zenify db-read`/`redis-read`, PostHog — recipes: `references/feedback-loop.md`.

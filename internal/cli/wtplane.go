@@ -17,15 +17,27 @@ import (
 // planeHookTimeoutVar bounds the whole hook, all requests together.
 var planeHookTimeoutVar = 8 * time.Second
 
-// zenSlugRe picks the project (ZEN or OPS) and work item number out of a `wt new` slug.
-var zenSlugRe = regexp.MustCompile(`^(zen|ops)-(\d+)`)
+// planeSlugRe picks the project key and work item number out of a `wt new` slug. ZEN and OPS are
+// always accepted; extra adds the repo's declared project key (e.g. AI). `zenify-12` never matches:
+// the digits must follow the key and a dash directly.
+func planeSlugRe(extra ...string) *regexp.Regexp {
+	alts := []string{"zen", "ops"}
+	for _, k := range extra {
+		k = strings.ToLower(strings.TrimSpace(k))
+		if k != "" && !slices.Contains(alts, k) {
+			alts = append(alts, regexp.QuoteMeta(k))
+		}
+	}
+	return regexp.MustCompile(`^(` + strings.Join(alts, "|") + `)-(\d+)`)
+}
 
-// planeStartHook is wt.NewOptions.OnStart: for a zen-<n> or ops-<n> slug it moves ZEN-<n> or OPS-<n>
+// planeStartHook is wt.NewOptions.OnStart: for a zen-<n>, ops-<n> or <declared key>-<n> slug it moves that item
 // on Plane to In Progress with the developer's PAT (spec workflow-state-notify
 // §2G). The returned string is a warning; "" means done or nothing to do.
-func planeStartHook(getenv func(string) string, ws string, client *http.Client) func(slug string) string {
+func planeStartHook(getenv func(string) string, ws string, client *http.Client, extraKeys ...string) func(slug string) string {
+	slugRe := planeSlugRe(extraKeys...)
 	return func(slug string) string {
-		m := zenSlugRe.FindStringSubmatch(slug)
+		m := slugRe.FindStringSubmatch(slug)
 		if m == nil {
 			return ""
 		}
@@ -142,6 +154,16 @@ type planeAPI struct {
 	pat    string
 }
 
+// planeStatusError is a non-2xx answer from Plane: the status plus a bounded slice of the body, so a
+// caller can tell a definitive rejection from an unknown outcome. Error() names the status only.
+type planeStatusError struct {
+	status int
+	body   string
+	msg    string
+}
+
+func (e *planeStatusError) Error() string { return e.msg }
+
 // do sends one Plane REST call with the PAT in X-API-Key. Errors name the
 // status only, never the token.
 func (p planeAPI) do(method, path string, in, out any) error {
@@ -167,7 +189,8 @@ func (p planeAPI) do(method, path string, in, out any) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		err := fmt.Errorf("plane answered %s for %s %s", resp.Status, method, path)
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		err := &planeStatusError{status: resp.StatusCode, body: string(snippet), msg: fmt.Sprintf("plane answered %s for %s %s", resp.Status, method, path)}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			return &rateLimitError{err: err, until: rateLimitUntil(resp.Header, time.Now())}
 		}

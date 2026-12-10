@@ -203,3 +203,57 @@ func TestHotfixBase(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_PlaneStanza(t *testing.T) {
+	root := t.TempDir()
+	writeWorktreeJSON(t, root, `{"plane":{"project":"ai","labels":{"product":"lumi"}}}`)
+	c, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Plane == nil || c.Plane.Project != "AI" {
+		t.Fatalf("plane = %+v, want project AI", c.Plane)
+	}
+	if got := c.PlaneLabels(); len(got) != 1 || got[0] != "product/lumi" {
+		t.Errorf("labels = %v", got)
+	}
+}
+
+func TestLoad_PlaneAbsentOrEmpty(t *testing.T) {
+	for _, body := range []string{`{}`, `{"plane":{}}`, `{"plane":{"project":" "}}`, `{"plane":null}`} {
+		root := t.TempDir()
+		writeWorktreeJSON(t, root, body)
+		c, err := Load(root)
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if c.Plane != nil || c.PlaneLabels() != nil {
+			t.Errorf("%s: plane = %+v, want undeclared", body, c.Plane)
+		}
+	}
+}
+
+func TestLoad_PlaneInvalid(t *testing.T) {
+	// A bad stanza never breaks Load (wt new must keep working); it is ignored and reported in PlaneErr.
+	for _, body := range []string{
+		`{"plane":{"project":"A I"}}`,
+		`{"plane":{"project":"1AI"}}`,
+		`{"plane":{"project":"AI","labels":{"product":"a/b"}}}`,
+		`{"plane":{"project":"AI","labels":{"":"x"}}}`,
+		`{"plane":{"project":"AI","labels":{"product":""}}}`,
+		`{"plane":{"project":123}}`,
+		`{"plane":"AI"}`,
+		`{"plane":{"project":"AI","labels":["a"]}}`,
+	} {
+		root := t.TempDir()
+		writeWorktreeJSON(t, root, body)
+		c, err := Load(root)
+		if err != nil {
+			t.Errorf("%s: Load failed: %v", body, err)
+			continue
+		}
+		if c.Plane != nil || c.PlaneErr == "" {
+			t.Errorf("%s: plane=%+v err=%q, want ignored with PlaneErr", body, c.Plane, c.PlaneErr)
+		}
+	}
+}

@@ -50,6 +50,26 @@ Slug bắt đầu bằng `zen-<n>` hoặc `ops-<n>` (ví dụ `zen-123-login`, `
 
 Repo khai `variants` trong `.claude/worktree.json` thì `wt new` dựng worktree theo một variant. Repo app mobile, chẳng hạn, có thể khai bản `js` ẩn `android/` và `ios/` (tạo nhanh, đủ để sửa code JS) và bản `native` checkout đầy đủ, init submodule rồi chạy `pod install`. Không truyền `--variant` thì lệnh lấy `defaultVariant`; repo không khai gì thì checkout đầy đủ như trước. Phần ẩn đường dẫn chỉ áp dụng cho worktree đó, checkout chính giữ nguyên. Variant có ẩn đường dẫn mà không init submodule nào thì `wt new` đặt `submodule.recurse=false` riêng cho worktree đó: repo bật `submodule.recurse=true` (để pull tự cập nhật submodule ở checkout chính) vẫn `git fetch` được trong worktree mà không báo lỗi "Could not access submodule". Cú pháp các khoá xem ở [`zenify wt new`](/reference/cli/zenify_wt_new).
 
+### Việc Plane của repo: khai project và label
+
+Repo không thuộc project ZEN hoặc OPS khai project Plane của mình trong `.claude/worktree.json`:
+
+```json
+{ "plane": { "project": "AI", "labels": { "product": "lumi" } } }
+```
+
+`project` là mã project Plane (chữ và số, bắt đầu bằng chữ; kit viết hoa). `labels` là cặp `nhóm: tên`; kit tạo hoặc dùng lại label cha `nhóm` rồi label con `tên` nằm dưới nó, và gắn label con vào việc mới. Không khai `plane` thì mọi thứ giữ như cũ (chỉ ZEN và OPS). Khai sai kiểu (ví dụ `"project": 123`) thì kit bỏ qua cả khối, `wt new` vẫn chạy bình thường, và `zenify plane declared` in lý do vào trường `error`.
+
+Khi đã khai, mã project đó (ví dụ `AI-57`) được nhận như `ZEN` và `OPS`: slug `ai-57-…` và dòng `**Việc Plane:**` đều hợp lệ, và hook In Progress của `wt new` chạy cho slug đó. Muốn đọc nội dung hoặc comment của một việc như `AI-57`, agent dùng `workitem` action `retrieve_by_identifier` rồi `workitem_comment` (`zenify-plane`), giống mọi mã khác ZEN.
+
+Yêu cầu không có mã Plane, repo đã khai project và đã có kế hoạch thay đổi thì `/znf:cook` và `/znf:fix` tự tạo việc bằng `zenify plane auto`, rồi dùng mã vừa tạo cho slug. Lệnh luôn thoát 0 và không in gì ra stdout khi không tạo được (thiếu khai báo, thiếu PAT, Plane lỗi), nên không chặn luồng chính. Nếu Plane từ chối việc vì label thì việc vẫn được tạo, chỉ không có label; mọi lỗi khác (kể cả mất kết nối sau khi gửi) không được gửi lại, tránh tạo việc trùng. Ba lệnh liên quan:
+
+- `zenify plane declared [--repo <path>]`: in JSON `{project, keys, labels, error}` của repo.
+- `zenify plane auto "<tiêu đề>" [--description] [--label nhóm/tên] [--repo]`: tạo việc ở project đã khai, in đúng mã.
+- `zenify plane create "<tiêu đề>" [--project] [--label nhóm/tên] [--repo]`: tạo việc và in mã kèm URL; repo đã khai project thì mặc định dùng project đó.
+
+Tham chiếu từng lệnh: [`zenify plane declared`](/reference/cli/zenify_plane_declared), [`zenify plane auto`](/reference/cli/zenify_plane_auto), [`zenify plane create`](/reference/cli/zenify_plane_create).
+
 ## Liên quan
 
 - [Base ref, hotfix base, port block](/concepts/base-ref-and-ports): `--base` lấy từ đâu và vì sao hotfix khác.
