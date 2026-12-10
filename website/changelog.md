@@ -8,6 +8,14 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.90.0
+
+*2026-12-10*
+
+- **Repo khai báo project Plane, kit tự tạo việc:** stanza tùy chọn `"plane": {"project": "AI", "labels": {"product": "lumi"}}` trong `.claude/worktree.json`. Khi `cook`/`fix` bắt đầu mà chưa có key, kit tạo việc trong project đó kèm label hai cấp (`product/lumi`), tạo label nếu thiếu. Lệnh mới `zenify plane auto` (fail-open, chỉ in key), `zenify plane declared`; `plane create` có thêm `--label`, `--json`, `--repo`. Stanza sai kiểu không làm `wt new` lỗi. Repo không khai báo giữ nguyên ZEN/OPS. Xem [Worktree theo slug](/concepts/worktree-per-slug). ([#464](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/464))
+- **`wt` sweep không còn xoá worktree đang làm:** worktree chưa có commit riêng mà còn dưới 24 giờ, hoặc có thay đổi chưa commit, file untracked, hay `git status` lỗi, đều được giữ. Trước đây `wt new` của session khác coi worktree mới tạo là "đã merge" và gỡ mất. Worktree đã merge và sạch vẫn được dọn. ([#470](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/470))
+- **Module chỉ nhận file đúng ngôn ngữ:** `zenify modules check` không cho module python nuốt file `.ts`/`.go` khớp glob của nó nữa; file chỉ có module khác ngôn ngữ khớp thì báo `wrong-language` kèm lệnh sửa. ([#471](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/471))
+
 ## v0.89.0
 
 *2026-12-10*
