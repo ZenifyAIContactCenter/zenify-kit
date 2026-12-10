@@ -86,7 +86,7 @@ func sweepPlan(r gitx.Runner, repoRoot, base, worktreeDir string, st *StateFile,
 			items = append(items, it)
 			return
 		}
-		if freshCommitless(r, repoRoot, branch, now) {
+		if freshCommitless(r, repoRoot, curPath, branch, now) {
 			it.Reason = "no commits yet, created under " + freshWindow.String() + " ago (in progress)"
 			items = append(items, it)
 			return
@@ -151,17 +151,23 @@ const freshWindow = 24 * time.Hour
 // newer base) leave the branch equal to base, so it is still commit-less. The
 // creation time is the timestamp of the oldest reflog entry (%gd with
 // --date=unix), not the commit date (%ct), which is the age of the base. An
-// empty reflog (expired) proves nothing about age, so it is not fresh; a
-// failing git call or an unreadable entry is, so an unknown age keeps the
-// worktree.
-func freshCommitless(r gitx.Runner, repoRoot, branch string, now int64) bool {
+// empty reflog is dated by the worktree's .git file instead; a failing git
+// call, an unreadable entry or an undatable worktree counts as fresh, so an
+// unknown age keeps the worktree.
+func freshCommitless(r gitx.Runner, repoRoot, worktreePath, branch string, now int64) bool {
 	out, err := r.Run(repoRoot, "reflog", "show", "--date=unix", "--format=%gd%x09%gs", branch)
 	if err != nil {
 		return true
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) == 1 && lines[0] == "" {
-		return false
+		// No reflog (core.logAllRefUpdates=false, or expired): the worktree's own
+		// .git file, written once by `git worktree add`, dates its creation.
+		fi, err := os.Stat(filepath.Join(worktreePath, ".git"))
+		if err != nil {
+			return true
+		}
+		return now-fi.ModTime().Unix() < int64(freshWindow/time.Second)
 	}
 	oldest, _, _ := strings.Cut(lines[len(lines)-1], "\t")
 	i := strings.LastIndex(oldest, "@{")

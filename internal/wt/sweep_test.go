@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 type swStub struct {
@@ -47,11 +48,12 @@ func TestSweepPlan_Classifies(t *testing.T) {
 		out: map[string]string{
 			root + "|worktree list --porcelain": list,
 
-			"/repo/.worktrees/done|config --get wt.slug":              "done",
-			"/repo/.worktrees/done|symbolic-ref --quiet --short HEAD": "namph/feat/done",
-			"/repo/.worktrees/done|config --get wt.port":              "3207",
-			"/repo/.worktrees/done|status --porcelain":                "",
-			root + "|diff origin/main..namph/feat/done":               "", // empty → merged
+			"/repo/.worktrees/done|config --get wt.slug":                          "done",
+			"/repo/.worktrees/done|symbolic-ref --quiet --short HEAD":             "namph/feat/done",
+			"/repo/.worktrees/done|config --get wt.port":                          "3207",
+			"/repo/.worktrees/done|status --porcelain":                            "",
+			root + "|diff origin/main..namph/feat/done":                           "", // empty → merged
+			root + "|reflog show --date=unix --format=%gd%x09%gs namph/feat/done": "namph/feat/done@{1}\tcommit: x\n",
 
 			"/repo/.worktrees/wip|config --get wt.slug":              "wip",
 			"/repo/.worktrees/wip|symbolic-ref --quiet --short HEAD": "namph/feat/wip",
@@ -121,16 +123,17 @@ func TestRunSweep_DryRunCountsAndRemovesNothing(t *testing.T) {
 	list := "worktree /repo\n\n" + swList("/repo/.worktrees/done", "/repo/.worktrees/wip")
 	s := swStub{
 		out: map[string]string{
-			root + "|worktree list --porcelain":                       list,
-			"/repo/.worktrees/done|config --get wt.slug":              "done",
-			"/repo/.worktrees/done|symbolic-ref --quiet --short HEAD": "namph/feat/done",
-			"/repo/.worktrees/done|config --get wt.port":              "3207",
-			"/repo/.worktrees/done|status --porcelain":                "",
-			root + "|diff origin/main..namph/feat/done":               "",
-			"/repo/.worktrees/wip|config --get wt.slug":               "wip",
-			"/repo/.worktrees/wip|symbolic-ref --quiet --short HEAD":  "namph/feat/wip",
-			"/repo/.worktrees/wip|config --get wt.port":               "3208",
-			root + "|diff origin/main..namph/feat/wip":                "d",
+			root + "|worktree list --porcelain":                                   list,
+			"/repo/.worktrees/done|config --get wt.slug":                          "done",
+			"/repo/.worktrees/done|symbolic-ref --quiet --short HEAD":             "namph/feat/done",
+			"/repo/.worktrees/done|config --get wt.port":                          "3207",
+			"/repo/.worktrees/done|status --porcelain":                            "",
+			root + "|diff origin/main..namph/feat/done":                           "",
+			root + "|reflog show --date=unix --format=%gd%x09%gs namph/feat/done": "namph/feat/done@{1}\tcommit: x\n",
+			"/repo/.worktrees/wip|config --get wt.slug":                           "wip",
+			"/repo/.worktrees/wip|symbolic-ref --quiet --short HEAD":              "namph/feat/wip",
+			"/repo/.worktrees/wip|config --get wt.port":                           "3208",
+			root + "|diff origin/main..namph/feat/wip":                            "d",
 		},
 		err: map[string]error{
 			root + "|merge-base --is-ancestor namph/feat/done origin/main": errors.New("x"),
@@ -344,8 +347,8 @@ func TestRunSweep_StaleMergedOrphanDirIsDeleted(t *testing.T) {
 // commitless builds a one-worktree stub whose branch tip is an ancestor of base
 // (what a task just opened looks like: "merged"), with the given status and
 // reflog output.
-func commitless(status, reflog string, statusErr error) swStub {
-	root, wt, br := "/repo", "/repo/.worktrees/t", "namph/fix/t"
+func commitless(root, status, reflog string, statusErr error) swStub {
+	wt, br := root+"/.worktrees/t", "namph/fix/t"
 	s := swStub{
 		out: map[string]string{
 			root + "|worktree list --porcelain":                         swList(wt),
@@ -363,9 +366,9 @@ func commitless(status, reflog string, statusErr error) swStub {
 	return s
 }
 
-func planOne(t *testing.T, s swStub, now int64) SweepItem {
+func planOne(t *testing.T, root string, s swStub, now int64) SweepItem {
 	t.Helper()
-	items, err := sweepPlan(s, "/repo", "origin/main", ".worktrees/", nil, now)
+	items, err := sweepPlan(s, root, "origin/main", ".worktrees/", nil, now)
 	if err != nil || len(items) != 1 {
 		t.Fatalf("want 1 item, got %+v err %v", items, err)
 	}
@@ -401,11 +404,42 @@ func TestSweepPlan_InProgressWorktreeIsKept(t *testing.T) {
 		{"commit-less clean and old is swept", "", nil, rl(now-25*hour, created), true},
 		{"fast-forwarded onto a newer base is still commit-less", "", nil, rl(now-hour, "merge origin/main: Fast-forward", now-2*hour, created), false},
 		{"commit just made then merged is swept even if just created", "", nil, rl(now-hour, "commit: x", now-2*hour, created), true},
-		{"expired reflog proves no age and is swept", "", nil, "", true},
+		{"no reflog and an undatable worktree is kept", "", nil, "", false},
 		{"unreadable reflog is kept", "", nil, "garbage\n", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			it := planOne(t, commitless(c.status, c.reflog, c.statusErr), now)
+			it := planOne(t, "/repo", commitless("/repo", c.status, c.reflog, c.statusErr), now)
+			if it.Remove != c.remove {
+				t.Fatalf("Remove = %v, want %v (%s)", it.Remove, c.remove, it.Reason)
+			}
+		})
+	}
+}
+
+// With no reflog (core.logAllRefUpdates=false, or expired) the worktree's .git
+// file dates its creation.
+func TestSweepPlan_NoReflogUsesWorktreeCreationTime(t *testing.T) {
+	now := time.Now().Unix()
+	for _, c := range []struct {
+		name   string
+		age    time.Duration
+		remove bool
+	}{{"fresh", time.Hour, false}, {"old", 30 * time.Hour, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			wtDir := filepath.Join(root, ".worktrees", "t")
+			if err := os.MkdirAll(wtDir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			gitFile := filepath.Join(wtDir, ".git")
+			if err := os.WriteFile(gitFile, []byte("gitdir: x\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			mt := time.Unix(now, 0).Add(-c.age)
+			if err := os.Chtimes(gitFile, mt, mt); err != nil {
+				t.Fatal(err)
+			}
+			it := planOne(t, root, commitless(root, "", "", nil), now)
 			if it.Remove != c.remove {
 				t.Fatalf("Remove = %v, want %v (%s)", it.Remove, c.remove, it.Reason)
 			}
