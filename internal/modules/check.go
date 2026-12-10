@@ -465,6 +465,26 @@ func unregistered(loose []looseFile, owned []string, m Manifest, p Provider, pre
 		exts[key][path.Ext(path.Base(f.path))] = true
 		paths[key] = append(paths[key], f.path)
 	}
+	// One fix covers a whole (directory, language) group, and its include can
+	// reach files other than the one reported: every other-language module that
+	// matches any file of the group has to be narrowed, not only the ones that
+	// match the reported file. Root-level files get a fix each.
+	groupKey := func(f looseFile) string {
+		if topDir(f.path) == "." {
+			return "file\x00" + f.path
+		}
+		return topDir(f.path) + "\x00" + f.lang
+	}
+	groupForeign := map[string]map[string]bool{}
+	for _, f := range loose {
+		k := groupKey(f)
+		if groupForeign[k] == nil {
+			groupForeign[k] = map[string]bool{}
+		}
+		for _, n := range f.foreign {
+			groupForeign[k][n] = true
+		}
+	}
 	ownedBy := map[string][]string{} // top dir to the files modules already own
 	for _, f := range owned {
 		d := topDir(f)
@@ -543,18 +563,22 @@ func unregistered(loose []looseFile, owned []string, m Manifest, p Provider, pre
 
 	var vs []Violation
 	for _, f := range loose {
+		narrow := ""
+		if mods := sortedKeys(groupForeign[groupKey(f)]); len(mods) > 0 {
+			narrow = `narrow "include" of ` + strings.Join(mods, ", ") + " in " + ManifestPath + " so they no longer match the " + f.lang + " files, then register them: "
+		}
 		if len(f.foreign) > 0 {
 			vs = append(vs, Violation{
 				Code: "wrong-language", Subject: f.path,
 				Message: fmt.Sprintf("%s file is matched only by module(s) of another language: %s, so the %s gates never run on it", f.lang, strings.Join(f.foreign, ", "), f.lang),
-				Fix:     `narrow "include" of those modules in ` + ManifestPath + " so they no longer match this file, then register it: " + fixFor(f),
+				Fix:     narrow + fixFor(f),
 			})
 			continue
 		}
 		vs = append(vs, Violation{
 			Code: "unregistered", Subject: f.path,
 			Message: fmt.Sprintf("%s file belongs to no module", f.lang),
-			Fix:     fixFor(f),
+			Fix:     narrow + fixFor(f),
 		})
 	}
 	return vs

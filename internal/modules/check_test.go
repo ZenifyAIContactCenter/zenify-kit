@@ -539,7 +539,7 @@ func TestCheck_ModuleOwnsOnlyFilesOfItsLanguage(t *testing.T) {
 	if !strings.Contains(ts.Message, "app (python)") {
 		t.Errorf("message must name the python module: %q", ts.Message)
 	}
-	if !strings.Contains(ts.Fix, `narrow "include" of those modules in `+ManifestPath) || !strings.Contains(ts.Fix, "zenify module add app-typescript --include 'app/**/*.ts' --lang typescript --profile typescript-strict") {
+	if !strings.Contains(ts.Fix, `narrow "include" of app (python) in `+ManifestPath) || !strings.Contains(ts.Fix, "zenify module add app-typescript --include 'app/**/*.ts' --lang typescript --profile typescript-strict") {
 		t.Errorf("fix must narrow the python module and carry a runnable module add: %q", ts.Fix)
 	}
 }
@@ -555,6 +555,30 @@ func TestCheck_FileOwnedByMatchingLanguageModuleIsClean(t *testing.T) {
 	for _, v := range runCheck(t, m, files, fakeProvider{}) {
 		if v.Code == "wrong-language" || v.Code == "unregistered" {
 			t.Errorf("unexpected %s on %s", v.Code, v.Subject)
+		}
+	}
+}
+
+// One fix covers a whole directory and language, so a loose file next to a
+// wrong-language one must carry the same narrowing step: the suggested include
+// would otherwise also match the file the python module swallowed.
+func TestCheck_UnregisteredFileInGroupWithWrongLanguageFileNamesTheModule(t *testing.T) {
+	files := baseFiles()
+	files["lib/a.ts"] = "export {}"
+	files["lib/b.ts"] = "export {}"
+	files["lib/package-lock.json"] = "{}"
+	m := baseManifest()
+	m.Modules = append(m.Modules, Module{Name: "lib-py", Include: []string{"lib/a.*"}, Lang: "python", Profile: "python-ratchet", Lockfile: "requirements.txt", Commands: map[string]string{"lint": "ruff check ."}})
+	byFile := map[string]Violation{}
+	for _, v := range runCheck(t, m, files, fakeProvider{}) {
+		byFile[v.Subject] = v
+	}
+	if byFile["lib/a.ts"].Code != "wrong-language" || byFile["lib/b.ts"].Code != "unregistered" {
+		t.Fatalf("codes = %+v", byFile)
+	}
+	for _, f := range []string{"lib/a.ts", "lib/b.ts"} {
+		if !strings.Contains(byFile[f].Fix, `narrow "include" of lib-py (python)`) {
+			t.Errorf("%s fix must name lib-py: %q", f, byFile[f].Fix)
 		}
 	}
 }
