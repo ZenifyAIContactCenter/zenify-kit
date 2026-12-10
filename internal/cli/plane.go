@@ -272,8 +272,10 @@ func planeCreate(p planeAPI, c *planeConn, project, title, description string, l
 		SequenceID int `json:"sequence_id"`
 	}
 	err = p.do(http.MethodPost, wsPath+url.PathEscape(id)+"/work-items/", body, &wi)
-	if err != nil && body["labels"] != nil {
-		// Labels are best effort: a Plane that refuses them must not cost the item.
+	if err != nil && body["labels"] != nil && planeRejectedLabels(err) {
+		// Labels are best effort: a Plane that refuses them must not cost the item. Only a definitive 4xx
+		// that names labels retries: any other failure (undecodable 2xx, dropped connection, 5xx) may
+		// have written the item, and a second POST would create a duplicate.
 		delete(body, "labels")
 		out.Labels = []string{}
 		out.Warnings = append(out.Warnings, fmt.Sprintf("item refused with labels, created without them: %v", err))
@@ -288,6 +290,16 @@ func planeCreate(p planeAPI, c *planeConn, project, title, description string, l
 	out.Key = fmt.Sprintf("%s-%d", ident, wi.SequenceID)
 	out.URL = fmt.Sprintf("%s/%s/browse/%s/", c.browse, c.ws, out.Key)
 	return out, nil
+}
+
+// planeRejectedLabels reports whether err is a 4xx (not 429) answer whose body names labels, i.e. the
+// server definitively refused the item because of them and created nothing.
+func planeRejectedLabels(err error) bool {
+	var se *planeStatusError
+	if !errors.As(err, &se) || se.status < 400 || se.status >= 500 || se.status == http.StatusTooManyRequests {
+		return false
+	}
+	return strings.Contains(strings.ToLower(se.body), "label")
 }
 
 type planeLabel struct {

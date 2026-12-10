@@ -69,6 +69,8 @@ type fakePlaneLabels struct {
 	failLabels       bool
 	rejectItemLabels bool
 	withParents      bool
+	itemMode         string // "garbage" = 201 with an undecodable body, "500" = write then 5xx, "400plain" = 400 not naming labels
+	itemPosts        int
 }
 
 func newFakePlaneLabels(t *testing.T, f *fakePlaneLabels) {
@@ -102,6 +104,21 @@ func newFakePlaneLabels(t *testing.T, f *fakePlaneLabels) {
 		case r.Method == http.MethodPost && r.URL.Path == base+"p-ai/work-items/":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			f.itemPosts++
+			switch f.itemMode {
+			case "garbage":
+				f.items = append(f.items, body)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = io.WriteString(w, "not json")
+				return
+			case "500":
+				f.items = append(f.items, body)
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			case "400plain":
+				http.Error(w, "name is required", http.StatusBadRequest)
+				return
+			}
 			if f.rejectItemLabels && body["labels"] != nil {
 				http.Error(w, "bad labels", http.StatusBadRequest)
 				return
@@ -318,5 +335,22 @@ func TestPlaneCreate_ItemRefusesLabels_RetriesWithout(t *testing.T) {
 	}
 	if len(f.items) != 1 || f.items[0]["labels"] != nil {
 		t.Errorf("items = %v, want one without labels", f.items)
+	}
+}
+
+// An outcome that may have written the item (undecodable 2xx, 5xx) or a 4xx that does not name labels
+// must never be re-POSTed: that would create a second item.
+func TestPlaneCreate_AmbiguousOrNonLabelFailure_NeverRetries(t *testing.T) {
+	for _, mode := range []string{"garbage", "500", "400plain"} {
+		f := &fakePlaneLabels{withParents: true, itemMode: mode}
+		newFakePlaneLabels(t, f)
+		ws := planeTrackWS(t, "pat-1")
+		_, err := runPlane(ws, "create", "T", "--repo", declaredRepo(t, aiRepo))
+		if err == nil {
+			t.Errorf("%s: want an error", mode)
+		}
+		if f.itemPosts != 1 {
+			t.Errorf("%s: item POSTed %d times, want exactly 1", mode, f.itemPosts)
+		}
 	}
 }

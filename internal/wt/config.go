@@ -4,6 +4,7 @@
 package wt
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -100,7 +101,7 @@ type rawConfig struct {
 	Gate           rawGate             `json:"gate"`
 	Variants       map[string]Variant  `json:"variants"`
 	DefaultVariant string              `json:"defaultVariant"`
-	Plane          *PlaneConfig        `json:"plane"`
+	Plane          json.RawMessage     `json:"plane"` // decoded apart in Load so a wrong-typed stanza never blocks wt new
 }
 
 // rawHotfix mirrors the on-disk "hotfix" stanza.
@@ -157,12 +158,15 @@ func Load(repoRoot string) (*Config, error) {
 	if err := validateVariants(c); err != nil {
 		return nil, fmt.Errorf("wt: %s: %w", path, err)
 	}
-	if raw.Plane != nil {
-		pc, err := normalizePlane(raw.Plane)
-		if err != nil {
+	if p := bytes.TrimSpace(raw.Plane); len(p) > 0 && string(p) != "null" {
+		var decl PlaneConfig
+		if err := json.Unmarshal(p, &decl); err != nil {
+			c.PlaneErr = fmt.Sprintf("plane stanza: %v", err)
+		} else if pc, err := normalizePlane(&decl); err != nil {
 			c.PlaneErr = err.Error()
+		} else {
+			c.Plane = pc
 		}
-		c.Plane = pc
 	}
 	return c, nil
 }

@@ -73,6 +73,8 @@ flowchart TD
 | 6 | Tạo worktree, chạy SDD: mỗi task một implementer (`sonnet`, viết test trước và chỉ chạy test tập trung cho file mình đổi — full suite do CI chạy trên PR, `/znf:ship` chạy test bị ảnh hưởng của branch; phần kết nối hoặc cấu hình không có giá trị kỳ vọng độc lập thì báo `No TDD: <lý do>` kèm output chạy thật thay cho cặp đỏ/xanh). Giá trị kỳ vọng của test lấy từ nguồn độc lập, không tính lại theo cách code tính; chỉ mock ở ranh giới hệ thống (API ngoài, thời gian, ngẫu nhiên), không mock module của chính mình; assert qua giao diện công khai. Reviewer của task soát cả các luật này | Theo dõi ledger `.znf/sdd/<plan>/progress.md` |
 | 7 | Gọi `/znf:ship` | Đọc board ship, nhận PR |
 
+Yêu cầu không kèm mã Plane mà repo đã khai project trong `.claude/worktree.json` (khối `plane`) thì sau bước 1, trước khi viết spec, kit chạy `zenify plane auto` để tạo việc trong project đó (kèm label repo khai), rồi ghi `**Việc Plane:** <KEY>` vào spec và đặt slug theo mã vừa tạo. Không tạo được việc (thiếu PAT, Plane lỗi) thì kit đi tiếp không có mã, không hỏi bạn. Repo không khai `plane` thì không tự tạo gì. Chi tiết khai báo: [Việc Plane của repo](/concepts/worktree-per-slug).
+
 ### Stacked PR
 
 Plan lớn (diff dự kiến vượt khoảng 600 dòng, hoặc task chia được thành các lớp tự build và test được) có thể ship thành một stack PR của GitHub thay vì một PR. Kit chỉ đề xuất; ở gate duyệt plan (bước 5) kit nêu số lớp và tiêu đề từng lớp, và bạn quyết định. Không duyệt thì plan không có khối `## Stack` và đi luồng một PR như cũ.

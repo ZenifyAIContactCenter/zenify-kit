@@ -154,6 +154,16 @@ type planeAPI struct {
 	pat    string
 }
 
+// planeStatusError is a non-2xx answer from Plane: the status plus a bounded slice of the body, so a
+// caller can tell a definitive rejection from an unknown outcome. Error() names the status only.
+type planeStatusError struct {
+	status int
+	body   string
+	msg    string
+}
+
+func (e *planeStatusError) Error() string { return e.msg }
+
 // do sends one Plane REST call with the PAT in X-API-Key. Errors name the
 // status only, never the token.
 func (p planeAPI) do(method, path string, in, out any) error {
@@ -179,7 +189,8 @@ func (p planeAPI) do(method, path string, in, out any) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		err := fmt.Errorf("plane answered %s for %s %s", resp.Status, method, path)
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		err := &planeStatusError{status: resp.StatusCode, body: string(snippet), msg: fmt.Sprintf("plane answered %s for %s %s", resp.Status, method, path)}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			return &rateLimitError{err: err, until: rateLimitUntil(resp.Header, time.Now())}
 		}

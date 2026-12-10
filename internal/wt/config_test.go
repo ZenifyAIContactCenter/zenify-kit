@@ -241,6 +241,9 @@ func TestLoad_PlaneInvalid(t *testing.T) {
 		`{"plane":{"project":"AI","labels":{"product":"a/b"}}}`,
 		`{"plane":{"project":"AI","labels":{"":"x"}}}`,
 		`{"plane":{"project":"AI","labels":{"product":""}}}`,
+		`{"plane":{"project":123}}`,
+		`{"plane":"AI"}`,
+		`{"plane":{"project":"AI","labels":["a"]}}`,
 	} {
 		root := t.TempDir()
 		writeWorktreeJSON(t, root, body)
