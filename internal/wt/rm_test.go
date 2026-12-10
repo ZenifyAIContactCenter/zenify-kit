@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/gitx"
 )
@@ -392,7 +393,7 @@ func TestRunSweep_DeletesEmptyRemoteBranch(t *testing.T) {
 	if err := RunNew(o); err != nil {
 		t.Fatalf("RunNew: %v\n%s", err, errb)
 	}
-	if err := RunSweep(SweepOptions{RepoRoot: root, Host: "h", Pid: 1, Now: 2, Runner: gitx.ExecRunner(), Stdout: io.Discard, Stderr: io.Discard}); err != nil {
+	if err := RunSweep(SweepOptions{RepoRoot: root, Host: "h", Pid: 1, Now: time.Now().Add(48 * time.Hour).Unix(), Runner: gitx.ExecRunner(), Stdout: io.Discard, Stderr: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
 	if bareHas(t, bare, "namph/feat/my-task") {

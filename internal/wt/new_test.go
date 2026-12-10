@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/gitx"
 )
@@ -144,12 +145,13 @@ func TestRunNew_AutoSweepsMergedTasksAfterFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &gitStub{out: map[string]string{
-		root + "|worktree list --porcelain":         "worktree " + root + "\n\nworktree " + done + "\n\n",
-		done + "|config --get wt.slug":              "done",
-		done + "|symbolic-ref --quiet --short HEAD": "namph/feat/done",
-		done + "|config --get wt.port":              "3207",
-		done + "|status --porcelain":                "",
-		root + "|diff origin/main..namph/feat/done": "",
+		root + "|worktree list --porcelain":                                   "worktree " + root + "\n\nworktree " + done + "\n\n",
+		done + "|config --get wt.slug":                                        "done",
+		done + "|symbolic-ref --quiet --short HEAD":                           "namph/feat/done",
+		done + "|config --get wt.port":                                        "3207",
+		done + "|status --porcelain":                                          "",
+		root + "|diff origin/main..namph/feat/done":                           "",
+		root + "|reflog show --date=unix --format=%gd%x09%gs namph/feat/done": "namph/feat/done@{1}\tcommit: x\n",
 	}, err: map[string]error{
 		root + "|merge-base --is-ancestor namph/feat/done origin/main": errors.New("x"),
 	}}
@@ -432,7 +434,7 @@ func TestRunNew_HotfixDoesNotPush(t *testing.T) {
 }
 
 // Review Focus 5 (FR-B7.3): RunNew auto-sweeps the untouched worktree of task A
-// (an empty branch reads as merged) but must NOT delete A's remote branch.
+// (an empty branch reads as merged once older than freshWindow) but must NOT delete A's remote branch.
 func TestRunNew_AutoSweepKeepsRemoteBranch(t *testing.T) {
 	root, bare := pushRepo(t, true)
 	a, errb := realOpts(root)
@@ -443,6 +445,7 @@ func TestRunNew_AutoSweepKeepsRemoteBranch(t *testing.T) {
 	rec := &recRunner{inner: gitx.ExecRunner()}
 	b, errb := realOpts(root)
 	b.Slug, b.Runner, b.Another = "task-b", rec, true
+	b.Now = time.Now().Add(48 * time.Hour).Unix() // A's empty branch is past the freshWindow
 	if err := RunNew(b); err != nil {
 		t.Fatalf("RunNew B: %v\n%s", err, errb)
 	}
@@ -517,5 +520,50 @@ func TestRunNew_OnStartWarningDoesNotFail(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "plane said no") {
 		t.Fatalf("warning not printed: %q", errb.String())
+	}
+}
+
+// Measured incident: wt new from one agent swept another agent's just-created
+// worktree (no commits yet). A fresh commit-less worktree must survive it, as
+// must an older one that has uncommitted work.
+func TestRunNew_AutoSweepKeepsInProgressWorktrees(t *testing.T) {
+	// The base commit is years old: a branch cut from it is still new, so its age
+	// must come from the reflog entry, not from the commit date.
+	t.Setenv("GIT_COMMITTER_DATE", "2001-01-01T00:00:00Z")
+	t.Setenv("GIT_AUTHOR_DATE", "2001-01-01T00:00:00Z")
+	root, _ := pushRepo(t, true)
+	if err := os.Unsetenv("GIT_COMMITTER_DATE"); err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"fresh", "dirty"} {
+		a, errb := realOpts(root)
+		a.Slug = slug
+		if err := RunNew(a); err != nil {
+			t.Fatalf("RunNew %s: %v\n%s", slug, err, errb)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".worktrees", "dirty", "wip.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, errb := realOpts(root)
+	b.Slug, b.Another = "other", true
+	b.Now = time.Now().Add(48 * time.Hour).Unix() // past the window: only the dirty one is protected by content
+	if err := RunNew(b); err != nil {
+		t.Fatalf("RunNew other: %v\n%s", err, errb)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "dirty", "wip.txt")); err != nil {
+		t.Fatalf("dirty worktree was swept: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "fresh")); err == nil {
+		t.Fatal("old clean commit-less worktree should be swept")
+	}
+	c, errb := realOpts(root)
+	c.Slug, c.Another = "third", true
+	c.Now = time.Now().Unix()
+	if err := RunNew(c); err != nil {
+		t.Fatalf("RunNew third: %v\n%s", err, errb)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "other")); err != nil {
+		t.Fatalf("fresh commit-less worktree was swept: %v", err)
 	}
 }
