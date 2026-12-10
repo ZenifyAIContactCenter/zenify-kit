@@ -40,7 +40,9 @@ Slug có thể bắt đầu bằng mã ticket, ví dụ `zen-123-session-timeout
 
 Một plan chia thành nhiều SDD task (Task 1, Task 2, ...). Tất cả task đó dùng chung một worktree. Cấp thêm worktree cho từng task vi phạm quy tắc "một repo, một worktree" mà slug tồn tại để giữ. Gọi `zenify wt new` lần nữa với cùng slug trong cùng phiên sẽ bị từ chối, kèm dòng `cd` tới worktree đã mở.
 
-`wt new` cũng đẩy branch lên `origin` (trừ hotfix) để việc hiện là đã bắt đầu. `wt rm`, `wt sweep` và `wt sweep --all` xóa branch remote đó chỉ khi đầu branch remote vẫn là commit mà `wt new` tạo branch ra (chưa ai commit lên đó), nên task chưa làm gì mất luôn branch remote khi bạn dọn tường minh. Phần tự dọn bên trong `wt new` giữ nguyên branch remote.
+`wt new` cũng đẩy branch lên `origin` (trừ hotfix) để việc hiện là đã bắt đầu. `wt rm`, `wt sweep` và `wt sweep --all` xóa branch remote đó chỉ khi đầu branch remote vẫn là commit mà `wt new` tạo branch ra (chưa ai commit lên đó), nên task chưa làm gì mất luôn branch remote khi bạn dọn tường minh (sau cửa sổ 24 giờ ở đoạn dưới). Phần tự dọn bên trong `wt new` giữ nguyên branch remote.
+
+Sweep, kể cả phần tự dọn bên trong `wt new`, không bao giờ gỡ worktree còn đang làm dở: worktree có thay đổi chưa commit hoặc file chưa track thì được giữ (một lần `git status` lỗi cũng tính là chưa sạch), và worktree chưa có commit nào được giữ trong 24 giờ đầu kể từ lúc tạo branch, vì branch rỗng trùng base nên trông như đã merge. Worktree đã merge và sạch vẫn được gỡ như cũ.
 
 Trên macOS, `wt rm` và `wt sweep` còn xoá thư mục Xcode DerivedData (`~/Library/Developer/Xcode/DerivedData/<App>-<hash>`) mà Xcode tạo cho workspace nằm trong worktree vừa xoá. Mỗi worktree của repo iOS có một thư mục như vậy, nặng vài GB, và Xcode không tự dọn. Thư mục của checkout chính hay worktree khác được giữ nguyên. Không có DerivedData thì lệnh bỏ qua bước này, và lỗi khi xoá chỉ in cảnh báo.
 

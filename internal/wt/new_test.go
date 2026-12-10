@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/gitx"
 )
@@ -432,7 +433,7 @@ func TestRunNew_HotfixDoesNotPush(t *testing.T) {
 }
 
 // Review Focus 5 (FR-B7.3): RunNew auto-sweeps the untouched worktree of task A
-// (an empty branch reads as merged) but must NOT delete A's remote branch.
+// (an empty branch reads as merged once older than freshWindow) but must NOT delete A's remote branch.
 func TestRunNew_AutoSweepKeepsRemoteBranch(t *testing.T) {
 	root, bare := pushRepo(t, true)
 	a, errb := realOpts(root)
@@ -443,6 +444,7 @@ func TestRunNew_AutoSweepKeepsRemoteBranch(t *testing.T) {
 	rec := &recRunner{inner: gitx.ExecRunner()}
 	b, errb := realOpts(root)
 	b.Slug, b.Runner, b.Another = "task-b", rec, true
+	b.Now = time.Now().Add(48 * time.Hour).Unix() // A's empty branch is past the freshWindow
 	if err := RunNew(b); err != nil {
 		t.Fatalf("RunNew B: %v\n%s", err, errb)
 	}
@@ -517,5 +519,43 @@ func TestRunNew_OnStartWarningDoesNotFail(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "plane said no") {
 		t.Fatalf("warning not printed: %q", errb.String())
+	}
+}
+
+// Measured incident: wt new from one agent swept another agent's just-created
+// worktree (no commits yet). A fresh commit-less worktree must survive it, as
+// must an older one that has uncommitted work.
+func TestRunNew_AutoSweepKeepsInProgressWorktrees(t *testing.T) {
+	root, _ := pushRepo(t, true)
+	for _, slug := range []string{"fresh", "dirty"} {
+		a, errb := realOpts(root)
+		a.Slug = slug
+		if err := RunNew(a); err != nil {
+			t.Fatalf("RunNew %s: %v\n%s", slug, err, errb)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".worktrees", "dirty", "wip.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, errb := realOpts(root)
+	b.Slug, b.Another = "other", true
+	b.Now = time.Now().Add(48 * time.Hour).Unix() // past the window: only the dirty one is protected by content
+	if err := RunNew(b); err != nil {
+		t.Fatalf("RunNew other: %v\n%s", err, errb)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "dirty", "wip.txt")); err != nil {
+		t.Fatalf("dirty worktree was swept: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "fresh")); err == nil {
+		t.Fatal("old clean commit-less worktree should be swept")
+	}
+	c, errb := realOpts(root)
+	c.Slug, c.Another = "third", true
+	c.Now = time.Now().Unix()
+	if err := RunNew(c); err != nil {
+		t.Fatalf("RunNew third: %v\n%s", err, errb)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "other")); err != nil {
+		t.Fatalf("fresh commit-less worktree was swept: %v", err)
 	}
 }

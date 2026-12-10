@@ -348,12 +348,12 @@ func commitless(status, reflog string, statusErr error) swStub {
 	root, wt, br := "/repo", "/repo/.worktrees/t", "namph/fix/t"
 	s := swStub{
 		out: map[string]string{
-			root + "|worktree list --porcelain":                         swList(wt),
-			wt + "|config --get wt.slug":                                "t",
-			wt + "|symbolic-ref --quiet --short HEAD":                   br,
-			wt + "|config --get wt.port":                                "3000",
-			wt + "|status --porcelain":                                  status,
-			root + "|reflog show --format=%ct " + br:                    reflog,
+			root + "|worktree list --porcelain":       swList(wt),
+			wt + "|config --get wt.slug":              "t",
+			wt + "|symbolic-ref --quiet --short HEAD": br,
+			wt + "|config --get wt.port":              "3000",
+			wt + "|status --porcelain":                status,
+			root + "|reflog show --format=%ct " + br:  reflog,
 		},
 		err: map[string]error{},
 	}
