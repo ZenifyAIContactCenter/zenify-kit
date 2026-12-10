@@ -514,3 +514,47 @@ func TestGroupViolations(t *testing.T) {
 		t.Errorf("first group = %+v", g[0])
 	}
 }
+
+// A python module whose include swallows a .ts or .go file must not own it:
+// the language's gates run per module, so the file would never be checked.
+func TestCheck_ModuleOwnsOnlyFilesOfItsLanguage(t *testing.T) {
+	files := baseFiles()
+	files["app/web/index.ts"] = "export {}"
+	files["app/tools/gen.go"] = "package main"
+	files["app/web/package-lock.json"] = "{}"
+	vs := runCheck(t, baseManifest(), files, fakeProvider{})
+	got := map[string]Violation{}
+	for _, v := range vs {
+		if v.Code == "wrong-language" {
+			got[v.Subject] = v
+		}
+		if v.Code == "unregistered" || v.Code == "overlap" {
+			t.Errorf("unexpected %s on %s", v.Code, v.Subject)
+		}
+	}
+	ts, ok := got["app/web/index.ts"]
+	if !ok || len(got) != 2 {
+		t.Fatalf("want wrong-language for the .ts and .go file, got %v", codes(vs))
+	}
+	if !strings.Contains(ts.Message, "app (python)") {
+		t.Errorf("message must name the python module: %q", ts.Message)
+	}
+	if !strings.Contains(ts.Fix, `narrow "include" of those modules in `+ManifestPath) || !strings.Contains(ts.Fix, "zenify module add app-typescript --include 'app/**/*.ts' --lang typescript --profile typescript-strict") {
+		t.Errorf("fix must narrow the python module and carry a runnable module add: %q", ts.Fix)
+	}
+}
+
+// A file with a module of its own language is owned by that module even when
+// a module of another language also matches it only by glob.
+func TestCheck_FileOwnedByMatchingLanguageModuleIsClean(t *testing.T) {
+	files := baseFiles()
+	files["app/web/index.ts"] = "export {}"
+	files["app/web/package-lock.json"] = "{}"
+	m := baseManifest()
+	m.Modules = append(m.Modules, Module{Name: "web", Include: []string{"app/web/**/*.ts"}, Lang: "typescript", Profile: "typescript-ratchet", Lockfile: "app/web/package-lock.json", Commands: map[string]string{"lint": "eslint ."}})
+	for _, v := range runCheck(t, m, files, fakeProvider{}) {
+		if v.Code == "wrong-language" || v.Code == "unregistered" {
+			t.Errorf("unexpected %s on %s", v.Code, v.Subject)
+		}
+	}
+}
