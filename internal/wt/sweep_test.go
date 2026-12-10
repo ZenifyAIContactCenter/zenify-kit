@@ -348,12 +348,12 @@ func commitless(status, reflog string, statusErr error) swStub {
 	root, wt, br := "/repo", "/repo/.worktrees/t", "namph/fix/t"
 	s := swStub{
 		out: map[string]string{
-			root + "|worktree list --porcelain":       swList(wt),
-			wt + "|config --get wt.slug":              "t",
-			wt + "|symbolic-ref --quiet --short HEAD": br,
-			wt + "|config --get wt.port":              "3000",
-			wt + "|status --porcelain":                status,
-			root + "|reflog show --format=%ct " + br:  reflog,
+			root + "|worktree list --porcelain":                         swList(wt),
+			wt + "|config --get wt.slug":                                "t",
+			wt + "|symbolic-ref --quiet --short HEAD":                   br,
+			wt + "|config --get wt.port":                                "3000",
+			wt + "|status --porcelain":                                  status,
+			root + "|reflog show --date=unix --format=%gd%x09%gs " + br: reflog,
 		},
 		err: map[string]error{},
 	}
@@ -372,9 +372,20 @@ func planOne(t *testing.T, s swStub, now int64) SweepItem {
 	return items[0]
 }
 
+// rl builds `git reflog show --date=unix --format=%gd%x09%gs` output, newest
+// entry first: pairs of (unix time, subject).
+func rl(entries ...any) string {
+	var b strings.Builder
+	for i := 0; i < len(entries); i += 2 {
+		b.WriteString("namph/fix/t@{" + strconv.FormatInt(entries[i].(int64), 10) + "}\t" + entries[i+1].(string) + "\n")
+	}
+	return b.String()
+}
+
 func TestSweepPlan_InProgressWorktreeIsKept(t *testing.T) {
 	const now = int64(1_800_000_000)
 	hour := int64(3600)
+	created := "branch: Created from origin/main"
 	for _, c := range []struct {
 		name      string
 		status    string
@@ -382,14 +393,16 @@ func TestSweepPlan_InProgressWorktreeIsKept(t *testing.T) {
 		reflog    string
 		remove    bool
 	}{
-		{"merged with commits and clean is swept", "", nil, "1799999000\n1799000000\n", true},
-		{"commit-less but dirty is kept", " M x.go", nil, "1799999000\n", false},
-		{"commit-less with untracked file is kept", "?? new.go", nil, "1700000000\n", false},
-		{"commit-less status failure is kept", "", errors.New("index.lock"), "1700000000\n", false},
-		{"commit-less clean and fresh is kept", "", nil, strconv.FormatInt(now-hour, 10) + "\n", false},
-		{"commit-less clean and old is swept", "", nil, strconv.FormatInt(now-25*hour, 10) + "\n", true},
-		{"merged with commits is swept even if just created", "", nil, strconv.FormatInt(now-hour, 10) + "\n" + strconv.FormatInt(now-2*hour, 10) + "\n", true},
+		{"merged with commits and clean is swept", "", nil, rl(now-hour, "commit: x", now-3*24*hour, created), true},
+		{"commit-less but dirty is kept", " M x.go", nil, rl(now-hour, created), false},
+		{"commit-less with untracked file is kept", "?? new.go", nil, rl(now-100*hour, created), false},
+		{"commit-less status failure is kept", "", errors.New("index.lock"), rl(now-100*hour, created), false},
+		{"commit-less clean and fresh is kept", "", nil, rl(now-hour, created), false},
+		{"commit-less clean and old is swept", "", nil, rl(now-25*hour, created), true},
+		{"fast-forwarded onto a newer base is still commit-less", "", nil, rl(now-hour, "merge origin/main: Fast-forward", now-2*hour, created), false},
+		{"commit just made then merged is swept even if just created", "", nil, rl(now-hour, "commit: x", now-2*hour, created), true},
 		{"expired reflog proves no age and is swept", "", nil, "", true},
+		{"unreadable reflog is kept", "", nil, "garbage\n", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			it := planOne(t, commitless(c.status, c.reflog, c.statusErr), now)

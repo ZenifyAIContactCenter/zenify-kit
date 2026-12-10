@@ -526,7 +526,14 @@ func TestRunNew_OnStartWarningDoesNotFail(t *testing.T) {
 // worktree (no commits yet). A fresh commit-less worktree must survive it, as
 // must an older one that has uncommitted work.
 func TestRunNew_AutoSweepKeepsInProgressWorktrees(t *testing.T) {
+	// The base commit is years old: a branch cut from it is still new, so its age
+	// must come from the reflog entry, not from the commit date.
+	t.Setenv("GIT_COMMITTER_DATE", "2001-01-01T00:00:00Z")
+	t.Setenv("GIT_AUTHOR_DATE", "2001-01-01T00:00:00Z")
 	root, _ := pushRepo(t, true)
+	if err := os.Unsetenv("GIT_COMMITTER_DATE"); err != nil {
+		t.Fatal(err)
+	}
 	for _, slug := range []string{"fresh", "dirty"} {
 		a, errb := realOpts(root)
 		a.Slug = slug

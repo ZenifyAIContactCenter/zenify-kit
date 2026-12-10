@@ -145,25 +145,45 @@ func cfgStatusDirty(r gitx.Runner, worktreePath string) bool {
 // a task in progress rather than a finished one.
 const freshWindow = 24 * time.Hour
 
-// freshCommitless reports whether branch has no commit of its own (its reflog
-// holds only the creation entry) and was created less than freshWindow before
-// now. An empty reflog (expired, or branch from a clone) proves nothing about
-// age, so it is not fresh; a failing git call is, so an unknown age keeps the
+// freshCommitless reports whether branch was created less than freshWindow
+// before now and has no work of its own: no reflog entry records a commit,
+// cherry-pick, rebase, revert or am. Other entries (a fast-forward onto a
+// newer base) leave the branch equal to base, so it is still commit-less. The
+// creation time is the timestamp of the oldest reflog entry (%gd with
+// --date=unix), not the commit date (%ct), which is the age of the base. An
+// empty reflog (expired) proves nothing about age, so it is not fresh; a
+// failing git call or an unreadable entry is, so an unknown age keeps the
 // worktree.
 func freshCommitless(r gitx.Runner, repoRoot, branch string, now int64) bool {
-	out, err := r.Run(repoRoot, "reflog", "show", "--format=%ct", branch)
+	out, err := r.Run(repoRoot, "reflog", "show", "--date=unix", "--format=%gd%x09%gs", branch)
 	if err != nil {
 		return true
 	}
-	lines := strings.Fields(string(out))
-	if len(lines) != 1 {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) == 1 && lines[0] == "" {
 		return false
 	}
-	created, err := strconv.ParseInt(lines[0], 10, 64)
+	oldest, _, _ := strings.Cut(lines[len(lines)-1], "\t")
+	i := strings.LastIndex(oldest, "@{")
+	if i < 0 || !strings.HasSuffix(oldest, "}") {
+		return true
+	}
+	created, err := strconv.ParseInt(oldest[i+2:len(oldest)-1], 10, 64)
 	if err != nil {
 		return true
 	}
-	return now-created < int64(freshWindow/time.Second)
+	if now-created >= int64(freshWindow/time.Second) {
+		return false
+	}
+	for _, l := range lines {
+		_, subject, _ := strings.Cut(l, "\t")
+		for _, p := range []string{"commit", "cherry-pick", "rebase", "revert", "am"} {
+			if strings.HasPrefix(subject, p) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // SweepOptions drives RunSweep. Stdout carries the per-task report (sweep is a
