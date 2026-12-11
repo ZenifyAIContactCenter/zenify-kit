@@ -71,7 +71,17 @@ Phiên chạy không có ai bấm duyệt (`bypassPermissions`), nên giới h�
 
 ## Sandbox trên Linux
 
-Trên macOS, và trên Linux dựng được sandbox, phiên chạy trong sandbox của Claude Code (chỉ ghi được vào các thư mục ở trên). Linux chỉ bật sandbox khi có `bwrap` và `socat` và hệ thống cho phép user namespace. Ubuntu 24+ mặc định chặn user namespace (`kernel.apparmor_restrict_unprivileged_userns=1`). Khi không dựng được, phiên chạy không sandbox và `zenify agent status` ghi `sandbox: off` kèm lý do. Lúc đó bạn vẫn được bảo vệ bởi deny list và hook `zenify agent guard` chặn ghi ngoài phạm vi, nhưng không có lớp cô lập ở mức hệ điều hành, nên chỉ đăng ký máy mà bạn chấp nhận mức đó. Hook guard với lệnh Bash chỉ là lưới chặn sai sót và lệnh tiêm ngây thơ, không phải ranh giới bảo mật: lệnh nào nó không phân giải chắc chắn được (`eval`, `bash -c` có biến, script chưa tồn tại, đích `git push` chứa biến hay glob, `git -c`/`GIT_DIR` với lệnh ghi, `gh api` tới `/merge` hay `/git/refs`, ghi vào hooks/config của git) đều bị chặn, và thông báo bảo phiên chạy lệnh dạng đơn giản từ trong worktree; `git push` luôn phải ghi rõ `origin <nhánh của job>`.
+Trên macOS, và trên Linux dựng được sandbox, phiên chạy trong sandbox của Claude Code (chỉ ghi được vào các thư mục ở trên). Linux chỉ bật sandbox khi có `bwrap` và `socat` và hệ thống cho phép user namespace. Ubuntu 24+ mặc định chặn user namespace (`kernel.apparmor_restrict_unprivileged_userns=1`). Khi không dựng được, phiên chạy không sandbox và `zenify agent status` ghi `sandbox: off` kèm lý do. Lúc đó bạn vẫn được bảo vệ bởi deny list và hook `zenify agent guard` chặn ghi ngoài phạm vi, nhưng không có lớp cô lập ở mức hệ điều hành, nên chỉ đăng ký máy mà bạn chấp nhận mức đó.
+
+## Giới hạn của hook guard
+
+Hook guard với lệnh Bash là lưới chặn sai sót và lệnh tiêm ngây thơ, không phải ranh giới bảo mật.
+
+- Nó đọc câu lệnh trước khi chạy và chặn những dạng nó nhận ra: `eval`, `bash -c` có biến, đích `git push` chứa biến hay glob, `git -c`/`GIT_DIR` với lệnh ghi, `gh api` tới `/merge` hay `/git/refs`, ghi vào hooks/config của git. Thông báo bảo phiên chạy lệnh dạng đơn giản từ trong worktree; `git push` luôn phải ghi rõ `origin <nhánh của job>`.
+- Một lệnh cố tình viết vòng vẫn lọt được: tên lệnh nằm trong biến (`G=git; $G ...`), `xargs git`, `cd` trong pipeline làm guard đoán sai thư mục, lệnh git cấp thấp (`read-tree`, `update-index`) trỏ vào checkout chính, `gh alias` hay `gh api graphql` để merge, script không có shebang.
+- Push lên `staging`/`main` vẫn an toàn dù guard bị lách: ruleset GitHub của các repo bắt buộc PR và không cho ai bypass.
+- Sửa checkout chính: sandbox (macOS, Linux có user namespace) chặn chắc chắn vì checkout chính nằm ngoài vùng được ghi; Linux không sandbox thì chỉ có guard.
+- Merge một PR đã xanh qua đường guard không nhận ra: không lớp nào trên máy chặn chắc chắn, vì phiên cần mạng tới GitHub để push. Lớp chặn là ruleset của repo (check `Zenie Review`, CI bắt buộc).
 
 ## Xem thêm
 
