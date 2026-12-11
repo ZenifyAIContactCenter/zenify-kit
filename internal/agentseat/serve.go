@@ -77,9 +77,11 @@ type Runner interface {
 
 // RunInfo is runs/<run_id>/run.json: what `agent guard` and a followup need to know of a run.
 type RunInfo struct {
-	RunID        string   `json:"run_id"`
-	Worktree     string   `json:"worktree"`
-	GitCommonDir string   `json:"git_common_dir"`
+	RunID        string `json:"run_id"`
+	Worktree     string `json:"worktree"`
+	GitCommonDir string `json:"git_common_dir"`
+	// MainCheckout is the repo's own checkout: the guard keeps Bash away from it.
+	MainCheckout string   `json:"main_checkout,omitempty"`
 	Out          string   `json:"out"`
 	Tmux         string   `json:"tmux"`
 	Allowed      []string `json:"allowed"`

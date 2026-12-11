@@ -149,3 +149,29 @@ func TestSandboxAvailable(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionSettingsGuardsBash(t *testing.T) {
+	b, _ := SessionSettings(baseOpts())
+	pre := decode(t, b)["hooks"].(map[string]any)["PreToolUse"].([]any)
+	g := pre[1].(map[string]any)
+	if g["matcher"] != "Bash" {
+		t.Fatalf("matcher %v", g["matcher"])
+	}
+	if cmd := g["hooks"].([]any)[0].(map[string]any)["command"]; cmd != "/usr/local/bin/zenify agent guard --run run-1" {
+		t.Fatalf("guard cmd %v", cmd)
+	}
+}
+
+func TestSessionSettingsAwaitDirOverridesHome(t *testing.T) {
+	o := baseOpts()
+	o.AwaitDir = "/zh/await"
+	b, _ := SessionSettings(o)
+	fs := decode(t, b)["sandbox"].(map[string]any)["filesystem"].(map[string]any)["allowWrite"].([]any)
+	got := map[any]bool{}
+	for _, p := range fs {
+		got[p] = true
+	}
+	if !got["/zh/await"] || got["/home/u/.zenify/await"] {
+		t.Fatalf("allowWrite %v", fs)
+	}
+}

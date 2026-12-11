@@ -334,3 +334,24 @@ func TestAgentInstallAndStopRunServiceCommands(t *testing.T) {
 		t.Fatal("an unsupported OS must be refused")
 	}
 }
+
+func TestAgentGuardBashBlocksPushToMain(t *testing.T) {
+	home := agentHomeFor(t)
+	wt := t.TempDir()
+	if err := agentseat.SaveRun(home, agentseat.RunInfo{RunID: "r1", Worktree: wt, MainCheckout: "/nowhere/main", Allowed: []string{wt}}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(command string) error {
+		c := newAgentCmd()
+		b, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": wt, "tool_input": map[string]any{"command": command}})
+		c.SetIn(strings.NewReader(string(b)))
+		_, _, err := execCmd(c, "guard", "--run", "r1")
+		return err
+	}
+	if err := run("git push origin HEAD"); err != nil {
+		t.Fatalf("push of the job branch blocked: %v", err)
+	}
+	if err := run("git push origin HEAD:main"); exitcode.Code(err) != 2 {
+		t.Fatalf("push to main must exit 2: %v", err)
+	}
+}

@@ -349,17 +349,14 @@ func newAgentCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var allowed []string
 			ri, ok, err := agentseat.LoadRun(home, guardRun)
 			switch {
 			case err != nil:
 				return exitcode.New(exitcode.BadArgs, fmt.Errorf("zenify guard: %v; write is blocked", err))
 			case !ok:
 				return exitcode.New(exitcode.BadArgs, fmt.Errorf("zenify guard: no record of run %s; write is blocked", guardRun))
-			default:
-				allowed = ri.Allowed
 			}
-			if msg, block := agentseat.Guard(cmd.InOrStdin(), allowed); block {
+			if msg, block := agentseat.GuardRun(cmd.InOrStdin(), ri); block {
 				// Exit 2 is what makes Claude Code refuse the tool call and show this message to the model.
 				return exitcode.New(exitcode.BadArgs, errors.New(msg))
 			}

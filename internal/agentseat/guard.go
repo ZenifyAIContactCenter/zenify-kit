@@ -14,16 +14,28 @@ type guardInput struct {
 	ToolInput struct {
 		FilePath     string `json:"file_path"`
 		NotebookPath string `json:"notebook_path"`
+		Command      string `json:"command"`
 	} `json:"tool_input"`
 }
 
 // Guard reads a PreToolUse hook payload and blocks edits whose target (symlinks resolved)
 // is outside every allowed directory. A payload without a path is allowed; an unreadable one is blocked.
 func Guard(in io.Reader, allowed []string) (blockMsg string, block bool) {
+	return GuardRun(in, RunInfo{Allowed: allowed})
+}
+
+// GuardRun is Guard for a whole run: file tools are checked against ri.Allowed (and never reach the
+// git-common-dir's hooks/ or config), Bash commands against the worktree, the main checkout and the
+// protected branches (see bashGuard).
+func GuardRun(in io.Reader, ri RunInfo) (blockMsg string, block bool) {
 	var p guardInput
 	if err := json.NewDecoder(in).Decode(&p); err != nil {
 		return "zenify guard: unreadable hook input, blocking the write", true
 	}
+	if p.ToolName == "Bash" {
+		return bashGuard(p.ToolInput.Command, p.Cwd, ri)
+	}
+	allowed := ri.Allowed
 	target := p.ToolInput.FilePath
 	if target == "" {
 		target = p.ToolInput.NotebookPath
@@ -35,6 +47,12 @@ func Guard(in io.Reader, allowed []string) (blockMsg string, block bool) {
 		target = filepath.Join(p.Cwd, target)
 	}
 	real := resolveReal(target)
+	if ri.GitCommonDir != "" {
+		common := resolveReal(ri.GitCommonDir)
+		if within(filepath.Join(common, "hooks"), real) || real == filepath.Join(common, "config") {
+			return "zenify guard: " + target + " is a git hook or config of the repository; write is blocked", true
+		}
+	}
 	for _, a := range allowed {
 		if a != "" && within(resolveReal(a), real) {
 			return "", false

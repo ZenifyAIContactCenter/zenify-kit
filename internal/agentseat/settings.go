@@ -13,10 +13,12 @@ type SettingsOptions struct {
 	GitCommonDir string
 	OutDir       string
 	Home         string
-	ExtraWrite   []string
-	RunID        string
-	Exe          string // path of the zenify binary used in hook commands
-	Sandbox      bool
+	// AwaitDir is where `zenify await` writes; empty means <Home>/.zenify/await.
+	AwaitDir   string
+	ExtraWrite []string
+	RunID      string
+	Exe        string // path of the zenify binary used in hook commands
+	Sandbox    bool
 }
 
 // denyRules are blocked in every permission mode. No Edit(/**) / Write(/**) deny:
@@ -45,7 +47,11 @@ type hookGroup struct {
 func SessionSettings(o SettingsOptions) ([]byte, error) {
 	sandbox := map[string]any{"enabled": false}
 	if o.Sandbox {
-		allow := []string{o.Worktree, o.GitCommonDir, o.OutDir, filepath.Join(o.Home, ".zenify", "await")}
+		await := o.AwaitDir
+		if await == "" {
+			await = filepath.Join(o.Home, ".zenify", "await")
+		}
+		allow := []string{o.Worktree, o.GitCommonDir, o.OutDir, await}
 		allow = append(allow, o.ExtraWrite...)
 		// Setting names: https://code.claude.com/docs/en/settings-reference (sandbox.failIfUnavailable,
 		// sandbox.allowUnsandboxedCommands: "When it's false, Claude Code ignores [dangerouslyDisableSandbox]"),
@@ -61,10 +67,16 @@ func SessionSettings(o SettingsOptions) ([]byte, error) {
 		"sandbox":     sandbox,
 		"permissions": map[string]any{"deny": denyRules},
 		"hooks": map[string]any{
-			"PreToolUse": []hookGroup{{
-				Matcher: "Edit|Write|MultiEdit|NotebookEdit",
-				Hooks:   []hookCmd{{Type: "command", Command: hookCommand(o.Exe, "guard", o.RunID)}},
-			}},
+			"PreToolUse": []hookGroup{
+				{
+					Matcher: "Edit|Write|MultiEdit|NotebookEdit",
+					Hooks:   []hookCmd{{Type: "command", Command: hookCommand(o.Exe, "guard", o.RunID)}},
+				},
+				{
+					Matcher: "Bash",
+					Hooks:   []hookCmd{{Type: "command", Command: hookCommand(o.Exe, "guard", o.RunID)}},
+				},
+			},
 			"Stop": []hookGroup{{
 				Hooks: []hookCmd{{Type: "command", Command: hookCommand(o.Exe, "report", o.RunID)}},
 			}},
