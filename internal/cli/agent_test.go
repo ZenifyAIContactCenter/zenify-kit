@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -264,5 +265,72 @@ func TestAgentServeWiresWorkspaceOverlayAndRunner(t *testing.T) {
 	}
 	if _, err := got.RepoPath("nope"); err == nil {
 		t.Fatal("an unknown repo must be an error")
+	}
+}
+
+func TestAgentGuardExitsTwoOutsideTheWorktree(t *testing.T) {
+	home := agentHomeFor(t)
+	wt := t.TempDir()
+	if err := agentseat.SaveRun(home, agentseat.RunInfo{RunID: "r1", Allowed: []string{wt}}); err != nil {
+		t.Fatal(err)
+	}
+	in := func(path string) *strings.Reader {
+		return strings.NewReader(`{"tool_name":"Write","cwd":"` + wt + `","tool_input":{"file_path":"` + path + `"}}`)
+	}
+	ok := newAgentCmd()
+	ok.SetIn(in(filepath.Join(wt, "a.txt")))
+	if _, _, err := execCmd(ok, "guard", "--run", "r1"); err != nil {
+		t.Fatalf("write inside the worktree blocked: %v", err)
+	}
+	bad := newAgentCmd()
+	bad.SetIn(in("/etc/passwd"))
+	_, _, err := execCmd(bad, "guard", "--run", "r1")
+	if err == nil || exitcode.Code(err) != 2 || !strings.Contains(err.Error(), "/etc/passwd") {
+		t.Fatalf("err = %v code=%d", err, exitcode.Code(err))
+	}
+	unknown := newAgentCmd()
+	unknown.SetIn(in(filepath.Join(wt, "a.txt")))
+	if _, _, err := execCmd(unknown, "guard", "--run", "nope"); exitcode.Code(err) != 2 {
+		t.Fatalf("an unknown run must block: %v", err)
+	}
+	traversal := newAgentCmd()
+	traversal.SetIn(in(filepath.Join(wt, "a.txt")))
+	if _, _, err := execCmd(traversal, "guard", "--run", "../x"); exitcode.Code(err) != 2 {
+		t.Fatalf("a run id with a slash must block: %v", err)
+	}
+}
+
+func TestAgentInstallAndStopRunServiceCommands(t *testing.T) {
+	home := agentHomeFor(t)
+	var ran [][]string
+	savedExec, savedOS, savedExe, savedUID := agentExec, agentGOOS, agentExe, agentUID
+	agentExec = func(argv []string, _ io.Writer) error { ran = append(ran, argv); return nil }
+	agentGOOS, agentUID = "linux", func() int { return 501 }
+	agentExe = func() (string, error) { return "/opt/zenify", nil }
+	t.Cleanup(func() { agentExec, agentGOOS, agentExe, agentUID = savedExec, savedOS, savedExe, savedUID })
+	if _, _, err := execCmd(newAgentCmd(), "install"); err != nil {
+		t.Fatal(err)
+	}
+	unit := filepath.Join(home, ".config", "systemd", "user", "zenify-agent.service")
+	b, err := os.ReadFile(unit)
+	if err != nil || !strings.Contains(string(b), "ExecStart=/opt/zenify agent serve") {
+		t.Fatalf("unit = %q %v", b, err)
+	}
+	if len(ran) != 2 || strings.Join(ran[1], " ") != "systemctl --user enable --now zenify-agent" {
+		t.Fatalf("install ran %v", ran)
+	}
+	ran = nil
+	if _, _, err := execCmd(newAgentCmd(), "stop"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ran) != 1 || strings.Join(ran[0], " ") != "systemctl --user disable --now zenify-agent" {
+		t.Fatalf("stop ran %v", ran)
+	}
+	if _, err := os.Stat(unit); err == nil {
+		t.Fatal("stop left the unit file")
+	}
+	agentGOOS = "windows"
+	if _, _, err := execCmd(newAgentCmd(), "install"); err == nil {
+		t.Fatal("an unsupported OS must be refused")
 	}
 }

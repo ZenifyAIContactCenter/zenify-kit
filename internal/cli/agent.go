@@ -32,13 +32,18 @@ var (
 	reportHead = agentseat.ExecHead
 )
 
-// runServe is the serve loop `agent serve` starts; a test swaps it.
-var runServe = func(ctx context.Context, cfg agentseat.Config) error { return agentseat.NewDaemon(cfg).Serve(ctx) }
-
-// agentExe and agentGOOS are the binary path and OS the daemon reports; a test swaps them.
+// The side effects `agent serve|install|stop` run; a test swaps them.
 var (
+	runServe  = func(ctx context.Context, cfg agentseat.Config) error { return agentseat.NewDaemon(cfg).Serve(ctx) }
 	agentExe  = os.Executable
 	agentGOOS = runtime.GOOS
+	agentUID  = os.Getuid
+	// agentExec runs one service-manager command line, writing its output to w.
+	agentExec = func(argv []string, w io.Writer) error {
+		c := exec.Command(argv[0], argv[1:]...) //nolint:gosec // G204 -- argv comes from agentseat.InstallCmds/StopCmds
+		c.Stdout, c.Stderr = w, w
+		return c.Run()
+	}
 )
 
 // agentCallTimeout bounds the short seat_* calls (job_wait uses its own).
@@ -332,7 +337,94 @@ func newAgentCmd() *cobra.Command {
 	}
 	serve.Flags().StringVar(&workspaceFlag, "workspace", "", "workspace root (default: the one `zenify up` last applied)")
 
-	cmd.AddCommand(register, unregister, report, serve,
+	var guardRun string
+	guard := &cobra.Command{
+		Use:           "guard",
+		Short:         "Hook PreToolUse của phiên: chặn ghi file ngoài worktree của job", //znf:allow-lang
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := homeOf()
+			if err != nil {
+				return err
+			}
+			var allowed []string
+			ri, ok, err := agentseat.LoadRun(home, guardRun)
+			switch {
+			case err != nil:
+				return exitcode.New(exitcode.BadArgs, fmt.Errorf("zenify guard: %v; write is blocked", err))
+			case !ok:
+				return exitcode.New(exitcode.BadArgs, fmt.Errorf("zenify guard: no record of run %s; write is blocked", guardRun))
+			default:
+				allowed = ri.Allowed
+			}
+			if msg, block := agentseat.Guard(cmd.InOrStdin(), allowed); block {
+				// Exit 2 is what makes Claude Code refuse the tool call and show this message to the model.
+				return exitcode.New(exitcode.BadArgs, errors.New(msg))
+			}
+			return nil
+		},
+	}
+	guard.Flags().StringVar(&guardRun, "run", "", "run_id of the job this session works on")
+	_ = guard.MarkFlagRequired("run")
+
+	service := func(use, short string, install bool) *cobra.Command {
+		return &cobra.Command{
+			Use:           use,
+			Short:         short,
+			Args:          cobra.NoArgs,
+			SilenceUsage:  true,
+			SilenceErrors: true,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				home, err := homeOf()
+				if err != nil {
+					return err
+				}
+				exe, err := agentExe()
+				if err != nil {
+					return fmt.Errorf("own path: %w", err)
+				}
+				path, body := agentseat.UnitFile(agentGOOS, exe, home)
+				if path == "" {
+					return exitcode.New(exitcode.BadArgs, fmt.Errorf("no user service for %s", agentGOOS))
+				}
+				w := cmd.OutOrStdout()
+				if install {
+					if _, ok, err := agentseat.Load(home); err == nil && !ok {
+						_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "note: this machine is not registered yet; the service will wait until you run `zenify agent register`")
+					}
+					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // G301 -- the user's own service directory
+						return err
+					}
+					if err := os.WriteFile(path, body, 0o644); err != nil { //nolint:gosec // G306 -- a unit file holds no secret
+						return err
+					}
+					for _, argv := range agentseat.InstallCmds(agentGOOS, path, agentUID()) {
+						if err := agentExec(argv, w); err != nil {
+							return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+						}
+					}
+					_, _ = fmt.Fprintf(w, "installed %s; `zenify agent status` shows the daemon\n", path)
+					return nil
+				}
+				for _, argv := range agentseat.StopCmds(agentGOOS, path, agentUID()) {
+					if err := agentExec(argv, w); err != nil {
+						return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+					}
+				}
+				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+				_, _ = fmt.Fprintln(w, "stopped and removed the service")
+				return nil
+			},
+		}
+	}
+
+	cmd.AddCommand(register, unregister, report, serve, guard,
+		service("install", "Cài daemon thành service của user và chạy ngay", true),                                             //znf:allow-lang
+		service("stop", "Dừng và gỡ service của daemon", false),                                                                //znf:allow-lang
 		pauseResume("pause", "Tạm dừng nhận job, không gỡ đăng ký", true, "paused: zenie will not hand this machine new jobs"), //znf:allow-lang
 		pauseResume("resume", "Nhận job trở lại sau khi pause", false, "resumed"),                                              //znf:allow-lang
 		status)
