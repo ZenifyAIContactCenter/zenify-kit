@@ -71,7 +71,7 @@ Phiên chạy không có ai bấm duyệt (`bypassPermissions`), nên giới h�
 
 ## Sandbox trên Linux
 
-Trên macOS, và trên Linux dựng được sandbox, phiên chạy trong sandbox của Claude Code (chỉ ghi được vào các thư mục ở trên). Linux chỉ bật sandbox khi có `bwrap` và `socat` và hệ thống cho phép user namespace. Ubuntu 24+ mặc định chặn user namespace (`kernel.apparmor_restrict_unprivileged_userns=1`). Khi không dựng được, phiên chạy không sandbox và `zenify agent status` ghi `sandbox: off` kèm lý do. Lúc đó bạn vẫn được bảo vệ bởi deny list và hook `zenify agent guard` chặn ghi ngoài phạm vi, nhưng không có lớp cô lập ở mức hệ điều hành, nên chỉ đăng ký máy mà bạn chấp nhận mức đó.
+Trên macOS, và trên Linux dựng được sandbox, phiên chạy trong sandbox của Claude Code (chỉ ghi được vào các thư mục ở trên). Linux chỉ bật sandbox khi có `bwrap` và `socat` và hệ thống cho phép user namespace. Ubuntu 24+ mặc định chặn user namespace (`kernel.apparmor_restrict_unprivileged_userns=1`). Khi không dựng được, phiên chạy không sandbox và `zenify agent status` ghi `sandbox: off` kèm lý do. Lúc đó bạn vẫn được bảo vệ bởi deny list và hook `zenify agent guard` chặn ghi ngoài phạm vi, nhưng không có lớp cô lập ở mức hệ điều hành, nên chỉ đăng ký máy mà bạn chấp nhận mức đó. Hook guard với lệnh Bash chỉ là lưới chặn sai sót và lệnh tiêm ngây thơ, không phải ranh giới bảo mật: lệnh nào nó không phân giải chắc chắn được (`eval`, `bash -c` có biến, script chưa tồn tại, đích `git push` chứa biến hay glob, `git -c`/`GIT_DIR` với lệnh ghi, `gh api` tới `/merge` hay `/git/refs`, ghi vào hooks/config của git) đều bị chặn, và thông báo bảo phiên chạy lệnh dạng đơn giản từ trong worktree; `git push` luôn phải ghi rõ `origin <nhánh của job>`.
 
 ## Xem thêm
 

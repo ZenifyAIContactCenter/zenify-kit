@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -49,7 +50,7 @@ func GuardRun(in io.Reader, ri RunInfo) (blockMsg string, block bool) {
 	real := resolveReal(target)
 	if ri.GitCommonDir != "" {
 		common := resolveReal(ri.GitCommonDir)
-		if within(filepath.Join(common, "hooks"), real) || real == filepath.Join(common, "config") {
+		if within(filepath.Join(common, "hooks"), real) || samePath(real, filepath.Join(common, "config")) {
 			return "zenify guard: " + target + " is a git hook or config of the repository; write is blocked", true
 		}
 	}
@@ -90,7 +91,20 @@ func resolveReal(p string) string {
 	}
 }
 
+// foldCase makes path comparison case-insensitive: the default file systems of macOS are.
+var foldCase = runtime.GOOS == "darwin"
+
+func samePath(a, b string) bool {
+	if foldCase {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 func within(root, p string) bool {
+	if foldCase {
+		root, p = strings.ToLower(root), strings.ToLower(p)
+	}
 	rel, err := filepath.Rel(root, p)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
