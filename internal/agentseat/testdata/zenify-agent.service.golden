@@ -6,6 +6,7 @@ After=network-online.target
 ExecStart=/usr/local/bin/zenify agent serve
 Restart=on-failure
 RestartSec=5
+KillMode=process
 
 [Install]
 WantedBy=default.target

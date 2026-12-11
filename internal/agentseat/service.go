@@ -23,7 +23,9 @@ func UnitFile(goos, exe, home string) (path string, body []byte) {
 		}
 		return filepath.Join(home, ".config", "systemd", "user", systemdUnit+".service"),
 			[]byte("[Unit]\nDescription=Zenify personal agent seat\nAfter=network-online.target\n\n" +
-				"[Service]\nExecStart=" + exec + " agent serve\nRestart=on-failure\nRestartSec=5\n\n" +
+				"[Service]\nExecStart=" + exec + " agent serve\nRestart=on-failure\nRestartSec=5\n" +
+				// The job sessions live in tmux: a restart of the daemon must not take them down; serve recovers them.
+				"KillMode=process\n\n" +
 				"[Install]\nWantedBy=default.target\n")
 	case "darwin":
 		logPath := filepath.Join(home, ".zenify", "agent.log")
@@ -72,6 +74,15 @@ func InstallCmds(goos, path string, uid int) [][]string {
 		}
 	case "darwin":
 		return [][]string{{"launchctl", "bootstrap", "gui/" + strconv.Itoa(uid), path}}
+	}
+	return nil
+}
+
+// PreInstallCmds are command lines to run before InstallCmds whose failure is ignored: launchd refuses to
+// bootstrap a label that is already loaded, so it is booted out first ("not loaded" is the normal answer).
+func PreInstallCmds(goos, path string, uid int) [][]string {
+	if goos == "darwin" {
+		return [][]string{{"launchctl", "bootout", "gui/" + strconv.Itoa(uid), path}}
 	}
 	return nil
 }

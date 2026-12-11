@@ -1,6 +1,7 @@
 package agentseat
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,5 +119,37 @@ func TestAddWorktreeAgainstRealGit(t *testing.T) {
 	cd, err := d.cfg.Git.Run(wt1, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil || !strings.HasSuffix(strings.TrimSpace(string(cd)), "/repo/.git") {
 		t.Errorf("common dir = %q %v", cd, err)
+	}
+}
+
+// A HOME with a space and a `$` must not split or expand the script path the session runs.
+func TestStartSurvivesAScriptPathWithSpacesAndDollar(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my home $X")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0o755); err != nil { //nolint:gosec // test script
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	prompt := filepath.Join(dir, "prompt.txt")
+	if err := os.WriteFile(prompt, []byte("p"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := TmuxRunner{Run: func(a ...string) ([]byte, error) {
+		// tmux hands a single shell-command argument to `sh -c`.
+		out, err := exec.Command("sh", "-c", a[len(a)-1]).CombinedOutput() //nolint:gosec // test
+		if err != nil {
+			err = fmt.Errorf("%w: %s", err, out)
+		}
+		return out, err
+	}}
+	if _, err := r.Start(LaunchSpec{Name: "zenie-r1", Dir: dir, PromptFile: prompt, ScriptPath: filepath.Join(dir, "run.sh")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the script did not run: %v", err)
 	}
 }

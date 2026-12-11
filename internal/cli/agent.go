@@ -253,6 +253,16 @@ func newAgentCmd() *cobra.Command {
 			if hook.Cwd == "" {
 				hook.Cwd, _ = os.Getwd()
 			}
+			// The session runs at the workspace root; the job's repo state is the run's worktree.
+			if home, err := userHomeDir(); err == nil {
+				if ri, ok, _ := agentseat.LoadRun(home, runID); ok && ri.Worktree != "" {
+					hook.Cwd = ri.Worktree
+				}
+			}
+			var headBefore string
+			if b, err := os.ReadFile(filepath.Join(out, "head-before.txt")); err == nil { //nolint:gosec // G304 -- the run's own out dir
+				headBefore = strings.TrimSpace(string(b))
+			}
 			var from int64
 			if b, err := os.ReadFile(filepath.Join(out, "transcript-from")); err == nil { //nolint:gosec // G304 -- the run's own out dir
 				from, _ = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
@@ -263,7 +273,7 @@ func newAgentCmd() *cobra.Command {
 			}
 			rep, err := agentseat.BuildReport(agentseat.ReportInput{
 				RunID: runID, SessionID: hook.SessionID, TranscriptPath: hook.TranscriptPath, TranscriptFrom: from,
-				Cwd: hook.Cwd, OutDir: out, AwaitDir: awaitDir(), KitVersion: version.Current(), Secrets: secrets,
+				Cwd: hook.Cwd, HeadBefore: headBefore, OutDir: out, AwaitDir: awaitDir(), KitVersion: version.Current(), Secrets: secrets,
 				PR: reportPR, Head: reportHead,
 			})
 			if err != nil {
@@ -271,6 +281,9 @@ func newAgentCmd() *cobra.Command {
 			}
 			if err := agentseat.WriteReport(out, rep); err != nil {
 				return err
+			}
+			if h, err := reportHead(hook.Cwd); err == nil && strings.TrimSpace(h) != "" {
+				_ = os.WriteFile(filepath.Join(out, "head-before.txt"), []byte(strings.TrimSpace(h)+"\n"), 0o600)
 			}
 			// The next turn's report counts tokens and the seat limit from here on.
 			if fi, err := os.Stat(hook.TranscriptPath); err == nil && hook.TranscriptPath != "" {
@@ -397,6 +410,9 @@ func newAgentCmd() *cobra.Command {
 					if err := os.WriteFile(path, body, 0o644); err != nil { //nolint:gosec // G306 -- a unit file holds no secret
 						return err
 					}
+					for _, argv := range agentseat.PreInstallCmds(agentGOOS, path, agentUID()) {
+						_ = agentExec(argv, io.Discard) // "not loaded" is the normal answer
+					}
 					for _, argv := range agentseat.InstallCmds(agentGOOS, path, agentUID()) {
 						if err := agentExec(argv, w); err != nil {
 							return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
@@ -405,13 +421,21 @@ func newAgentCmd() *cobra.Command {
 					_, _ = fmt.Fprintf(w, "installed %s; `zenify agent status` shows the daemon\n", path)
 					return nil
 				}
+				// The unit file goes even when the manager refuses to stop it (launchd: "not loaded"), so a stopped seat never comes back at login.
+				var stopErr error
 				for _, argv := range agentseat.StopCmds(agentGOOS, path, agentUID()) {
-					if err := agentExec(argv, w); err != nil {
-						return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+					if err := agentExec(argv, w); err != nil && stopErr == nil {
+						stopErr = fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
 					}
 				}
 				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 					return err
+				}
+				if stopErr != nil {
+					if agentGOOS != "darwin" {
+						return stopErr
+					}
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: %v (continuing: the plist is removed)\n", stopErr)
 				}
 				_, _ = fmt.Fprintln(w, "stopped and removed the service")
 				return nil
@@ -429,6 +453,9 @@ func newAgentCmd() *cobra.Command {
 	cmd.PersistentFlags().StringVar(&overlayPath, "overlay", "", brokerOverlayUsage)
 	return cmd
 }
+
+// staleAfter: an idle job_wait holds 840 s, so the state file is rewritten at least every 14 minutes.
+const staleAfter = 16 * time.Minute
 
 func printAgentState(w io.Writer, s agentseat.State, now time.Time) {
 	if s.Polling {
@@ -456,7 +483,7 @@ func printAgentState(w io.Writer, s agentseat.State, now time.Time) {
 	}
 	if age := now.Sub(s.UpdatedAt); !s.UpdatedAt.IsZero() {
 		_, _ = fmt.Fprintf(w, "updated:  %s ago", age.Round(time.Second))
-		if age > 3*time.Minute {
+		if age > staleAfter {
 			_, _ = fmt.Fprint(w, " (stale: the daemon may be stopped)")
 		}
 		_, _ = fmt.Fprintln(w)

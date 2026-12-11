@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -353,5 +354,74 @@ func TestAgentGuardBashBlocksPushToMain(t *testing.T) {
 	}
 	if err := run("git push origin HEAD:main"); exitcode.Code(err) != 2 {
 		t.Fatalf("push to main must exit 2: %v", err)
+	}
+}
+
+func TestAgentInstallOnDarwinBootsOutFirstIgnoringNotLoaded(t *testing.T) {
+	home := agentHomeFor(t)
+	var ran [][]string
+	savedExec, savedOS, savedExe, savedUID := agentExec, agentGOOS, agentExe, agentUID
+	agentExec = func(argv []string, _ io.Writer) error {
+		ran = append(ran, argv)
+		if argv[1] == "bootout" {
+			return errors.New("Boot-out failed: 5: Input/output error (not loaded)")
+		}
+		return nil
+	}
+	agentGOOS, agentUID = "darwin", func() int { return 501 }
+	agentExe = func() (string, error) { return "/opt/zenify", nil }
+	t.Cleanup(func() { agentExec, agentGOOS, agentExe, agentUID = savedExec, savedOS, savedExe, savedUID })
+	if _, _, err := execCmd(newAgentCmd(), "install"); err != nil {
+		t.Fatal(err)
+	}
+	plist := filepath.Join(home, "Library", "LaunchAgents", "vn.zenify.agent.plist")
+	if len(ran) != 2 || ran[0][1] != "bootout" || ran[1][1] != "bootstrap" || ran[1][3] != plist {
+		t.Fatalf("install ran %v", ran)
+	}
+	// stop: bootout fails again, the plist goes anyway.
+	ran = nil
+	if _, _, err := execCmd(newAgentCmd(), "stop"); err != nil {
+		t.Fatalf("stop failed on a bootout error: %v", err)
+	}
+	if _, err := os.Stat(plist); err == nil {
+		t.Fatal("stop left the plist")
+	}
+}
+
+func TestStatusIsStaleOnlyAfterTheIdleWaitCouldHavePassed(t *testing.T) {
+	now := time.Now()
+	for age, stale := range map[time.Duration]bool{10 * time.Minute: false, 15 * time.Minute: false, 17 * time.Minute: true} {
+		var b strings.Builder
+		printAgentState(&b, agentseat.State{Polling: true, UpdatedAt: now.Add(-age)}, now)
+		if got := strings.Contains(b.String(), "stale"); got != stale {
+			t.Errorf("age %s: stale=%v, output %q", age, got, b.String())
+		}
+	}
+}
+
+func TestAgentReportReadsTheWorktreeOfTheRunNotTheHookCwd(t *testing.T) {
+	home := agentHomeFor(t)
+	out := t.TempDir()
+	t.Setenv("ZNF_OUT", out)
+	wt := t.TempDir()
+	if err := agentseat.SaveRun(home, agentseat.RunInfo{RunID: "r9", Worktree: wt, Out: out}); err != nil {
+		t.Fatal(err)
+	}
+	savedPR, savedHead := reportPR, reportHead
+	var prDir, headDir string
+	reportPR = func(dir string) (agentseat.PRInfo, bool, error) { prDir = dir; return agentseat.PRInfo{}, false, nil }
+	reportHead = func(dir string) (string, error) { headDir = dir; return "abc123", nil }
+	t.Cleanup(func() { reportPR, reportHead = savedPR, savedHead })
+	cmd := newAgentCmd()
+	cmd.SetIn(strings.NewReader(`{"session_id":"s","cwd":"/workspace-root"}`))
+	if _, _, err := execCmd(cmd, "report", "--run", "r9"); err != nil {
+		t.Fatal(err)
+	}
+	if prDir != wt || headDir != wt {
+		t.Fatalf("gh ran in %q, git in %q; want the run's worktree %q", prDir, headDir, wt)
+	}
+	// The head after the turn is where the next turn's no_change judgement starts from.
+	if b, _ := os.ReadFile(filepath.Join(out, "head-before.txt")); strings.TrimSpace(string(b)) != "abc123" {
+		t.Fatalf("head-before.txt = %q", b)
 	}
 }

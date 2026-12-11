@@ -76,3 +76,20 @@ func TestInstallStopCmds(t *testing.T) {
 		t.Fatal("unsupported os must return nil")
 	}
 }
+
+func TestUnitFileLinuxKeepsSessionsAcrossRestart(t *testing.T) {
+	_, body := UnitFile("linux", "/usr/local/bin/zenify", "/home/u")
+	if !strings.Contains(string(body), "\nKillMode=process\n") {
+		t.Fatalf("%s", body)
+	}
+}
+
+func TestPreInstallCmds(t *testing.T) {
+	pp := "/Users/u/Library/LaunchAgents/vn.zenify.agent.plist"
+	if got := PreInstallCmds("darwin", pp, 501); !reflect.DeepEqual(got, [][]string{{"launchctl", "bootout", "gui/501", pp}}) {
+		t.Fatal(got)
+	}
+	if PreInstallCmds("linux", "x", 1) != nil {
+		t.Fatal("linux needs no pre-install command")
+	}
+}

@@ -46,12 +46,13 @@ func LaunchScript(spec LaunchSpec) string {
 	return b.String()
 }
 
-// Start writes the launch script and runs it in a detached tmux session whose cwd is the worktree.
+// Start writes the launch script and runs it in a detached tmux session whose cwd is spec.Dir.
 func (t TmuxRunner) Start(spec LaunchSpec) (Session, error) {
 	if err := os.WriteFile(spec.ScriptPath, []byte(LaunchScript(spec)), 0o700); err != nil { //nolint:gosec // G306 -- an executable script in the run's own directory
 		return Session{}, err
 	}
-	if _, err := t.tmux("new-session", "-d", "-s", spec.Name, "-c", spec.Dir, spec.ScriptPath); err != nil {
+	// One shell-command word, quoted: tmux runs it through `sh -c`, so a HOME with spaces or `$` stays one path.
+	if _, err := t.tmux("new-session", "-d", "-s", spec.Name, "-c", spec.Dir, shQuote(spec.ScriptPath)); err != nil {
 		return Session{}, err
 	}
 	return Session{Name: spec.Name}, nil

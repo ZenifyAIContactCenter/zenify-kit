@@ -34,7 +34,9 @@ type Caller interface {
 
 // Job is one body job_wait returns: a new job, or a followup when PrevRunID is set.
 type Job struct {
-	RunID     string `json:"run_id"`
+	RunID string `json:"run_id"`
+	// WorkdirID names the job's chain: every run of one item shares it, and so its worktree.
+	WorkdirID string `json:"workdir_id"`
 	PrevRunID string `json:"prev_run_id"`
 	SessionID string `json:"session_id"`
 	Message   string `json:"message"`
@@ -136,7 +138,11 @@ type Config struct {
 	Now    func() time.Time
 	Log    io.Writer
 
+	// CacheDirs lists the build caches the sandbox may write; nil looks for the usual ones.
+	CacheDirs func() []string
+
 	WaitS          int           // job_wait timeout_s (840)
+	PendingMax     time.Duration // how long a claimed job waits for a busy daemon before it is released (30 min)
 	Tick           time.Duration // supervision step while busy
 	HeartbeatEvery time.Duration // 180 s
 	PreflightSleep time.Duration // 60 s
@@ -165,6 +171,9 @@ func (c *Config) defaults() {
 	}
 	if c.AwaitDir == "" {
 		c.AwaitDir = filepath.Join(c.Home, ".zenify", "await")
+	}
+	if c.PendingMax == 0 {
+		c.PendingMax = 30 * time.Minute
 	}
 	if c.WaitS == 0 {
 		c.WaitS = 840
@@ -205,6 +214,17 @@ type Daemon struct {
 	sandboxNote string
 	cur         *activeRun
 	last        RunInfo
+	pending     []pendingJob
+	recovered   bool
+	caches      []string
+	cachesRead  bool
+}
+
+// pendingJob is a job zenie handed over while the daemon was busy: it is heartbeated until the daemon is free.
+type pendingJob struct {
+	job      Job
+	since    time.Time
+	lastBeat time.Time
 }
 
 // NewDaemon returns the serve loop for cfg.
@@ -239,6 +259,10 @@ func (d *Daemon) Serve(ctx context.Context) error {
 			d.setState(false, reason)
 			d.sleep(ctx, d.cfg.PreflightSleep)
 			continue
+		}
+		if !d.recovered {
+			d.recovered = true
+			d.recover(ctx)
 		}
 		d.step(ctx)
 	}
@@ -315,6 +339,12 @@ func (d *Daemon) jobWait(ctx context.Context, busy bool) waitResult {
 
 // step is one job_wait: while a run is busy the wait is pinned-only and the run is supervised on every tick.
 func (d *Daemon) step(ctx context.Context) {
+	if d.cur == nil && len(d.pending) > 0 {
+		j := d.pending[0].job
+		d.pending = d.pending[1:]
+		d.accept(ctx, j)
+		return
+	}
 	busy := d.cur != nil
 	d.setState(true, "")
 	wctx, cancel := context.WithTimeout(ctx, time.Duration(d.cfg.WaitS)*time.Second+time.Minute)
@@ -332,6 +362,7 @@ func (d *Daemon) step(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick:
+			d.servicePending(ctx)
 			d.supervise(ctx)
 			if d.cur == nil {
 				// Free now: end the pinned-only wait and ask again for any job. A job that came back meanwhile is still taken.
@@ -374,6 +405,11 @@ func (d *Daemon) accept(ctx context.Context, j Job) {
 		d.logf("job with an unusable run_id %q: ignored", j.RunID)
 		return
 	}
+	if d.cur != nil && j.PrevRunID != d.cur.job.RunID {
+		// Busy: this job must not take the current run's place. It waits, heartbeated, until the daemon is free.
+		d.hold(j)
+		return
+	}
 	var err error
 	if j.PrevRunID != "" {
 		err = d.startFollowup(j)
@@ -387,6 +423,55 @@ func (d *Daemon) accept(ctx context.Context, j Job) {
 	}
 	d.logf("run %s started in %s", j.RunID, d.cur.info.Tmux)
 	d.setState(true, "")
+}
+
+func (d *Daemon) hold(j Job) {
+	for _, p := range d.pending {
+		if p.job.RunID == j.RunID {
+			return
+		}
+	}
+	now := d.cfg.Now()
+	d.pending = append(d.pending, pendingJob{job: j, since: now, lastBeat: now})
+	d.logf("run %s: busy with %s; the job waits", j.RunID, d.cur.job.RunID)
+}
+
+// servicePending keeps the waiting jobs' leases alive and gives back one that waited too long.
+func (d *Daemon) servicePending(ctx context.Context) {
+	now := d.cfg.Now()
+	kept := d.pending[:0]
+	for _, p := range d.pending {
+		switch {
+		case now.Sub(p.since) > d.cfg.PendingMax:
+			d.logf("run %s: waited %s for a free daemon; released", p.job.RunID, d.cfg.PendingMax)
+			d.release(ctx, p.job.RunID, "busy")
+			continue
+		case now.Sub(p.lastBeat) >= d.cfg.HeartbeatEvery:
+			p.lastBeat = now
+			ok, err := d.heartbeat(ctx, p.job.RunID)
+			if err != nil {
+				d.logf("job_heartbeat %s: %v", p.job.RunID, err)
+			} else if !ok {
+				d.logf("run %s: zenie no longer holds this waiting job for this machine; dropped", p.job.RunID)
+				continue
+			}
+		}
+		kept = append(kept, p)
+	}
+	d.pending = kept
+}
+
+// heartbeat renews the lease of runID; ok is false when the job is no longer this machine's.
+func (d *Daemon) heartbeat(ctx context.Context, runID string) (ok bool, err error) {
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := d.cfg.Caller.Call(hctx, "job_heartbeat", d.args(map[string]any{"run_id": runID}), &out); err != nil {
+		return false, err
+	}
+	return out.OK, nil
 }
 
 func truncate(s string, n int) string {
@@ -415,7 +500,14 @@ func (d *Daemon) startNew(j Job) error {
 	if err != nil {
 		return err
 	}
-	wt := filepath.Join(d.cfg.Workspace, "worktrees", j.Repo+"-"+itemSlug(j)+"-"+shortID(j.RunID))
+	wd := j.WorkdirID
+	if wd == "" {
+		wd = j.RunID
+	}
+	if !safeIDRE.MatchString(wd) {
+		return errors.New("the job has an unusable workdir_id")
+	}
+	wt := filepath.Join(d.cfg.Workspace, "worktrees", j.Repo+"-"+wd)
 	if err := d.addWorktree(repoDir, wt, j.Branch, j.Ref); err != nil {
 		return err
 	}
@@ -425,7 +517,7 @@ func (d *Daemon) startNew(j Job) error {
 	}
 	rd := RunDir(d.cfg.Home, j.RunID)
 	out := filepath.Join(rd, "out")
-	info := RunInfo{RunID: j.RunID, Worktree: wt, GitCommonDir: strings.TrimSpace(string(common)), Out: out, Tmux: tmuxName(j.RunID)}
+	info := RunInfo{RunID: j.RunID, Worktree: wt, GitCommonDir: strings.TrimSpace(string(common)), Out: out, Tmux: tmuxName(j.RunID), MainCheckout: repoDir}
 	info.Allowed = []string{wt, info.GitCommonDir, out, d.cfg.AwaitDir}
 	for _, p := range []string{filepath.Join(rd, "in"), out, d.cfg.AwaitDir} {
 		if err := os.MkdirAll(p, 0o700); err != nil {
@@ -438,16 +530,30 @@ func (d *Daemon) startNew(j Job) error {
 	if err := d.writeAwaitBefore(out); err != nil {
 		return err
 	}
+	if h, err := d.cfg.Git.Run(wt, "rev-parse", "HEAD"); err == nil && strings.TrimSpace(string(h)) != "" {
+		// Where the run begins: the report tells a run that committed from one that only found a PR.
+		_ = writeFile(filepath.Join(out, "head-before.txt"), []byte(strings.TrimSpace(string(h))+"\n"))
+	}
 	if err := SaveRun(d.cfg.Home, info); err != nil {
 		return err
 	}
-	return d.launch(j, info, []string{"--remote-control", "--permission-mode", "bypassPermissions", "--disallowedTools", "AskUserQuestion"}, j.Prompt)
+	prompt := insertWorktreeLine(j.Prompt, wt, j.Branch, repoDir)
+	return d.launch(j, info, []string{"--remote-control", "--permission-mode", "bypassPermissions", "--disallowedTools", "AskUserQuestion"}, prompt)
 }
 
-// addWorktree creates the run's worktree: a branch already on origin (autofix on a PR branch) is checked out
-// tracking origin; otherwise a new branch starts from origin/<ref>. An existing worktree directory is reused.
+// addWorktree creates the worktree of a job's chain at wt (named by the job's workdir_id). A directory already
+// there is the chain's own and is reused only when it is on the job's branch. A branch that exists locally is checked
+// out as it is (never `-b` again) unless another worktree holds it; one only on origin is checked out tracking
+// origin; otherwise a new branch starts from origin/<ref>.
 func (d *Daemon) addWorktree(repoDir, wt, branch, ref string) error {
 	if _, err := os.Stat(wt); err == nil {
+		out, err := d.cfg.Git.Run(wt, "rev-parse", "--abbrev-ref", "HEAD")
+		if err != nil {
+			return fmt.Errorf("worktree directory %s exists but is not a git worktree: %w", wt, err)
+		}
+		if got := strings.TrimSpace(string(out)); got != branch {
+			return fmt.Errorf("worktree directory %s exists on branch %s, not %s; not reusing it", wt, got, branch)
+		}
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil { //nolint:gosec // G301 -- a workspace directory, not a secret
@@ -458,10 +564,13 @@ func (d *Daemon) addWorktree(repoDir, wt, branch, ref string) error {
 	}
 	var err error
 	switch {
+	case d.gitHas(repoDir, "refs/heads/"+branch):
+		if at := d.checkedOutAt(repoDir, branch); at != "" {
+			return fmt.Errorf("branch %s is already checked out in %s, which is not this job's worktree", branch, at)
+		}
+		_, err = d.cfg.Git.Run(repoDir, "worktree", "add", wt, branch)
 	case d.gitHas(repoDir, "refs/remotes/origin/"+branch):
 		_, err = d.cfg.Git.Run(repoDir, "worktree", "add", "--track", "-b", branch, wt, "origin/"+branch)
-	case d.gitHas(repoDir, "refs/heads/"+branch):
-		_, err = d.cfg.Git.Run(repoDir, "worktree", "add", wt, branch)
 	default:
 		_, err = d.cfg.Git.Run(repoDir, "worktree", "add", wt, "-b", branch, "origin/"+ref)
 	}
@@ -469,6 +578,24 @@ func (d *Daemon) addWorktree(repoDir, wt, branch, ref string) error {
 		return fmt.Errorf("git worktree add: %w", err)
 	}
 	return nil
+}
+
+// checkedOutAt is the path of the worktree that has branch checked out, or "".
+func (d *Daemon) checkedOutAt(repoDir, branch string) string {
+	out, err := d.cfg.Git.Run(repoDir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return ""
+	}
+	path := ""
+	for _, l := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(l, "worktree "):
+			path = strings.TrimPrefix(l, "worktree ")
+		case l == "branch refs/heads/"+branch:
+			return path
+		}
+	}
+	return ""
 }
 
 func (d *Daemon) gitHas(repoDir, ref string) bool {
@@ -489,11 +616,13 @@ func (d *Daemon) writeAwaitBefore(out string) error {
 	return writeFile(filepath.Join(out, "await-before.txt"), []byte(strings.Join(names, "\n")+"\n"))
 }
 
-// launch writes the run's settings and prompt and starts claude in a new tmux session in the run's worktree.
+// launch writes the run's settings and prompt and starts claude in a new tmux session at the workspace root: there
+// the workspace-local znf plugin and zenie MCP exist and Claude asks no trust question; the prompt names the worktree.
 func (d *Daemon) launch(j Job, info RunInfo, flags []string, prompt string) error {
 	rd := RunDir(d.cfg.Home, j.RunID)
 	settings, err := SessionSettings(SettingsOptions{
 		Worktree: info.Worktree, GitCommonDir: info.GitCommonDir, OutDir: info.Out, Home: d.cfg.Home,
+		AwaitDir: d.cfg.AwaitDir, ExtraWrite: d.cacheDirs(),
 		RunID: j.RunID, Exe: d.cfg.Exe, Sandbox: d.sandbox,
 	})
 	if err != nil {
@@ -508,7 +637,7 @@ func (d *Daemon) launch(j Job, info RunInfo, flags []string, prompt string) erro
 		return err
 	}
 	spec := LaunchSpec{
-		Name: info.Tmux, Dir: info.Worktree, PromptFile: promptPath, ScriptPath: filepath.Join(rd, "run.sh"),
+		Name: info.Tmux, Dir: d.cfg.Workspace, PromptFile: promptPath, ScriptPath: filepath.Join(rd, "run.sh"),
 		Args: append(flags, "--settings", settingsPath),
 		Env: map[string]string{
 			"ZNF_AUTONOMOUS": "1", "ZNF_AWAIT": "end-turn", "ZNF_TASK_ID": j.RunID,
@@ -622,17 +751,13 @@ func (d *Daemon) supervise(ctx context.Context) {
 	}
 	if now.Sub(r.lastBeat) >= d.cfg.HeartbeatEvery {
 		r.lastBeat = now
-		var out struct {
-			OK bool `json:"ok"`
-		}
-		hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := d.cfg.Caller.Call(hctx, "job_heartbeat", d.args(map[string]any{"run_id": r.job.RunID}), &out)
-		cancel()
+		ok, err := d.heartbeat(ctx, r.job.RunID)
 		switch {
 		case err != nil:
 			d.logf("job_heartbeat %s: %v", r.job.RunID, err)
-		case !out.OK:
-			d.logf("run %s: zenie no longer holds this job for this machine; dropped", r.job.RunID)
+		case !ok:
+			d.logf("run %s: zenie no longer holds this job for this machine; session killed", r.job.RunID)
+			d.cfg.Runner.Kill(Session{Name: r.info.Tmux})
 			d.free()
 		}
 	}
@@ -653,7 +778,7 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 	if err != nil {
 		return false
 	}
-	mark := fmt.Sprintf("%d-%d", fi.ModTime().UnixNano(), fi.Size())
+	mark := reportMark(fi)
 	if mark == r.seen {
 		return false
 	}
@@ -730,27 +855,112 @@ func tmuxName(runID string) string {
 	return "zenie-" + strings.NewReplacer(".", "_", ":", "_").Replace(runID)
 }
 
-var nonAlnumRE = regexp.MustCompile(`[^a-z0-9-]+`)
-
-// itemSlug is the Plane key of the job's item in lower case ("zen-12"), as it appears in the branch.
-func itemSlug(j Job) string {
-	if j.Item != nil {
-		if s := strings.Trim(nonAlnumRE.ReplaceAllString(strings.ToLower(j.Item.Key), "-"), "-"); s != "" {
-			return s
-		}
-	}
-	return "job"
+func reportMark(fi fs.FileInfo) string {
+	return fmt.Sprintf("%d-%d", fi.ModTime().UnixNano(), fi.Size())
 }
 
-func shortID(runID string) string {
-	s := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return -1
-	}, strings.ToLower(runID))
-	if len(s) > 8 {
-		s = s[:8]
+// insertWorktreeLine puts the worktree notice right after the prompt's first line, which is a slash command that
+// has to stay first.
+func insertWorktreeLine(prompt, wt, branch, main string) string {
+	line := "Worktree for this job: " + wt + " (branch " + branch + "). Work only there; never touch the repo's main checkout at " + main + "."
+	first, rest, found := strings.Cut(prompt, "\n")
+	if !found {
+		return first + "\n" + line
 	}
-	return s
+	return first + "\n" + line + "\n" + rest
+}
+
+// cacheDirs are the build caches the sandbox may write, looked up once.
+func (d *Daemon) cacheDirs() []string {
+	if !d.sandbox {
+		return nil
+	}
+	if !d.cachesRead {
+		d.cachesRead = true
+		if d.cfg.CacheDirs != nil {
+			d.caches = d.cfg.CacheDirs()
+		} else {
+			d.caches = buildCacheDirs(d.cfg.Home, goEnvVar)
+		}
+	}
+	return d.caches
+}
+
+// buildCacheDirs: the usual package and build caches that exist under home, plus Go's own.
+func buildCacheDirs(home string, goEnv func(string) string) []string {
+	cands := []string{filepath.Join(home, ".npm"), filepath.Join(home, ".cache"), filepath.Join(home, "Library", "Caches"), goEnv("GOCACHE"), goEnv("GOMODCACHE")}
+	var out []string
+	seen := map[string]bool{}
+	for _, c := range cands {
+		if c == "" || !filepath.IsAbs(c) || seen[c] {
+			continue
+		}
+		if fi, err := os.Stat(c); err == nil && fi.IsDir() {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func goEnvVar(name string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "go", "env", name).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// recover takes back the run of a session that outlived the daemon (a restart): state.json names it, run.json and
+// in/job.json describe it. A running one is heartbeated at once and then supervised; one that had reported an await
+// stays busy without a lease; one zenie no longer holds is killed.
+func (d *Daemon) recover(ctx context.Context) {
+	s, ok, err := LoadState(d.cfg.Home)
+	if err != nil || !ok || s.RunID == "" || !safeIDRE.MatchString(s.RunID) {
+		return
+	}
+	ri, ok, err := LoadRun(d.cfg.Home, s.RunID)
+	if err != nil || !ok || ri.Tmux == "" || !d.cfg.Runner.Alive(Session{Name: ri.Tmux}) {
+		return
+	}
+	j := Job{RunID: ri.RunID}
+	started := d.cfg.Now()
+	jobPath := filepath.Join(RunDir(d.cfg.Home, ri.RunID), "in", "job.json")
+	if b, err := os.ReadFile(jobPath); err == nil { //nolint:gosec // G304 -- run id validated above
+		_ = json.Unmarshal(b, &j)
+		j.Raw = b
+		if fi, err := os.Stat(jobPath); err == nil && fi.ModTime().Before(started) {
+			started = fi.ModTime()
+		}
+	}
+	t := j.TimeoutS
+	if t <= 0 {
+		t = DefaultJobTimeoutS
+	}
+	r := &activeRun{job: j, info: ri, phase: phaseRunning, started: started, timeoutS: t, lastBeat: d.cfg.Now()}
+	if b, err := os.ReadFile(filepath.Join(ri.Out, "report.json")); err == nil { //nolint:gosec // G304 -- the run's own out dir
+		var rep map[string]any
+		if json.Unmarshal(b, &rep) == nil && rep["outcome"] == "await" {
+			if fi, err := os.Stat(filepath.Join(ri.Out, "report.json")); err == nil {
+				r.seen = reportMark(fi)
+			}
+			r.phase = phaseAwaiting
+		}
+	}
+	if r.phase == phaseRunning {
+		ok, err := d.heartbeat(ctx, ri.RunID)
+		switch {
+		case err != nil:
+			d.logf("job_heartbeat %s: %v (recovering the run anyway)", ri.RunID, err)
+		case !ok:
+			d.logf("run %s: zenie no longer holds the job of the surviving session %s; session killed", ri.RunID, ri.Tmux)
+			d.cfg.Runner.Kill(Session{Name: ri.Tmux})
+			return
+		}
+	}
+	d.cur = r
+	d.logf("run %s: recovered session %s (%s)", ri.RunID, ri.Tmux, r.phase)
+	d.setState(true, "")
 }

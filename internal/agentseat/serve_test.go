@@ -143,9 +143,11 @@ func (r *fakeRunner) setAlive(n string, v bool) {
 func (r *fakeRunner) nStarts() int { r.mu.Lock(); defer r.mu.Unlock(); return len(r.starts) }
 
 type fakeGit struct {
-	mu    sync.Mutex
-	calls [][]string
-	have  map[string]bool // show-ref hits
+	mu       sync.Mutex
+	calls    [][]string
+	have     map[string]bool   // show-ref hits
+	wtList   string            // `git worktree list --porcelain` output
+	branchOf map[string]string // `rev-parse --abbrev-ref HEAD` per directory
 }
 
 func (g *fakeGit) Run(dir string, args ...string) ([]byte, error) {
@@ -159,8 +161,17 @@ func (g *fakeGit) Run(dir string, args ...string) ([]byte, error) {
 		}
 		return nil, errors.New("exit 1")
 	case "rev-parse":
+		if args[len(args)-2] == "--abbrev-ref" {
+			if b, ok := g.branchOf[dir]; ok {
+				return []byte(b + "\n"), nil
+			}
+			return nil, errors.New("not a git dir")
+		}
 		return []byte("/repos/be/.git\n"), nil
 	case "worktree":
+		if args[1] == "list" {
+			return []byte(g.wtList), nil
+		}
 		for _, a := range args {
 			if filepath.IsAbs(a) {
 				_ = os.MkdirAll(a, 0o755)
@@ -247,7 +258,7 @@ func WriteReport2(dir, body string) error {
 	return WriteReport(dir, rep)
 }
 
-const newJob = `{"run_id":"run-aaaa1111","kind":"fix","repo":"contact-center-be","ref":"staging","branch":"sonvt/fix/zen-12-bug","prompt":"/znf:fix ZEN-12\nbody","item":{"key":"ZEN-12"},"timeout_s":600}`
+const newJob = `{"run_id":"run-aaaa1111","workdir_id":"wd-1","kind":"fix","repo":"contact-center-be","ref":"staging","branch":"sonvt/fix/zen-12-bug","prompt":"/znf:fix ZEN-12\nbody","item":{"key":"ZEN-12"},"timeout_s":600}`
 
 func TestNewJobStartsSessionInWorktreeWithEnv(t *testing.T) {
 	r := newRig(t)
@@ -255,8 +266,8 @@ func TestNewJobStartsSessionInWorktreeWithEnv(t *testing.T) {
 	r.start()
 	waitFor(t, "start", func() bool { return r.run.nStarts() == 1 })
 	spec := r.run.starts[0]
-	wantDir := filepath.Join(r.ws, "worktrees", "contact-center-be-zen-12-runaaaa1")
-	if spec.Dir != wantDir || spec.Name != "zenie-run-aaaa1111" {
+	wantDir := filepath.Join(r.ws, "worktrees", "contact-center-be-wd-1")
+	if spec.Dir != r.ws || spec.Name != "zenie-run-aaaa1111" {
 		t.Fatalf("spec = %+v", spec)
 	}
 	out := filepath.Join(RunDir(r.home, "run-aaaa1111"), "out")
@@ -270,7 +281,8 @@ func TestNewJobStartsSessionInWorktreeWithEnv(t *testing.T) {
 	if !strings.HasPrefix(joined, "--remote-control --permission-mode bypassPermissions --disallowedTools AskUserQuestion --settings ") {
 		t.Fatalf("args = %q", joined)
 	}
-	if b, _ := os.ReadFile(spec.PromptFile); string(b) != "/znf:fix ZEN-12\nbody" {
+	wantPrompt := "/znf:fix ZEN-12\nWorktree for this job: " + wantDir + " (branch sonvt/fix/zen-12-bug). Work only there; never touch the repo's main checkout at " + filepath.Join(r.ws, "repos", "contact-center-be") + ".\nbody"
+	if b, _ := os.ReadFile(spec.PromptFile); string(b) != wantPrompt {
 		t.Fatalf("prompt file = %q", b)
 	}
 	// git: fetch, then a new branch off origin/<ref>.
@@ -284,7 +296,7 @@ func TestNewJobStartsSessionInWorktreeWithEnv(t *testing.T) {
 		t.Fatalf("git calls = %v", r.git.calls)
 	}
 	ri, ok, err := LoadRun(r.home, "run-aaaa1111")
-	if err != nil || !ok || ri.Worktree != wantDir || ri.GitCommonDir != "/repos/be/.git" || ri.Out != out {
+	if err != nil || !ok || ri.Worktree != wantDir || ri.MainCheckout != filepath.Join(r.ws, "repos", "contact-center-be") || ri.GitCommonDir != "/repos/be/.git" || ri.Out != out {
 		t.Fatalf("run.json = %+v ok=%v err=%v", ri, ok, err)
 	}
 	for _, f := range []string{filepath.Join(RunDir(r.home, "run-aaaa1111"), "in", "job.json"), filepath.Join(out, "await-before.txt"), filepath.Join(RunDir(r.home, "run-aaaa1111"), "settings.json")} {
@@ -547,7 +559,7 @@ func TestExistingOriginBranchIsCheckedOutTracking(t *testing.T) {
 	r.z.jobs = []string{newJob}
 	r.start()
 	waitFor(t, "start", func() bool { return r.run.nStarts() == 1 })
-	wt := filepath.Join(r.ws, "worktrees", "contact-center-be-zen-12-runaaaa1")
+	wt := filepath.Join(r.ws, "worktrees", "contact-center-be-wd-1")
 	want := "worktree add --track -b sonvt/fix/zen-12-bug " + wt + " origin/sonvt/fix/zen-12-bug"
 	for _, c := range r.git.calls {
 		if len(c) > 2 && strings.Join(c[1:], " ") == want {
