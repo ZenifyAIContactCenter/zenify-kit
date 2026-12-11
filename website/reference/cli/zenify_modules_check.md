@@ -21,7 +21,7 @@ Trước khi push khi bạn thêm file code mới hoặc sửa `.github/modules.
 ## Các luật
 
 - **Đúng một module:** file code (nhận theo đuôi: `.py`, `.ts` `.tsx` `.js` `.jsx` `.mjs` `.cjs`, `.go`, `.sh` `.bash`, `.rs`, `.kt` `.kts`, `.swift`, `.java`) phải khớp `include` của đúng một module. Không khớp module nào, hoặc khớp hai, đều lỗi.
-- **Đuôi lạ:** file không khớp `nonCode`, không phải asset có sẵn và không có đuôi code cũng lỗi. Cách sửa: thêm glob vào `nonCode` (đuôi phân biệt hoa thường), hoặc thêm đuôi vào bảng ngôn ngữ của kit. `nonCode` chỉ miễn cho file không phải code: nó không bao giờ tắt luật "đúng một module" của file `.py`, `.ts`...
+- **Đuôi lạ:** file không khớp `nonCode`, không phải asset có sẵn và không có đuôi code cũng lỗi. Cách sửa: thêm glob vào `nonCode` (đuôi phân biệt hoa thường), hoặc thêm đuôi vào bảng ngôn ngữ của kit. Web file viết tay không build thì khai vào `staticAssets` thay vì dựng module giả. `nonCode` chỉ miễn cho file không phải code: nó không bao giờ tắt luật "đúng một module" của file `.py`, `.ts`...
 - **Profile:** profile phải có trong kit và khớp `lang`. Ngôn ngữ chưa có profile thì không đăng ký được; thêm profile bằng một PR vào zenify-kit.
 - **Lệnh và ngoại lệ:** `*-ratchet` phải khai ít nhất một lệnh trong `commands` (khóa `lint`, `type`, `test`), nếu không CI không chạy gì; `*-strict` không được có `commands`. `exceptions` chỉ cho `*-strict`; thiếu `rule`, `reason` hay `expires`, đã quá hạn, hoặc hạn quá 12 tháng, đều lỗi.
 - **Lockfile:** module phải khai `lockfile` và file đó phải có trong repo. Module `shell` không cần lockfile.

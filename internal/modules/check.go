@@ -146,6 +146,14 @@ func ValidateManifest(m Manifest, p Provider, now time.Time) []Violation {
 			})
 		}
 	}
+	for _, g := range m.StaticAssets {
+		if err := ValidateGlob(g); err != nil {
+			vs = append(vs, Violation{
+				Code: "module-invalid", Subject: "staticAssets", Message: err.Error(),
+				Fix: `fix the glob in "staticAssets" of ` + ManifestPath,
+			})
+		}
+	}
 	seen := map[string]bool{}
 	for i, mod := range m.Modules {
 		vs = append(vs, validateModule(i, mod, p, now, seen)...)
@@ -343,6 +351,19 @@ func checkFiles(m Manifest, p Provider, files []string, untracked, exempt, prese
 		if exempt[f] || isAsset(f) {
 			continue
 		}
+		if matchesAny(m.StaticAssets, f) {
+			// Like an unknown extension, a scratch file that is not code must not
+			// fail locally while CI (which never sees it) passes.
+			if untracked[f] && languageOf(f) == "" {
+				continue
+			}
+			vs = append(vs, checkStatic(m, f)...)
+			if StaticExt[extOf(f)] {
+				// Claimed, so a suggested `module add` include never swallows it.
+				owned = append(owned, f)
+			}
+			continue
+		}
 		lang := languageOf(f)
 		if lang == "" {
 			// nonCode exempts only what is not code: a glob must never switch
@@ -404,6 +425,33 @@ func checkFiles(m Manifest, p Provider, files []string, untracked, exempt, prese
 		}
 	}
 	return append(vs, unregistered(loose, owned, m, p, present, fixRepo)...)
+}
+
+// checkStatic classifies a file matched by staticAssets: it must be a web
+// file and must not also sit in a module, so it has exactly one class.
+func checkStatic(m Manifest, f string) []Violation {
+	if !StaticExt[extOf(f)] {
+		return []Violation{{
+			Code: "static-not-static", Subject: f,
+			Message: "matched by staticAssets but is not a web file (.js .mjs .cjs .css .html .htm), so it still needs a module",
+			Fix:     `narrow "staticAssets" in ` + ManifestPath + " so it no longer matches this file, then register the file with `zenify module add`",
+		}}
+	}
+	var owners []string
+	for _, mod := range m.Modules {
+		if matchesAny(mod.Include, f) {
+			owners = append(owners, mod.Name)
+		}
+	}
+	if len(owners) == 0 {
+		return nil
+	}
+	sort.Strings(owners)
+	return []Violation{{
+		Code: "overlap", Subject: f,
+		Message: "matches both staticAssets and module " + strings.Join(owners, ", "),
+		Fix:     `remove it from "staticAssets" or from the module "include" in ` + ManifestPath + " so exactly one class holds the file",
+	}}
 }
 
 // foreignNames strips the " (lang)" suffix checkFiles adds for messages.

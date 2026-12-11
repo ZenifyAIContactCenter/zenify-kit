@@ -24,6 +24,7 @@ Repo khai module của nó trong `.github/modules.json`. CI chạy `modules chec
 {
   "version": 1,
   "nonCode": ["docs/**", "**/*.md"],
+  "staticAssets": ["app/static/**"],
   "modules": [
     {
       "name": "app",
@@ -47,6 +48,7 @@ Repo khai module của nó trong `.github/modules.json`. CI chạy `modules chec
 ```
 
 - `nonCode`: glob của file không phải code. Kit còn có sẵn danh sách asset (ảnh, font, pdf, xlsx, csv, lockfile, `.gitignore`...) nên không cần khai.
+- `staticAssets`: glob của file web viết tay, phục vụ nguyên trạng, không build (không `package.json`): chỉ đuôi `.js .mjs .cjs .css .html .htm`. Không thuộc module nào, không chạy lint. File khớp glob này mà có đuôi khác (`.py`, `.ts`...) hoặc cũng nằm trong `include` của một module đều lỗi; file `.js` ngoài cả module lẫn `staticAssets` vẫn lỗi như cũ. Key bỏ trống thì không ghi ra manifest.
 - `include`: glob tính từ gốc repo. `**` khớp nhiều thư mục; `app/**` là mọi file dưới `app/`.
 - `profile`: `<lang>-strict` hoặc `<lang>-ratchet`. Module `*-strict` lấy lệnh từ kit và không được ghi `commands`. Module `*-ratchet` khai `commands` (`lint`, `type`, `test`) và không được ghi `exceptions`.
 - `exceptions`: chỉ cho module `*-strict`; mỗi dòng cần `rule`, `reason` và `expires` (ngày ISO). Quá hạn thì `modules check` báo lỗi.
