@@ -8,6 +8,12 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.91.0
+
+*2026-12-11*
+
+- **File web viết tay khai báo là `staticAssets`:** `.github/modules.json` nhận key `staticAssets` (mảng glob) cho file JS/CSS/HTML phục vụ nguyên trạng, không build (`.js .mjs .cjs .css .html .htm`). Các file này không thuộc module nào và không bị lint, nhưng vẫn được đếm: đuôi khác khớp glob báo `static-not-static`, khớp cả `staticAssets` lẫn `include` của module báo `overlap`, file `.js` nằm ngoài cả hai vẫn fail. `modules plan` không đổi. Trước đây phải khai một module `typescript-ratchet` giả kèm `package.json` rỗng. Xem [Module và gate code mới](/guides/modules). ([#474](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/474))
+
 ## v0.90.0
 
 *2026-12-10*
