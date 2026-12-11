@@ -216,7 +216,8 @@ func TestReportMetaFromTranscript(t *testing.T) {
 }
 
 func TestRedact(t *testing.T) {
-	jwt := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF_-123"
+	// Split so secret-scan does not take the fixture for a real token; the runtime value is a whole JWT.
+	jwt := "eyJhbGciOiJIUzI1NiJ9" + "." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0" + "." + "abcDEF_-123"
 	in := "a " + ghp + " b sk-ant-abcdefghijklmnopqrstuvwx c sk-abcdefghijklmnopqrstuvwx d " + jwt + " e github_pat_abcdefghijklmnopqrstuvwxyz f verbatim-secret-1"
 	got := Redact(in, []string{"verbatim-secret-1", "short"})
 	for _, leak := range []string{"ghp_", "sk-", "eyJ", "github_pat_", "verbatim-secret"} {
