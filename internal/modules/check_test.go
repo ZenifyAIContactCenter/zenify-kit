@@ -582,3 +582,106 @@ func TestCheck_UnregisteredFileInGroupWithWrongLanguageFileNamesTheModule(t *tes
 		}
 	}
 }
+
+func staticManifest() Manifest {
+	m := baseManifest()
+	m.StaticAssets = []string{"web/static/**"}
+	return m
+}
+
+func TestCheck_StaticAssetFilesPass(t *testing.T) {
+	files := baseFiles()
+	files["web/static/app.js"] = "console.log(1)\n"
+	files["web/static/app.css"] = "a{}\n"
+	files["web/static/index.html"] = "<p>x</p>\n"
+	if vs := runCheck(t, staticManifest(), files, fakeProvider{}); len(vs) != 0 {
+		t.Fatalf("static assets reported %v", vs)
+	}
+}
+
+func TestCheck_JSWithoutStaticAssetStillFails(t *testing.T) {
+	files := baseFiles()
+	files["web/static/app.js"] = "console.log(1)\n"
+	vs := runCheck(t, baseManifest(), files, fakeProvider{})
+	if len(vs) == 0 {
+		t.Fatal("a .js file in no module and no class passed silently")
+	}
+}
+
+func TestCheck_StaticGlobNeverExemptsRealCode(t *testing.T) {
+	files := baseFiles()
+	files["web/static/tool.py"] = "x = 1\n"
+	files["web/static/b.ts"] = "export {}\n"
+	vs := runCheck(t, staticManifest(), files, fakeProvider{})
+	n := 0
+	for _, v := range vs {
+		if v.Code == "static-not-static" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("want 2 static-not-static violations, got %v", vs)
+	}
+}
+
+func TestCheck_StaticAssetOverlapWithModuleFails(t *testing.T) {
+	files := baseFiles()
+	files["app/static/x.js"] = "1\n"
+	m := baseManifest()
+	m.Modules = append(m.Modules, Module{Name: "ui", Include: []string{"app/static/**"}, Lang: "typescript", Profile: "typescript-ratchet", Lockfile: "requirements.txt", Commands: map[string]string{"lint": "x"}})
+	m.StaticAssets = []string{"app/static/**"}
+	if vs := runCheck(t, m, files, fakeProvider{}); !has(vs, "overlap") {
+		t.Fatalf("want overlap, got %v", vs)
+	}
+}
+
+func TestValidateManifest_BadStaticGlob(t *testing.T) {
+	m := baseManifest()
+	m.StaticAssets = []string{"../x/**"}
+	if vs := ValidateManifest(m, fakeProvider{}, testNow); !has(vs, "module-invalid") {
+		t.Fatalf("want module-invalid, got %v", vs)
+	}
+}
+
+func TestMarshal_OmitsEmptyStaticAssets(t *testing.T) {
+	b, _ := Marshal(baseManifest())
+	if strings.Contains(string(b), "staticAssets") {
+		t.Fatalf("empty staticAssets must not be written: %s", b)
+	}
+}
+
+func TestCheck_UntrackedNonCodeUnderStaticGlobIgnored(t *testing.T) {
+	files := baseFiles()
+	files["web/static/notes.txt"] = "scratch\n"
+	m := staticManifest()
+	dir, list := writeRepo(t, files)
+	vs := Check(CheckInput{Repo: dir, Manifest: m, Files: list, Untracked: []string{"web/static/notes.txt"}, Provider: fakeProvider{}, Now: testNow})
+	if len(vs) != 0 {
+		t.Fatalf("untracked scratch file reported %v", vs)
+	}
+}
+
+func TestCheck_ModuleAddFixAvoidsStaticAssets(t *testing.T) {
+	files := baseFiles()
+	files["web/a.ts"] = "export {}\n"
+	files["web/static/app.js"] = "1\n"
+	m := baseManifest()
+	m.StaticAssets = []string{"web/static/**"}
+	v := find(t, runCheck(t, m, files, fakeProvider{}), "unregistered")
+	if strings.Contains(v.Fix, "'web/**'") || strings.Contains(v.Fix, "web/**") && !strings.Contains(v.Fix, "web/a.ts") && !strings.Contains(v.Fix, "*.ts") {
+		t.Fatalf("fix would swallow the static asset: %s", v.Fix)
+	}
+}
+
+func TestCheck_UntrackedWebFileOverlapStillReported(t *testing.T) {
+	files := baseFiles()
+	files["app/static/index.html"] = "<p/>\n"
+	m := baseManifest()
+	m.StaticAssets = []string{"app/static/**"}
+	m.Modules[0].Include = append(m.Modules[0].Include, "app/static/**")
+	dir, list := writeRepo(t, files)
+	vs := Check(CheckInput{Repo: dir, Manifest: m, Files: list, Untracked: []string{"app/static/index.html"}, Provider: fakeProvider{}, Now: testNow})
+	if !has(vs, "overlap") {
+		t.Fatalf("want overlap for untracked web file, got %v", vs)
+	}
+}

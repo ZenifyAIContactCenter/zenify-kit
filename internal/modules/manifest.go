@@ -27,7 +27,11 @@ const (
 type Manifest struct {
 	Version int      `json:"version"`
 	NonCode []string `json:"nonCode"`
-	Modules []Module `json:"modules"`
+	// StaticAssets are globs of hand-written web files served as-is (never
+	// built): .js .mjs .cjs .css .html .htm. They belong to no module, run no
+	// lint job, and are still counted by check (see StaticExt).
+	StaticAssets []string `json:"staticAssets,omitempty"`
+	Modules      []Module `json:"modules"`
 }
 
 // Module is one registered module. Strict modules take their commands from the

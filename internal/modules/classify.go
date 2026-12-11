@@ -42,6 +42,11 @@ var assetName = setOf(
 	"LICENSE", "LICENCE",
 )
 
+// StaticExt are the only extensions a staticAssets glob may cover: web files
+// a browser runs as-is. A .py, .ts or .tsx file needs a module, so the glob
+// never switches that rule off.
+var StaticExt = setOf(".js", ".mjs", ".cjs", ".css", ".html", ".htm")
+
 func setOf(items ...string) map[string]bool {
 	m := make(map[string]bool, len(items))
 	for _, i := range items {
