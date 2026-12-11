@@ -313,3 +313,48 @@ func TestReportCarriesAssumptionsSecurityTriedAndPRs(t *testing.T) {
 		t.Fatalf("rep = %v", rep)
 	}
 }
+
+func TestReportCarriesContestedOnPRAndAwait(t *testing.T) {
+	f := newFixture(t)
+	f.pr = &PRInfo{Number: 41, HeadSHA: "aaa111", URL: "https://github.com/ZenifyAIContactCenter/zenie/pull/41"}
+	var cs []map[string]any
+	for i := 0; i < 22; i++ {
+		cs = append(cs, map[string]any{"title": strings.Repeat("t", 250) + ghp, "reason": strings.Repeat("r", 600)})
+	}
+	cs = append(cs, map[string]any{"title": "no reason"})
+	f.write(t, filepath.Join(f.out, "contested.json"), cs)
+	rep := build(t, f)
+	got, _ := rep["contested"].([]map[string]string)
+	if rep["outcome"] != "pr" || len(got) != 20 || len(got[0]["title"]) != 200 || len(got[0]["reason"]) != 500 {
+		t.Fatalf("pr contested = %v", rep)
+	}
+	// moved never carries contested
+	f.head = "bbb222"
+	if rep := build(t, f); rep["outcome"] != "moved" || rep["contested"] != nil {
+		t.Fatalf("moved = %v", rep)
+	}
+	// secrets are redacted before the cut
+	f.head = "aaa111"
+	f.write(t, filepath.Join(f.out, "contested.json"), []map[string]any{{"title": strings.Repeat("t", 190) + ghp, "reason": "r"}})
+	if c := build(t, f)["contested"].([]map[string]string); strings.Contains(c[0]["title"], "ghp_") {
+		t.Fatalf("title = %q", c[0]["title"])
+	}
+	// an empty list is carried as an empty list; a non-array file is not
+	f.write(t, filepath.Join(f.out, "contested.json"), []any{})
+	if c, ok := build(t, f)["contested"].([]map[string]string); !ok || len(c) != 0 {
+		t.Fatalf("empty = %v", c)
+	}
+	f.write(t, filepath.Join(f.out, "contested.json"), `{"a":1}`)
+	if _, ok := build(t, f)["contested"]; ok {
+		t.Fatal("non-array contested carried")
+	}
+
+	f.write(t, filepath.Join(f.out, "contested.json"), []map[string]any{{"title": "T", "reason": "R"}})
+	f.write(t, filepath.Join(f.out, "contested-scenario.json"), []map[string]any{{"ac": 3, "reason": "why " + ghp}, {"ac": 0, "reason": "x"}, {"ac": "2", "reason": "x"}})
+	f.write(t, filepath.Join(f.await, "a.json"), map[string]any{"id": "a", "kind": "question", "summary": "s", "task": "run1", "created_at": "2026-12-11T02:00:00Z"})
+	rep = build(t, f)
+	sc, _ := rep["contested_scenario"].([]map[string]any)
+	if rep["outcome"] != "await" || len(rep["contested"].([]map[string]string)) != 1 || len(sc) != 1 || sc[0]["ac"] != 3 || strings.Contains(sc[0]["reason"].(string), "ghp_") {
+		t.Fatalf("await = %v", rep)
+	}
+}

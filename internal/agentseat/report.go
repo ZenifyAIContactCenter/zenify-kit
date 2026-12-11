@@ -173,6 +173,17 @@ func addNotes(in ReportInput, rep map[string]any, red func(string) string) {
 			}
 		}
 	}
+	// As agent-report.mjs: contested rides on a pr (never moved) and on an await; contested_scenario on an await.
+	if oc == "pr" || oc == "await" {
+		if l, ok := contestedList(in.OutDir, red); ok {
+			rep["contested"] = l
+		}
+	}
+	if oc == "await" {
+		if l, ok := contestedScenario(in.OutDir, red); ok {
+			rep["contested_scenario"] = l
+		}
+	}
 	if oc == "pr" {
 		var raw []map[string]any
 		if readSmallJSON(filepath.Join(in.OutDir, "prs.json"), &raw) {
@@ -194,6 +205,55 @@ func addNotes(in ReportInput, rep map[string]any, red func(string) string) {
 			}
 		}
 	}
+}
+
+const (
+	maxContested = 20
+	maxTitle     = 200
+	maxReason    = 500
+)
+
+// contestedList is $ZNF_OUT/contested.json: findings the run did not fix. ok is false when the file is missing or not
+// an array; entries without a string title and reason are dropped; redacted, then cut (agent-report.mjs).
+func contestedList(dir string, red func(string) string) ([]map[string]string, bool) {
+	var raw []map[string]any
+	if !readSmallJSON(filepath.Join(dir, "contested.json"), &raw) {
+		return nil, false
+	}
+	out := []map[string]string{}
+	for _, e := range raw {
+		t, ok1 := e["title"].(string)
+		r, ok2 := e["reason"].(string)
+		if !ok1 || !ok2 {
+			continue
+		}
+		if len(out) >= maxContested {
+			break
+		}
+		out = append(out, map[string]string{"title": cut(red(t), maxTitle), "reason": cut(red(r), maxReason)})
+	}
+	return out, true
+}
+
+// contestedScenario is $ZNF_OUT/contested-scenario.json: [{ac, reason}] with ac a positive integer.
+func contestedScenario(dir string, red func(string) string) ([]map[string]any, bool) {
+	var raw []map[string]any
+	if !readSmallJSON(filepath.Join(dir, "contested-scenario.json"), &raw) {
+		return nil, false
+	}
+	out := []map[string]any{}
+	for _, e := range raw {
+		ac, ok1 := intOf(e["ac"])
+		r, ok2 := e["reason"].(string)
+		if !ok1 || ac <= 0 || !ok2 {
+			continue
+		}
+		if len(out) >= maxContested {
+			break
+		}
+		out = append(out, map[string]any{"ac": int(ac), "reason": cut(red(r), maxReason)})
+	}
+	return out, true
 }
 
 // noteList reads a list of {keys...: string} objects: at most max, redacted and cut to 300 (titleKey to 80); nil
