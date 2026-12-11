@@ -1,0 +1,147 @@
+package cli
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/agentseat"
+)
+
+func agentHomeFor(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	saved := userHomeDir
+	userHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { userHomeDir = saved })
+	return home
+}
+
+func mcpResult(text string, isErr bool) string {
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": isErr}})
+	return string(b)
+}
+
+// seatServer answers /mcp/zenie per tool name and records each call.
+func seatServer(t *testing.T, replies map[string]string) (mp string, calls *[]map[string]any) {
+	t.Helper()
+	calls = &[]map[string]any{}
+	mp, _ = brokerFixture(t, map[string]http.HandlerFunc{"/mcp/zenie": func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Params struct {
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		*calls = append(*calls, map[string]any{"tool": req.Params.Name, "args": req.Params.Arguments})
+		_, _ = w.Write([]byte(replies[req.Params.Name]))
+	}})
+	return mp, calls
+}
+
+func TestAgentRegisterWritesSecretFile(t *testing.T) {
+	home := agentHomeFor(t)
+	mp, calls := seatServer(t, map[string]string{"seat_register": mcpResult(`{"machine_id":"m_ab","machine_secret":"topsecret"}`, false)})
+	out, _, err := execCmd(newAgentCmd(), "register", "--name", "laptop", "--manifest", mp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "topsecret") {
+		t.Fatalf("secret printed: %q", out)
+	}
+	m, ok, err := agentseat.Load(home)
+	if err != nil || !ok || m.ID != "m_ab" || m.Secret != "topsecret" || m.Name != "laptop" {
+		t.Fatalf("machine=%+v ok=%v err=%v", m, ok, err)
+	}
+	fi, _ := os.Stat(filepath.Join(agentseat.Dir(home), "machine.json"))
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v", fi.Mode().Perm())
+	}
+	if len(*calls) != 1 || (*calls)[0]["tool"] != "seat_register" {
+		t.Fatalf("calls = %v", *calls)
+	}
+	// A second register is refused before it reaches zenie.
+	_, _, err = execCmd(newAgentCmd(), "register", "--manifest", mp)
+	if err == nil || !strings.Contains(err.Error(), "unregister") || len(*calls) != 1 {
+		t.Fatalf("err=%v calls=%d", err, len(*calls))
+	}
+}
+
+func TestAgentRegisterRefusal(t *testing.T) {
+	home := agentHomeFor(t)
+	mp, _ := seatServer(t, map[string]string{"seat_register": mcpResult("seat_limit: full", true)})
+	_, _, err := execCmd(newAgentCmd(), "register", "--name", "x", "--manifest", mp)
+	if err == nil || !strings.Contains(err.Error(), "seat_limit") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, ok, _ := agentseat.Load(home); ok {
+		t.Fatal("a machine file was written")
+	}
+}
+
+func TestAgentUnregisterPauseResume(t *testing.T) {
+	home := agentHomeFor(t)
+	_ = agentseat.Save(home, agentseat.Machine{ID: "m_1", Secret: "sec", Name: "n"})
+	ok := mcpResult(`{"ok":true}`, false)
+	mp, calls := seatServer(t, map[string]string{"seat_pause": ok, "seat_unregister": ok})
+	for _, sub := range []string{"pause", "resume"} {
+		if _, _, err := execCmd(newAgentCmd(), sub, "--manifest", mp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := (*calls)[0]["args"].(map[string]any)
+	if args["paused"] != true || args["machine_id"] != "m_1" || args["machine_secret"] != "sec" {
+		t.Fatalf("pause args = %v", args)
+	}
+	if (*calls)[1]["args"].(map[string]any)["paused"] != false {
+		t.Fatalf("resume args = %v", (*calls)[1]["args"])
+	}
+	if _, _, err := execCmd(newAgentCmd(), "unregister", "--manifest", mp); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _ := agentseat.Load(home); found {
+		t.Fatal("machine.json still there")
+	}
+	if _, _, err := execCmd(newAgentCmd(), "pause", "--manifest", mp); err == nil {
+		t.Fatal("pause without a seat must fail")
+	}
+}
+
+func TestAgentUnregisterGoneSeatStillClearsFile(t *testing.T) {
+	home := agentHomeFor(t)
+	_ = agentseat.Save(home, agentseat.Machine{ID: "m_1", Secret: "sec", Name: "n"})
+	mp, _ := seatServer(t, map[string]string{"seat_unregister": mcpResult("machine_auth: unknown machine", true)})
+	if _, _, err := execCmd(newAgentCmd(), "unregister", "--manifest", mp); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _ := agentseat.Load(home); found {
+		t.Fatal("machine.json still there")
+	}
+}
+
+func TestAgentStatusHidesSecret(t *testing.T) {
+	home := agentHomeFor(t)
+	out, _, err := execCmd(newAgentCmd(), "status")
+	if err != nil || !strings.Contains(out, "not registered") {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	_ = agentseat.Save(home, agentseat.Machine{ID: "m_9", Secret: "hunter2", Name: "box"})
+	_ = agentseat.SaveState(home, agentseat.State{Polling: true, Sandbox: "off (apparmor)", RunID: "r7", Worktree: "/w/x", UpdatedAt: time.Now()})
+	out, _, err = execCmd(newAgentCmd(), "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"box", "m_9", "polling:  yes", "off (apparmor)", "r7", "tmux attach -t zenie-r7"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "hunter2") {
+		t.Fatalf("secret printed:\n%s", out)
+	}
+}

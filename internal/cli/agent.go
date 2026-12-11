@@ -1,0 +1,244 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/agentseat"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/zenieclient"
+	"github.com/spf13/cobra"
+)
+
+// userHomeDir is the home the agent's files live under; a test swaps it.
+var userHomeDir = os.UserHomeDir
+
+// agentCallTimeout bounds the short seat_* calls (job_wait uses its own).
+const agentCallTimeout = 30 * time.Second
+
+// newAgentCmd builds `zenify agent`: the personal seat of a developer machine.
+func newAgentCmd() *cobra.Command {
+	var manifestPath, overlayPath string
+	cmd := &cobra.Command{
+		Use:   "agent",
+		Short: "Seat cá nhân: để zenie giao job bug của bạn về máy này", //znf:allow-lang
+	}
+	// seatCall runs one machine-authenticated seat tool against zenie.
+	seatCall := func(cmd *cobra.Command, tool string, m agentseat.Machine, extra map[string]any) error {
+		c, ok, err := brokerFromFlags(manifestPath, overlayPath)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return exitcode.New(exitcode.BadArgs, errors.New("the manifest declares no broker"))
+		}
+		args := map[string]any{"machine_id": m.ID, "machine_secret": m.Secret}
+		for k, v := range extra {
+			args[k] = v
+		}
+		ctx, cancel := context.WithTimeout(cmd.Context(), agentCallTimeout)
+		defer cancel()
+		return zenieclient.New(c).Call(ctx, tool, args, nil)
+	}
+	needMachine := func(home string) (agentseat.Machine, error) {
+		m, ok, err := agentseat.Load(home)
+		if err != nil {
+			return m, err
+		}
+		if !ok {
+			return m, exitcode.New(exitcode.BadArgs, errors.New("this machine is not registered; run `zenify agent register`"))
+		}
+		return m, nil
+	}
+	homeOf := func() (string, error) {
+		h, err := userHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("home directory: %w", err)
+		}
+		return h, nil
+	}
+
+	var name string
+	register := &cobra.Command{
+		Use:           "register",
+		Short:         "Đăng ký máy này làm seat cá nhân", //znf:allow-lang
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := homeOf()
+			if err != nil {
+				return err
+			}
+			if _, ok, err := agentseat.Load(home); err != nil {
+				return err
+			} else if ok {
+				return exitcode.New(exitcode.BadArgs, errors.New("this machine is already registered; run `zenify agent unregister` first"))
+			}
+			if name == "" {
+				if name, err = os.Hostname(); err != nil {
+					return fmt.Errorf("hostname: %w (pass --name)", err)
+				}
+			}
+			c, ok, err := brokerFromFlags(manifestPath, overlayPath)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return exitcode.New(exitcode.BadArgs, errors.New("the manifest declares no broker"))
+			}
+			var out struct {
+				MachineID     string `json:"machine_id"`
+				MachineSecret string `json:"machine_secret"`
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), agentCallTimeout)
+			defer cancel()
+			if err := zenieclient.New(c).Call(ctx, "seat_register", map[string]any{"name": name}, &out); err != nil {
+				return err
+			}
+			if out.MachineID == "" || out.MachineSecret == "" {
+				return errors.New("zenie returned no machine credential")
+			}
+			if err := agentseat.Save(home, agentseat.Machine{ID: out.MachineID, Secret: out.MachineSecret, Name: name}); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "registered %q as %s\n", name, out.MachineID)
+			return nil
+		},
+	}
+	register.Flags().StringVar(&name, "name", "", "name of this machine (default: the hostname)")
+
+	unregister := &cobra.Command{
+		Use:           "unregister",
+		Short:         "Gỡ seat của máy này; job đang chờ quay về đường thường", //znf:allow-lang
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := homeOf()
+			if err != nil {
+				return err
+			}
+			m, err := needMachine(home)
+			if err != nil {
+				return err
+			}
+			if err := seatCall(cmd, "seat_unregister", m, nil); err != nil {
+				// zenie no longer knows this seat: the local credential is dead weight.
+				var te *zenieclient.ToolError
+				if !errors.As(err, &te) || te.Code != "machine_auth" {
+					return err
+				}
+			}
+			if err := agentseat.Remove(home); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "unregistered %s\n", m.ID)
+			return nil
+		},
+	}
+
+	pauseResume := func(use, short string, paused bool, done string) *cobra.Command {
+		return &cobra.Command{
+			Use:           use,
+			Short:         short,
+			Args:          cobra.NoArgs,
+			SilenceUsage:  true,
+			SilenceErrors: true,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				home, err := homeOf()
+				if err != nil {
+					return err
+				}
+				m, err := needMachine(home)
+				if err != nil {
+					return err
+				}
+				if err := seatCall(cmd, "seat_pause", m, map[string]any{"paused": paused}); err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), done)
+				return nil
+			},
+		}
+	}
+
+	status := &cobra.Command{
+		Use:           "status",
+		Short:         "Xem seat, trạng thái poll và job đang chạy của máy này", //znf:allow-lang
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := homeOf()
+			if err != nil {
+				return err
+			}
+			m, ok, err := agentseat.Load(home)
+			if err != nil {
+				return err
+			}
+			w := cmd.OutOrStdout()
+			if !ok {
+				_, _ = fmt.Fprintln(w, "not registered; run `zenify agent register`")
+				return nil
+			}
+			_, _ = fmt.Fprintf(w, "seat:     %s (%s)\n", m.Name, m.ID)
+			s, has, err := agentseat.LoadState(home)
+			if err != nil {
+				return err
+			}
+			if !has {
+				_, _ = fmt.Fprintln(w, "daemon:   no state yet (`zenify agent serve` has not run)")
+				return nil
+			}
+			printAgentState(w, s, time.Now())
+			return nil
+		},
+	}
+
+	cmd.AddCommand(register, unregister,
+		pauseResume("pause", "Tạm dừng nhận job, không gỡ đăng ký", true, "paused: zenie will not hand this machine new jobs"), //znf:allow-lang
+		pauseResume("resume", "Nhận job trở lại sau khi pause", false, "resumed"),                                              //znf:allow-lang
+		status)
+	cmd.PersistentFlags().StringVar(&manifestPath, "manifest", "", brokerManifestUsage)
+	cmd.PersistentFlags().StringVar(&overlayPath, "overlay", "", brokerOverlayUsage)
+	return cmd
+}
+
+func printAgentState(w io.Writer, s agentseat.State, now time.Time) {
+	if s.Polling {
+		_, _ = fmt.Fprintln(w, "polling:  yes")
+	} else if s.Reason != "" {
+		_, _ = fmt.Fprintf(w, "polling:  no (%s)\n", s.Reason)
+	} else {
+		_, _ = fmt.Fprintln(w, "polling:  no")
+	}
+	if s.Sandbox != "" {
+		_, _ = fmt.Fprintf(w, "sandbox:  %s\n", s.Sandbox)
+	}
+	if s.RunID != "" {
+		_, _ = fmt.Fprintf(w, "job:      %s\n", s.RunID)
+		if s.Worktree != "" {
+			_, _ = fmt.Fprintf(w, "worktree: %s\n", s.Worktree)
+		}
+		tmux := s.Tmux
+		if tmux == "" {
+			tmux = "zenie-" + s.RunID
+		}
+		_, _ = fmt.Fprintf(w, "attach:   tmux attach -t %s\n", tmux)
+	} else {
+		_, _ = fmt.Fprintln(w, "job:      none")
+	}
+	if age := now.Sub(s.UpdatedAt); !s.UpdatedAt.IsZero() {
+		_, _ = fmt.Fprintf(w, "updated:  %s ago", age.Round(time.Second))
+		if age > 3*time.Minute {
+			_, _ = fmt.Fprint(w, " (stale: the daemon may be stopped)")
+		}
+		_, _ = fmt.Fprintln(w)
+	}
+}

@@ -79,11 +79,11 @@ func TestCallSSE(t *testing.T) {
 
 func TestCallToolError(t *testing.T) {
 	cases := map[string]string{
-		"stale_run: job đã fallback":   "stale_run",
-		"machine_auth: secret sai":     "machine_auth",
-		"seat_limit: đủ 3 máy":         "seat_limit",
-		"bad_report: report quá lớn":   "bad_report",
-		"name phải có 1 tới 60 ký tự.": "",
+		"stale_run: refused":         "stale_run",
+		"machine_auth: refused":      "machine_auth",
+		"seat_limit: refused":        "seat_limit",
+		"bad_report: refused":        "bad_report",
+		"name must be 1 to 60 chars": "",
 	}
 	for text, code := range cases {
 		c := newTest(t, func(w http.ResponseWriter, _ *http.Request) {
