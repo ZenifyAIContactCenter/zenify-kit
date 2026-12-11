@@ -15,15 +15,36 @@ const (
 
 // UnitFile returns where the user-service definition lives and its content; ("", nil) for an unsupported OS.
 func UnitFile(goos, exe, home string) (path string, body []byte) {
+	return UnitFileWith(goos, exe, home, UnitOptions{})
+}
+
+// UnitOptions is what install captures for the service: the daemon runs with the service manager's bare PATH, so the
+// PATH of the installing shell (where claude, tmux and gh were found) is written into the unit.
+type UnitOptions struct {
+	Path string
+	// Args are appended to `agent serve` (each one a separate argument).
+	Args []string
+}
+
+// UnitFileWith is UnitFile with the options above.
+func UnitFileWith(goos, exe, home string, opt UnitOptions) (path string, body []byte) {
 	switch goos {
 	case "linux":
 		exec := exe
 		if strings.ContainsAny(exe, " \t\"'\\$%") {
 			exec = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, `$`, `$$`).Replace(exe) + `"`
 		}
+		execLine := exec + " agent serve"
+		for _, a := range opt.Args {
+			execLine += " " + systemdQuote(a)
+		}
+		env := ""
+		if opt.Path != "" {
+			env = "Environment=" + systemdQuote("PATH="+opt.Path) + "\n"
+		}
 		return filepath.Join(home, ".config", "systemd", "user", systemdUnit+".service"),
 			[]byte("[Unit]\nDescription=Zenify personal agent seat\nAfter=network-online.target\n\n" +
-				"[Service]\nExecStart=" + exec + " agent serve\nRestart=on-failure\nRestartSec=5\n" +
+				"[Service]\nExecStart=" + execLine + "\n" + env + "Restart=on-failure\nRestartSec=5\n" +
 				// The job sessions live in tmux: a restart of the daemon must not take them down; serve recovers them.
 				"KillMode=process\n\n" +
 				"[Install]\nWantedBy=default.target\n")
@@ -40,8 +61,8 @@ func UnitFile(goos, exe, home string) (path string, body []byte) {
   <array>
     <string>` + xmlEsc(exe) + `</string>
     <string>agent</string>
-    <string>serve</string>
-  </array>
+    <string>serve</string>` + plistArgs(opt.Args) + `
+  </array>` + plistEnv(opt.Path) + `
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -56,6 +77,29 @@ func UnitFile(goos, exe, home string) (path string, body []byte) {
 		return filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist"), b.Bytes()
 	}
 	return "", nil
+}
+
+// systemdQuote quotes one word of a unit line when it needs it (space, quote, backslash, $ or %).
+func systemdQuote(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\"'\\$%") {
+		return s
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, `$`, `$$`).Replace(s) + `"`
+}
+
+func plistArgs(args []string) string {
+	var b strings.Builder
+	for _, a := range args {
+		b.WriteString("\n    <string>" + xmlEsc(a) + "</string>")
+	}
+	return b.String()
+}
+
+func plistEnv(path string) string {
+	if path == "" {
+		return ""
+	}
+	return "\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>" + xmlEsc(path) + "</string>\n  </dict>"
 }
 
 func xmlEsc(s string) string {

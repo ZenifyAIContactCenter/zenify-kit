@@ -21,7 +21,7 @@ Máy offline, daemon chết hoặc không nhận job thì zenie tự chuyển jo
 |---|---|
 | `zenify agent register` | Đăng ký máy này làm seat (một lần mỗi máy, `--name` đặt tên máy). |
 | `zenify agent serve` | Chạy daemon: long-poll zenie, nhận job, mở phiên, báo kết quả. Thường do service chạy; chạy tay để xem log. |
-| `zenify agent install` | Cài daemon thành service của user (systemd trên Linux, launchd trên macOS) và chạy ngay. |
+| `zenify agent install` | Cài daemon thành service của user (systemd trên Linux, launchd trên macOS) và chạy ngay; ghi `PATH` hiện tại và `--manifest`/`--overlay` (nếu có) vào service. |
 | `zenify agent stop` | Dừng và gỡ service; phiên tmux đang chạy được giữ nguyên. |
 | `zenify agent status` | In seat, trạng thái poll, sandbox, job đang chạy và lệnh `tmux attach`. Không gọi mạng, không in secret. |
 | `zenify agent pause` | Zenie không giao job mới về máy nữa, vẫn giữ đăng ký. |

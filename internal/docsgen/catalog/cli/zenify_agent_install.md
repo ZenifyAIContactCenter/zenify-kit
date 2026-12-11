@@ -7,7 +7,7 @@ Một lần sau `zenify agent register`, để máy tự nhận job khi đăng n
 
 ## Kết quả
 
-In đường dẫn file service. Chưa đăng ký máy thì in cảnh báo (service vẫn cài, chờ tới khi `register`). Hệ điều hành khác bị từ chối.
+Ghi `PATH` của shell đang chạy lệnh vào service (để service tìm thấy `claude`, `tmux`, `gh` cài ở `~/.local/bin`...), và truyền `--manifest`/`--overlay` (đường dẫn tuyệt đối) cho `agent serve` nếu bạn đưa vào. In đường dẫn file service. Chưa đăng ký máy thì in cảnh báo (service vẫn cài, chờ tới khi `register`). Hệ điều hành khác bị từ chối.
 
 ## Cờ
 

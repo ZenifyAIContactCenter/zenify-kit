@@ -7,7 +7,7 @@ Khi không muốn máy này nhận job nữa mà vẫn giữ đăng ký (dùng `
 
 ## Kết quả
 
-Chạy `systemctl --user disable --now zenify-agent` (Linux) hoặc `launchctl bootout gui/<uid>` (macOS) rồi xoá file service.
+Chạy `systemctl --user disable --now zenify-agent` (Linux) hoặc `launchctl bootout gui/<uid>` (macOS) rồi xoá file service. Lỗi của launchd/systemd chỉ được bỏ qua khi service vốn chưa được nạp (`not loaded`, `No such process`); lỗi khác được trả về và lệnh không in `stopped`.
 
 ## Cờ
 

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -132,8 +133,13 @@ func newAgentCmd() *cobra.Command {
 			if out.MachineID == "" || out.MachineSecret == "" {
 				return errors.New("zenie returned no machine credential")
 			}
-			if err := agentseat.Save(home, agentseat.Machine{ID: out.MachineID, Secret: out.MachineSecret, Name: name}); err != nil {
-				return err
+			fresh := agentseat.Machine{ID: out.MachineID, Secret: out.MachineSecret, Name: name}
+			if err := agentseat.Save(home, fresh); err != nil {
+				// The credential exists only in this process: zenie would keep a seat nobody can use. Undo it.
+				if uerr := seatCall(cmd, "seat_unregister", fresh, nil); uerr != nil {
+					return fmt.Errorf("saving the machine credential failed (%w) and so did removing the new seat %s from zenie (%v): remove it by hand", err, fresh.ID, uerr)
+				}
+				return fmt.Errorf("saving the machine credential failed (%w); the new seat %s was removed from zenie again", err, fresh.ID)
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "registered %q as %s\n", name, out.MachineID)
 			return nil
@@ -395,7 +401,18 @@ func newAgentCmd() *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("own path: %w", err)
 				}
-				path, body := agentseat.UnitFile(agentGOOS, exe, home)
+				opt := agentseat.UnitOptions{Path: os.Getenv("PATH")}
+				for _, f := range []struct{ flag, val string }{{"--manifest", manifestPath}, {"--overlay", overlayPath}} {
+					if f.val == "" {
+						continue
+					}
+					abs, err := filepath.Abs(f.val)
+					if err != nil {
+						return fmt.Errorf("%s: %w", f.flag, err)
+					}
+					opt.Args = append(opt.Args, f.flag, abs)
+				}
+				path, body := agentseat.UnitFileWith(agentGOOS, exe, home, opt)
 				if path == "" {
 					return exitcode.New(exitcode.BadArgs, fmt.Errorf("no user service for %s", agentGOOS))
 				}
@@ -424,7 +441,10 @@ func newAgentCmd() *cobra.Command {
 				// The unit file goes even when the manager refuses to stop it (launchd: "not loaded"), so a stopped seat never comes back at login.
 				var stopErr error
 				for _, argv := range agentseat.StopCmds(agentGOOS, path, agentUID()) {
-					if err := agentExec(argv, w); err != nil && stopErr == nil {
+					var buf bytes.Buffer
+					err := agentExec(argv, &buf)
+					_, _ = w.Write(buf.Bytes())
+					if err != nil && !serviceNotLoaded(buf.String()+" "+err.Error()) && stopErr == nil {
 						stopErr = fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
 					}
 				}
@@ -432,10 +452,8 @@ func newAgentCmd() *cobra.Command {
 					return err
 				}
 				if stopErr != nil {
-					if agentGOOS != "darwin" {
-						return stopErr
-					}
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: %v (continuing: the plist is removed)\n", stopErr)
+					// Only "not loaded" counts as stopped; the unit file is gone either way, so it does not come back at login.
+					return fmt.Errorf("%w (the service file is removed, but the daemon may still be running)", stopErr)
 				}
 				_, _ = fmt.Fprintln(w, "stopped and removed the service")
 				return nil
@@ -452,6 +470,12 @@ func newAgentCmd() *cobra.Command {
 	cmd.PersistentFlags().StringVar(&manifestPath, "manifest", "", brokerManifestUsage)
 	cmd.PersistentFlags().StringVar(&overlayPath, "overlay", "", brokerOverlayUsage)
 	return cmd
+}
+
+// serviceNotLoaded: the service manager says there was nothing to stop.
+func serviceNotLoaded(msg string) bool {
+	msg = strings.ToLower(msg)
+	return strings.Contains(msg, "not loaded") || strings.Contains(msg, "no such process") || strings.Contains(msg, "could not find service")
 }
 
 // staleAfter: an idle job_wait holds 840 s, so the state file is rewritten at least every 14 minutes.

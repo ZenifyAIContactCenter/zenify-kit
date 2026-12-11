@@ -64,7 +64,16 @@ func GuardRun(in io.Reader, ri RunInfo) (blockMsg string, block bool) {
 
 // resolveReal cleans p and resolves symlinks on its longest existing ancestor,
 // re-appending the not-yet-existing tail.
-func resolveReal(p string) string {
+func resolveReal(p string) string { return resolveRealHops(p, 0) }
+
+// maxSymlinkHops bounds how many dangling symlinks resolveReal follows by hand (a loop would never end).
+const maxSymlinkHops = 40
+
+// symlinkLoopPath is what a path that needs more hops resolves to: it lies inside no directory, so every check
+// that asks "is this inside an allowed directory" fails and the write is blocked.
+const symlinkLoopPath = "/\x00zenify-symlink-loop"
+
+func resolveRealHops(p string, hops int) string {
 	p = filepath.Clean(p)
 	var tail []string
 	for cur := p; ; {
@@ -79,7 +88,10 @@ func resolveReal(p string) string {
 				if !filepath.IsAbs(dest) {
 					dest = filepath.Join(filepath.Dir(cur), dest)
 				}
-				return resolveReal(dest)
+				if hops >= maxSymlinkHops {
+					return symlinkLoopPath
+				}
+				return resolveRealHops(dest, hops+1)
 			}
 		}
 		parent := filepath.Dir(cur)

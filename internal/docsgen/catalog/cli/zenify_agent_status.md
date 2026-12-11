@@ -7,7 +7,7 @@ Khi cần biết daemon có đang poll không, vì sao không (thiếu `tmux`, `
 
 ## Kết quả
 
-In tên và id seat, `polling`, `sandbox`, job đang chạy kèm worktree và lệnh `tmux attach -t zenie-<run_id>`. Không bao giờ in secret. State cũ hơn 3 phút được đánh dấu stale (daemon có thể đã dừng).
+In tên và id seat, `polling`, `sandbox`, job đang chạy kèm worktree và lệnh `tmux attach -t zenie-<run_id>`. Không bao giờ in secret. State cũ hơn 16 phút được đánh dấu stale (daemon có thể đã dừng).
 
 ## Cờ
 
