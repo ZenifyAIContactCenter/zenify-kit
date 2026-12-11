@@ -28,6 +28,7 @@ Gõ `zenify <lệnh> --help` để xem cú pháp của từng lệnh. Lệnh có
 
 ## Lệnh liên quan
 
+- [zenify agent](./zenify_agent): Nhóm lệnh đăng ký máy dev làm seat cá nhân để zenie giao job bug về máy này.
 - [zenify analyze](./zenify_analyze): Kiểm tra cơ học một cặp spec và plan trước khi code: coverage FR, marker còn sót, cấu trúc Brief.
 - [zenify await](./zenify_await): Dừng một lượt chạy không người ở cổng cần người duyệt, ghi bản ghi await rồi thoát mã 8.
 - [zenify broker](./zenify_broker): Nhóm lệnh làm việc với credential broker của zenify.
