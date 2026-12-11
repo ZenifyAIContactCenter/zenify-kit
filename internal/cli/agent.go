@@ -7,9 +7,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/agentseat"
@@ -26,6 +30,15 @@ var userHomeDir = os.UserHomeDir
 var (
 	reportPR   = agentseat.ExecPR
 	reportHead = agentseat.ExecHead
+)
+
+// runServe is the serve loop `agent serve` starts; a test swaps it.
+var runServe = func(ctx context.Context, cfg agentseat.Config) error { return agentseat.NewDaemon(cfg).Serve(ctx) }
+
+// agentExe and agentGOOS are the binary path and OS the daemon reports; a test swaps them.
+var (
+	agentExe  = os.Executable
+	agentGOOS = runtime.GOOS
 )
 
 // agentCallTimeout bounds the short seat_* calls (job_wait uses its own).
@@ -251,13 +264,75 @@ func newAgentCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return agentseat.WriteReport(out, rep)
+			if err := agentseat.WriteReport(out, rep); err != nil {
+				return err
+			}
+			// The next turn's report counts tokens and the seat limit from here on.
+			if fi, err := os.Stat(hook.TranscriptPath); err == nil && hook.TranscriptPath != "" {
+				_ = os.WriteFile(filepath.Join(out, "transcript-from"), []byte(strconv.FormatInt(fi.Size(), 10)+"\n"), 0o600)
+			}
+			return nil
 		},
 	}
 	report.Flags().StringVar(&runID, "run", "", "run_id of the job this session works on")
 	_ = report.MarkFlagRequired("run")
 
-	cmd.AddCommand(register, unregister, report,
+	var workspaceFlag string
+	serve := &cobra.Command{
+		Use:           "serve",
+		Short:         "Chạy daemon: nhận job từ zenie, mở phiên Claude Code trong worktree riêng", //znf:allow-lang
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := homeOf()
+			if err != nil {
+				return err
+			}
+			cwd, _ := os.Getwd()
+			ws, _, ok := resolveWorkspace(cwd, workspaceFlag, os.Getenv, userHomeDir)
+			if !ok {
+				return exitcode.New(exitcode.BadArgs, errors.New("no workspace: run `zenify up` or pass --workspace"))
+			}
+			overlay := overlayPath
+			if overlay == "" {
+				overlay = filepath.Join(ws, ".zenify-overlay.yaml")
+			}
+			m, err := brokerManifest(manifestPath, overlay)
+			if err != nil {
+				return err
+			}
+			c, ok := newBrokerClient(m)
+			if !ok {
+				return exitcode.New(exitcode.BadArgs, errors.New("the manifest declares no broker"))
+			}
+			exe, err := agentExe()
+			if err != nil {
+				return fmt.Errorf("own path: %w", err)
+			}
+			addServicePath(home)
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return runServe(ctx, agentseat.Config{
+				Home: home, Workspace: ws, AwaitDir: awaitDir(), Exe: exe, GOOS: agentGOOS,
+				// The manifest + overlay own the name -> path mapping: a repo need not live at <workspace>/repos/<name>.
+				RepoPath: func(name string) (string, error) {
+					r, ok := m.ByName(name)
+					if !ok {
+						return "", fmt.Errorf("repo %q is not in the manifest", name)
+					}
+					if filepath.IsAbs(r.Path) {
+						return r.Path, nil
+					}
+					return filepath.Join(ws, r.Path), nil
+				},
+				Caller: zenieclient.New(c), Runner: agentseat.TmuxRunner{}, AuthOK: claudeLoggedIn, Log: cmd.ErrOrStderr(),
+			})
+		},
+	}
+	serve.Flags().StringVar(&workspaceFlag, "workspace", "", "workspace root (default: the one `zenify up` last applied)")
+
+	cmd.AddCommand(register, unregister, report, serve,
 		pauseResume("pause", "Tạm dừng nhận job, không gỡ đăng ký", true, "paused: zenie will not hand this machine new jobs"), //znf:allow-lang
 		pauseResume("resume", "Nhận job trở lại sau khi pause", false, "resumed"),                                              //znf:allow-lang
 		status)
@@ -297,4 +372,35 @@ func printAgentState(w io.Writer, s agentseat.State, now time.Time) {
 		}
 		_, _ = fmt.Fprintln(w)
 	}
+}
+
+// claudeLoggedIn asks `claude auth status`; an answer it cannot read (an older CLI) counts as logged in,
+// since blocking the daemon on a guess is worse than letting the session itself fail loudly.
+func claudeLoggedIn() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, "claude", "auth", "status").Output()
+	var st struct {
+		LoggedIn *bool `json:"loggedIn"`
+	}
+	if json.Unmarshal(out, &st) == nil && st.LoggedIn != nil && !*st.LoggedIn {
+		return errors.New("run `claude auth login`")
+	}
+	return nil
+}
+
+// addServicePath puts the places claude, tmux and gh usually live on PATH: a systemd or launchd user service
+// starts with a short one that lacks ~/.local/bin and /opt/homebrew/bin.
+func addServicePath(home string) {
+	have := filepath.SplitList(os.Getenv("PATH"))
+	seen := map[string]bool{}
+	for _, p := range have {
+		seen[p] = true
+	}
+	for _, p := range []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".claude", "local"), "/opt/homebrew/bin", "/usr/local/bin"} {
+		if !seen[p] {
+			have = append(have, p)
+		}
+	}
+	_ = os.Setenv("PATH", strings.Join(have, string(os.PathListSeparator)))
 }

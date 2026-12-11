@@ -16,7 +16,7 @@ zenify agent
 
 ## Khi nào dùng
 
-Khi bạn là owner của lỗi PostHog và muốn zenie giao job sửa lỗi về máy của chính bạn, chạy trong phiên Claude có Remote Control. Các lệnh con: `register`, `unregister`, `pause`, `resume`, `status`. Máy nhận job qua long-poll tới zenie bằng credential broker. `machine_id` và `machine_secret` lưu ở `~/.zenify/agent/machine.json` (quyền 0600, không bao giờ được in).
+Khi bạn là owner của lỗi PostHog và muốn zenie giao job sửa lỗi về máy của chính bạn, chạy trong phiên Claude có Remote Control. Các lệnh con: `register`, `unregister`, `pause`, `resume`, `status`, `serve`; `report` là hook của phiên job. Máy nhận job qua long-poll tới zenie bằng credential broker. `machine_id` và `machine_secret` lưu ở `~/.zenify/agent/machine.json` (quyền 0600, không bao giờ được in).
 
 ## Kết quả
 
@@ -42,6 +42,7 @@ zenify agent status
 - [zenify agent register](./zenify_agent_register): Đăng ký máy này làm seat cá nhân (tối đa 3 máy mỗi login GitHub).
 - [zenify agent report](./zenify_agent_report): Hook Stop của phiên seat cá nhân: ghi $ZNF_OUT/report.json theo hợp đồng result.json của zenie.
 - [zenify agent resume](./zenify_agent_resume): Nhận job trở lại sau `zenify agent pause`.
+- [zenify agent serve](./zenify_agent_serve): Chạy daemon của seat: long-poll zenie lấy job, mở phiên Claude Code trong worktree riêng và báo kết quả về.
 - [zenify agent status](./zenify_agent_status): Xem seat, trạng thái poll và job đang chạy của máy này.
 - [zenify agent unregister](./zenify_agent_unregister): Gỡ seat của máy này; job đang chờ hoặc đang chạy của máy quay về đường thường.
 

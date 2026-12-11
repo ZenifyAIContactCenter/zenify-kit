@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/agentseat"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/brokerclient"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 )
 
@@ -189,5 +191,78 @@ func TestAgentReportNeedsOutDir(t *testing.T) {
 	_, _, err := execCmd(cmd, "report", "--run", "r1")
 	if err == nil || exitcode.Code(err) == exitcode.BadArgs {
 		t.Fatalf("err = %v (a Stop hook must never exit 2)", err)
+	}
+}
+
+func TestAgentReportRecordsTranscriptSize(t *testing.T) {
+	out := t.TempDir()
+	t.Setenv("ZENIFY_HOME", t.TempDir())
+	t.Setenv("ZNF_OUT", out)
+	savedPR, savedHead := reportPR, reportHead
+	reportPR = func(string) (agentseat.PRInfo, bool, error) { return agentseat.PRInfo{}, false, nil }
+	reportHead = func(string) (string, error) { return "", nil }
+	t.Cleanup(func() { reportPR, reportHead = savedPR, savedHead })
+	tr := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(tr, []byte("{}\n{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newAgentCmd()
+	cmd.SetIn(strings.NewReader(`{"session_id":"s","transcript_path":"` + tr + `","cwd":"/wt"}`))
+	if _, _, err := execCmd(cmd, "report", "--run", "r9"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(out, "transcript-from")); strings.TrimSpace(string(b)) != "6" {
+		t.Fatalf("transcript-from = %q", b)
+	}
+}
+
+// agentServeFixture makes a workspace whose overlay maps contact-center-be to contactcenter-be, and a manifest with a broker.
+func agentServeFixture(t *testing.T) (ws, manifest string) {
+	t.Helper()
+	ws = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, ".zenify"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for f, c := range map[string]string{
+		filepath.Join(ws, ".zenify", "manifest.json"): "{}",
+		filepath.Join(ws, ".zenify-overlay.yaml"):     "repos:\n  - {name: contact-center-be, path: contactcenter-be}\n",
+	} {
+		if err := os.WriteFile(f, []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest = filepath.Join(t.TempDir(), "repos.yaml")
+	y := "org: o\nrepos:\n  - {name: contact-center-be, url: u, path: repos/contact-center-be}\n  - {name: web, url: u2, path: repos/web}\nbroker:\n  url: https://broker.example\n"
+	if err := os.WriteFile(manifest, []byte(y), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return ws, manifest
+}
+
+func TestAgentServeWiresWorkspaceOverlayAndRunner(t *testing.T) {
+	home := agentHomeFor(t)
+	ws, mp := agentServeFixture(t)
+	var got agentseat.Config
+	saved, savedExe := runServe, agentExe
+	runServe = func(_ context.Context, cfg agentseat.Config) error { got = cfg; return nil }
+	agentExe = func() (string, error) { return "/opt/zenify", nil }
+	t.Cleanup(func() { runServe, agentExe = saved, savedExe })
+	tuneBrokerClient = func(*brokerclient.Client) {}
+	t.Cleanup(func() { tuneBrokerClient = nil })
+	if _, _, err := execCmd(newAgentCmd(), "serve", "--workspace", ws, "--manifest", mp); err != nil {
+		t.Fatal(err)
+	}
+	if got.Home != home || got.Workspace != canonicalPath(ws) || got.Exe != "/opt/zenify" || got.Caller == nil || got.Runner == nil {
+		t.Fatalf("cfg = %+v", got)
+	}
+	// The overlay (default <workspace>/.zenify-overlay.yaml) decides where a repo lives.
+	if p, err := got.RepoPath("contact-center-be"); err != nil || p != filepath.Join(canonicalPath(ws), "contactcenter-be") {
+		t.Fatalf("overlay path = %q %v", p, err)
+	}
+	if p, _ := got.RepoPath("web"); p != filepath.Join(canonicalPath(ws), "repos", "web") {
+		t.Fatalf("manifest path = %q", p)
+	}
+	if _, err := got.RepoPath("nope"); err == nil {
+		t.Fatal("an unknown repo must be an error")
 	}
 }
