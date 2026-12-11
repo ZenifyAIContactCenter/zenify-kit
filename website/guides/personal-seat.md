@@ -12,7 +12,7 @@ Máy offline, daemon chết hoặc không nhận job thì zenie tự chuyển jo
 
 - Zenie phải bật `ZENIE_PERSONAL_SEATS=1`. Mặc định tắt; khi tắt, seat đã đăng ký không nhận job nào.
 - Login GitHub của bạn đã gắn với một người đang hoạt động trong zenie (nhắn zenie trên Telegram nếu chưa).
-- Trên PATH có `tmux`, `claude` (đã đăng nhập) và `gh`. Thiếu thứ gì thì daemon không gọi zenie, ghi lý do vào state và thử lại sau 60 giây; xem bằng `zenify agent status`.
+- Trên PATH có `tmux`, `claude` (đã đăng nhập) và `gh`. Thiếu thứ gì thì daemon không nhận job mới, ghi lý do vào state và thử lại sau 60 giây (job đang chạy vẫn được giám sát và gia hạn lease); xem bằng `zenify agent status`.
 - Mỗi login có tối đa 3 máy; lần đăng ký thứ 4 bị từ chối với `seat_limit`.
 
 ## Lệnh

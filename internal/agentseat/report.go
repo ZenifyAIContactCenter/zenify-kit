@@ -59,6 +59,9 @@ type ReportInput struct {
 	PR func(dir string) (pr PRInfo, ok bool, err error)
 	// Head returns the commit checked out in dir.
 	Head func(dir string) (string, error)
+	// Ahead reports whether prHead is an ancestor of the commit checked out in dir, i.e. the run committed on top of the
+	// PR and has not pushed yet. nil: never ahead.
+	Ahead func(dir, prHead string) bool
 }
 
 var redactPatterns = []*regexp.Regexp{
@@ -127,6 +130,14 @@ func outcome(in ReportInput, red func(string) string) (map[string]any, error) {
 		}
 	}
 	if rep, err := prOutcome(in, red); err != nil || rep != nil {
+		// As agent-report.mjs: a PR that existed before the run (this chain already reported it, or the run began at its
+		// head) shows nothing done, so the usage limit the run hit is what it ended in.
+		if rep != nil && err == nil && (rep["outcome"] == "pr" || rep["outcome"] == "moved") &&
+			(sentHas(in.OutDir, "pr", "moved") || (in.HeadBefore != "" && rep["head_sha"] == strings.TrimSpace(in.HeadBefore))) {
+			if lim := seatLimit(in); lim != nil {
+				return lim, nil
+			}
+		}
 		return rep, err
 	}
 	if nc != nil {
@@ -465,6 +476,10 @@ func prOutcome(in ReportInput, red func(string) string) (map[string]any, error) 
 	}
 	rep := map[string]any{"repo": m[1], "pr_number": pr.Number, "head_sha": pr.HeadSHA}
 	if strings.TrimSpace(head) != pr.HeadSHA {
+		// The run committed on top of the PR and did not push: nothing moved, the next Stop looks again.
+		if in.Ahead != nil && in.Ahead(in.Cwd, pr.HeadSHA) {
+			return nil, nil
+		}
 		rep["outcome"] = "moved"
 		return rep, nil
 	}
@@ -678,6 +693,16 @@ func ExecHead(dir string) (string, error) {
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
+}
+
+// ExecAhead is `git merge-base --is-ancestor <prHead> HEAD` in dir.
+func ExecAhead(dir, prHead string) bool {
+	if !commitRE.MatchString(prHead) {
+		return false
+	}
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", prHead, "HEAD") //nolint:gosec // prHead is 40 hex
+	cmd.Dir = dir
+	return cmd.Run() == nil
 }
 
 // sentHas reports whether the daemon delivered a report of one of these outcomes for this run (out/sent.json).

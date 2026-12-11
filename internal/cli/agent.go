@@ -274,7 +274,7 @@ func newAgentCmd() *cobra.Command {
 			rep, err := agentseat.BuildReport(agentseat.ReportInput{
 				RunID: runID, SessionID: hook.SessionID, TranscriptPath: hook.TranscriptPath, TranscriptFrom: from,
 				Cwd: hook.Cwd, HeadBefore: headBefore, OutDir: out, AwaitDir: awaitDir(), KitVersion: version.Current(), Secrets: secrets,
-				PR: reportPR, Head: reportHead,
+				PR: reportPR, Head: reportHead, Ahead: agentseat.ExecAhead,
 			})
 			if err != nil {
 				return err

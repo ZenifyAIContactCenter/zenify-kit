@@ -262,6 +262,13 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	for ctx.Err() == nil {
 		if reason := d.preflight(); reason != "" {
 			d.setState(false, reason)
+			if d.cur != nil {
+				// A run is still going: it keeps its lease and its report goes out; only new jobs wait for preflight.
+				d.servicePending(ctx)
+				d.supervise(ctx)
+				d.sleep(ctx, d.cfg.Tick)
+				continue
+			}
 			d.sleep(ctx, d.cfg.PreflightSleep)
 			continue
 		}
@@ -696,6 +703,14 @@ func (d *Daemon) startFollowup(j Job) error {
 		if err := d.cfg.Runner.Inject(Session{Name: prev.Tmux}, j.Message); err == nil {
 			info := prev
 			info.RunID = j.RunID
+			// recover reads the job and its start time (the file's mtime) from the run's own in/job.json.
+			rd := RunDir(d.cfg.Home, j.RunID)
+			if err := os.MkdirAll(filepath.Join(rd, "in"), 0o700); err != nil {
+				return err
+			}
+			if err := writeFile(filepath.Join(rd, "in", "job.json"), append([]byte(j.Raw), '\n')); err != nil {
+				return err
+			}
 			if err := SaveRun(d.cfg.Home, info); err != nil {
 				return err
 			}
@@ -825,6 +840,10 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 	var te *zenieclient.ToolError
 	switch {
 	case err == nil:
+		if oc == "await" {
+			// Before the mark: a restart between the two must not see this await as new.
+			ensureAwaitBefore(r.info.Out, rep["await_id"])
+		}
 		d.markSent(r.info.Out, mark, oc)
 	case errors.As(err, &te) && te.Code == "stale_run":
 		d.logf("run %s: report refused as stale; dropped", r.job.RunID)
@@ -844,13 +863,6 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 		return true
 	}
 	if oc == "await" {
-		if id, _ := rep["await_id"].(string); safeIDRE.MatchString(id) {
-			f, err := os.OpenFile(filepath.Join(r.info.Out, "await-before.txt"), os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600) //nolint:gosec // G304 -- the run's own out dir
-			if err == nil {
-				_, _ = f.WriteString(id + ".json\n")
-				_ = f.Close()
-			}
-		}
 		r.phase = phaseAwaiting
 		d.setState(true, "")
 		return true
@@ -859,6 +871,28 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 	// head_sha is never reported twice; the session stays for followups.
 	d.free()
 	return true
+}
+
+// ensureAwaitBefore lists the await record id in out/await-before.txt unless it is there: an await already
+// delivered is then not taken for a new one by the next report.
+func ensureAwaitBefore(out string, awaitID any) {
+	id, _ := awaitID.(string)
+	if !safeIDRE.MatchString(id) {
+		return
+	}
+	path := filepath.Join(out, "await-before.txt")
+	if b, err := os.ReadFile(path); err == nil { //nolint:gosec // G304 -- the run's own out dir
+		for _, n := range strings.Split(string(b), "\n") {
+			if strings.TrimSpace(n) == id+".json" {
+				return
+			}
+		}
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600) //nolint:gosec // G304 -- the run's own out dir
+	if err == nil {
+		_, _ = f.WriteString(id + ".json\n")
+		_ = f.Close()
+	}
 }
 
 // sendReport is job_report with up to three attempts for a network error; a tool refusal is final.
@@ -950,9 +984,12 @@ func (d *Daemon) recover(ctx context.Context) {
 		return
 	}
 	ri, ok, err := LoadRun(d.cfg.Home, s.RunID)
-	if err != nil || !ok || ri.Tmux == "" || !d.cfg.Runner.Alive(Session{Name: ri.Tmux}) {
+	if err != nil || !ok || ri.Tmux == "" {
 		return
 	}
+	// A session that ended while the daemon was down may have left a report no one sent: supervise sends it, or
+	// releases the job when there is none.
+	alive := d.cfg.Runner.Alive(Session{Name: ri.Tmux})
 	j := Job{RunID: ri.RunID}
 	started := d.cfg.Now()
 	jobPath := filepath.Join(RunDir(d.cfg.Home, ri.RunID), "in", "job.json")
@@ -985,13 +1022,14 @@ func (d *Daemon) recover(ctx context.Context) {
 			case oc == "await":
 				r.seen = mark
 				r.phase = phaseAwaiting
+				ensureAwaitBefore(ri.Out, rep["await_id"])
 			case oc != "" && oc != "none":
 				d.logf("run %s: its %s report was delivered before the restart; nothing to recover", ri.RunID, oc)
 				return
 			}
 		}
 	}
-	if r.phase == phaseRunning {
+	if r.phase == phaseRunning && alive {
 		ok, err := d.heartbeat(ctx, ri.RunID)
 		switch {
 		case err != nil:
