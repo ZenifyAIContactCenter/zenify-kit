@@ -700,19 +700,21 @@ func (d *Daemon) startFollowup(j Job) error {
 	if d.cfg.Runner.Alive(Session{Name: prev.Tmux}) {
 		// A report left from an earlier turn must not be taken for this one.
 		_ = os.Remove(filepath.Join(prev.Out, "report.json"))
+		// recover reads the job and its start time (the file's mtime) from the run's own in/job.json. Written before the
+		// inject: a failure here releases a job the session never saw.
+		rd := RunDir(d.cfg.Home, j.RunID)
+		if err := os.MkdirAll(filepath.Join(rd, "in"), 0o700); err != nil {
+			return err
+		}
+		if err := writeFile(filepath.Join(rd, "in", "job.json"), append([]byte(j.Raw), '\n')); err != nil {
+			return err
+		}
 		if err := d.cfg.Runner.Inject(Session{Name: prev.Tmux}, j.Message); err == nil {
 			info := prev
 			info.RunID = j.RunID
-			// recover reads the job and its start time (the file's mtime) from the run's own in/job.json.
-			rd := RunDir(d.cfg.Home, j.RunID)
-			if err := os.MkdirAll(filepath.Join(rd, "in"), 0o700); err != nil {
-				return err
-			}
-			if err := writeFile(filepath.Join(rd, "in", "job.json"), append([]byte(j.Raw), '\n')); err != nil {
-				return err
-			}
+			// The session already has the message: never release it from here, only lose restart recovery.
 			if err := SaveRun(d.cfg.Home, info); err != nil {
-				return err
+				d.logf("run %s: saving the run record failed (%v): it is supervised but not recoverable after a restart", j.RunID, err)
 			}
 			d.begin(j, info)
 			return nil

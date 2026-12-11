@@ -132,8 +132,12 @@ func outcome(in ReportInput, red func(string) string) (map[string]any, error) {
 	if rep, err := prOutcome(in, red); err != nil || rep != nil {
 		// As agent-report.mjs: a PR that existed before the run (this chain already reported it, or the run began at its
 		// head) shows nothing done, so the usage limit the run hit is what it ended in.
-		if rep != nil && err == nil && (rep["outcome"] == "pr" || rep["outcome"] == "moved") &&
-			(sentHas(in.OutDir, "pr", "moved") || (in.HeadBefore != "" && rep["head_sha"] == strings.TrimSpace(in.HeadBefore))) {
+		// The head this turn began at decides when it is known; only without it does an earlier pr/moved of the chain count.
+		unchanged := sentHas(in.OutDir, "pr", "moved")
+		if in.HeadBefore != "" {
+			unchanged = rep["head_sha"] == strings.TrimSpace(in.HeadBefore)
+		}
+		if rep != nil && err == nil && (rep["outcome"] == "pr" || rep["outcome"] == "moved") && unchanged {
 			if lim := seatLimit(in); lim != nil {
 				return lim, nil
 			}
