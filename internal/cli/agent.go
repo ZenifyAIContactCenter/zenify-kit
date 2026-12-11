@@ -2,20 +2,31 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/agentseat"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/version"
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/zenieclient"
 	"github.com/spf13/cobra"
 )
 
 // userHomeDir is the home the agent's files live under; a test swaps it.
 var userHomeDir = os.UserHomeDir
+
+// The side effects `agent report` runs; a test swaps them.
+var (
+	reportPR   = agentseat.ExecPR
+	reportHead = agentseat.ExecHead
+)
 
 // agentCallTimeout bounds the short seat_* calls (job_wait uses its own).
 const agentCallTimeout = 30 * time.Second
@@ -201,7 +212,52 @@ func newAgentCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(register, unregister,
+	var runID string
+	report := &cobra.Command{
+		Use:           "report",
+		Short:         "Hook Stop của phiên: ghi $ZNF_OUT/report.json theo hợp đồng result.json của zenie", //znf:allow-lang
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		// Never exit 2: from a Stop hook that would keep the session from stopping.
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			out := os.Getenv("ZNF_OUT")
+			if out == "" {
+				return errors.New("ZNF_OUT is not set: this runs as the Stop hook of a personal-seat session")
+			}
+			var hook struct {
+				SessionID      string `json:"session_id"`
+				TranscriptPath string `json:"transcript_path"`
+				Cwd            string `json:"cwd"`
+			}
+			// An unreadable payload is not fatal: the turn then reports from the env alone.
+			_ = json.NewDecoder(io.LimitReader(cmd.InOrStdin(), 1<<20)).Decode(&hook)
+			if hook.Cwd == "" {
+				hook.Cwd, _ = os.Getwd()
+			}
+			var from int64
+			if b, err := os.ReadFile(filepath.Join(out, "transcript-from")); err == nil { //nolint:gosec // G304 -- the run's own out dir
+				from, _ = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+			}
+			var secrets []string
+			for _, k := range []string{"GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_SESSION_ACCESS_TOKEN"} {
+				secrets = append(secrets, os.Getenv(k))
+			}
+			rep, err := agentseat.BuildReport(agentseat.ReportInput{
+				RunID: runID, SessionID: hook.SessionID, TranscriptPath: hook.TranscriptPath, TranscriptFrom: from,
+				Cwd: hook.Cwd, OutDir: out, AwaitDir: awaitDir(), KitVersion: version.Current(), Secrets: secrets,
+				PR: reportPR, Head: reportHead,
+			})
+			if err != nil {
+				return err
+			}
+			return agentseat.WriteReport(out, rep)
+		},
+	}
+	report.Flags().StringVar(&runID, "run", "", "run_id of the job this session works on")
+	_ = report.MarkFlagRequired("run")
+
+	cmd.AddCommand(register, unregister, report,
 		pauseResume("pause", "Tạm dừng nhận job, không gỡ đăng ký", true, "paused: zenie will not hand this machine new jobs"), //znf:allow-lang
 		pauseResume("resume", "Nhận job trở lại sau khi pause", false, "resumed"),                                              //znf:allow-lang
 		status)

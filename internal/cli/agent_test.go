@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/agentseat"
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
 )
 
 func agentHomeFor(t *testing.T) string {
@@ -143,5 +144,50 @@ func TestAgentStatusHidesSecret(t *testing.T) {
 	}
 	if strings.Contains(out, "hunter2") {
 		t.Fatalf("secret printed:\n%s", out)
+	}
+}
+
+func TestAgentReportWritesReportJSON(t *testing.T) {
+	out := t.TempDir()
+	awaitHome := t.TempDir()
+	t.Setenv("ZENIFY_HOME", awaitHome)
+	t.Setenv("ZNF_OUT", out)
+	savedPR, savedHead := reportPR, reportHead
+	reportPR = func(dir string) (agentseat.PRInfo, bool, error) {
+		if dir != "/wt" {
+			t.Errorf("gh ran in %q, want the hook's cwd", dir)
+		}
+		return agentseat.PRInfo{Number: 5, HeadSHA: "abc", URL: "https://github.com/o/zenie/pull/5"}, true, nil
+	}
+	reportHead = func(string) (string, error) { return "abc", nil }
+	t.Cleanup(func() { reportPR, reportHead = savedPR, savedHead })
+	if err := os.WriteFile(filepath.Join(out, "summary.json"), []byte(`{"cause":"c","fix":"f"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newAgentCmd()
+	cmd.SetIn(strings.NewReader(`{"session_id":"s-1","transcript_path":"","cwd":"/wt","last_assistant_message":"done"}`))
+	if _, _, err := execCmd(cmd, "report", "--run", "r9"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(out, "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep map[string]any
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep["outcome"] != "pr" || rep["run_id"] != "r9" || rep["session_id"] != "s-1" || rep["repo"] != "zenie" || rep["summary"].(map[string]any)["fix"] != "f" {
+		t.Fatalf("report = %s", b)
+	}
+}
+
+func TestAgentReportNeedsOutDir(t *testing.T) {
+	t.Setenv("ZNF_OUT", "")
+	cmd := newAgentCmd()
+	cmd.SetIn(strings.NewReader("{}"))
+	_, _, err := execCmd(cmd, "report", "--run", "r1")
+	if err == nil || exitcode.Code(err) == exitcode.BadArgs {
+		t.Fatalf("err = %v (a Stop hook must never exit 2)", err)
 	}
 }

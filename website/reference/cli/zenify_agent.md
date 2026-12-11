@@ -40,6 +40,7 @@ zenify agent status
 - [zenify](./zenify): Binary dòng lệnh của ZenifyKit, chứa mọi lệnh workspace và plugin skill đi kèm.
 - [zenify agent pause](./zenify_agent_pause): Tạm dừng nhận job cho máy này mà không gỡ đăng ký.
 - [zenify agent register](./zenify_agent_register): Đăng ký máy này làm seat cá nhân (tối đa 3 máy mỗi login GitHub).
+- [zenify agent report](./zenify_agent_report): Hook Stop của phiên seat cá nhân: ghi $ZNF_OUT/report.json theo hợp đồng result.json của zenie.
 - [zenify agent resume](./zenify_agent_resume): Nhận job trở lại sau `zenify agent pause`.
 - [zenify agent status](./zenify_agent_status): Xem seat, trạng thái poll và job đang chạy của máy này.
 - [zenify agent unregister](./zenify_agent_unregister): Gỡ seat của máy này; job đang chờ hoặc đang chạy của máy quay về đường thường.
