@@ -289,11 +289,11 @@ func newAgentCmd() *cobra.Command {
 				return err
 			}
 			if h, err := reportHead(hook.Cwd); err == nil && strings.TrimSpace(h) != "" {
-				_ = os.WriteFile(filepath.Join(out, "head-before.txt"), []byte(strings.TrimSpace(h)+"\n"), 0o600)
+				_ = os.WriteFile(filepath.Join(out, "head-before.txt"), []byte(strings.TrimSpace(h)+"\n"), 0o600) //nolint:gosec // G703 -- the run's own out dir
 			}
 			// The next turn's report counts tokens and the seat limit from here on.
 			if fi, err := os.Stat(hook.TranscriptPath); err == nil && hook.TranscriptPath != "" {
-				_ = os.WriteFile(filepath.Join(out, "transcript-from"), []byte(strconv.FormatInt(fi.Size(), 10)+"\n"), 0o600)
+				_ = os.WriteFile(filepath.Join(out, "transcript-from"), []byte(strconv.FormatInt(fi.Size(), 10)+"\n"), 0o600) //nolint:gosec // G703 -- the run's own out dir
 			}
 			return nil
 		},

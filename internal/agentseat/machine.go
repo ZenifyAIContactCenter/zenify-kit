@@ -46,7 +46,7 @@ func Load(home string) (m Machine, ok bool, err error) {
 
 // Save writes machine.json with mode 0600 in a 0700 directory.
 func Save(home string, m Machine) error {
-	b, err := json.MarshalIndent(m, "", "  ")
+	b, err := json.MarshalIndent(m, "", "  ") //nolint:gosec // G117 -- machine.json is the credential file itself, written 0600
 	if err != nil {
 		return err
 	}

@@ -441,7 +441,7 @@ func (g *bashChecker) mentionsMain(seg []string, cwd string) {
 			}
 			for _, c := range cands {
 				rc := resolveReal(c)
-				if within(main, rc) && !(wt != "" && within(wt, rc)) {
+				if within(main, rc) && (wt == "" || !within(wt, rc)) {
 					g.block("the command touches the repo's main checkout " + g.ri.MainCheckout + "; work only in the worktree " + g.ri.Worktree)
 					return
 				}
@@ -720,9 +720,9 @@ func (g *bashChecker) push(args []string) {
 	}
 	for _, spec := range pos[1:] {
 		spec = strings.TrimPrefix(spec, "+")
-		src, dst := spec, spec
-		if before, after, ok := strings.Cut(spec, ":"); ok {
-			src, dst = before, after
+		dst := spec
+		if src, after, ok := strings.Cut(spec, ":"); ok {
+			dst = after
 			if src == "" {
 				g.block("git push :" + dst + " deletes a branch and is blocked")
 				return

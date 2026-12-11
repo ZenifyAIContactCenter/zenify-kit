@@ -201,14 +201,13 @@ func (c *Config) defaults() {
 }
 
 type activeRun struct {
-	job       Job
-	info      RunInfo
-	phase     string
-	started   time.Time
-	timeoutS  int
-	seen      string // mark of the last report.json looked at
-	lastBeat  time.Time
-	sessionOf string // tmux session this run's turns happen in
+	job      Job
+	info     RunInfo
+	phase    string
+	started  time.Time
+	timeoutS int
+	seen     string // mark of the last report.json looked at
+	lastBeat time.Time
 }
 
 // Daemon is the serve loop of one personal seat.
@@ -970,7 +969,7 @@ func buildCacheDirs(home string, goEnv func(string) string) []string {
 func goEnvVar(name string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "go", "env", name).Output()
+	out, err := exec.CommandContext(ctx, "go", "env", name).Output() //nolint:gosec // G204 -- name is a constant go env key from this package
 	if err != nil {
 		return ""
 	}
