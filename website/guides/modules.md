@@ -2,6 +2,8 @@
 
 Repo khai báo module trong `.github/modules.json`. Mỗi file code (`.py`, `.ts`, `.go`, `.sh`...) phải thuộc đúng một module, và module đó phải cùng ngôn ngữ (`lang`) với file; CI chạy `zenify modules check` để chặn file code mới không có chủ.
 
+Ngoại lệ: file web viết tay, không build (`.js .mjs .cjs .css .html .htm`, không có `package.json`) khai trong `staticAssets` của manifest, ví dụ `"staticAssets": ["app/static/**"]`. Chúng không thuộc module nào và không chạy lint, nhưng vẫn được `modules check` đếm: file `.js` ngoài cả module lẫn `staticAssets` vẫn lỗi. Đừng dựng module giả cho chúng; file vừa nằm trong `staticAssets` vừa khớp `include` của module bị báo `overlap`.
+
 ## Luồng làm việc
 
 0. Repo chưa có `.github/modules.json`: tạo bằng `zenify module add <tên> --include <glob> --lang <ngôn ngữ> --profile <profile>` (lệnh tự tạo manifest); `modules check` thoát mã 2 cho tới khi file có.

@@ -672,3 +672,16 @@ func TestCheck_ModuleAddFixAvoidsStaticAssets(t *testing.T) {
 		t.Fatalf("fix would swallow the static asset: %s", v.Fix)
 	}
 }
+
+func TestCheck_UntrackedWebFileOverlapStillReported(t *testing.T) {
+	files := baseFiles()
+	files["app/static/index.html"] = "<p/>\n"
+	m := baseManifest()
+	m.StaticAssets = []string{"app/static/**"}
+	m.Modules[0].Include = append(m.Modules[0].Include, "app/static/**")
+	dir, list := writeRepo(t, files)
+	vs := Check(CheckInput{Repo: dir, Manifest: m, Files: list, Untracked: []string{"app/static/index.html"}, Provider: fakeProvider{}, Now: testNow})
+	if !has(vs, "overlap") {
+		t.Fatalf("want overlap for untracked web file, got %v", vs)
+	}
+}

@@ -354,7 +354,7 @@ func checkFiles(m Manifest, p Provider, files []string, untracked, exempt, prese
 		if matchesAny(m.StaticAssets, f) {
 			// Like an unknown extension, a scratch file that is not code must not
 			// fail locally while CI (which never sees it) passes.
-			if untracked[f] && languageOf(f) == "" {
+			if untracked[f] && languageOf(f) == "" && !StaticExt[extOf(f)] {
 				continue
 			}
 			vs = append(vs, checkStatic(m, f)...)
