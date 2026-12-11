@@ -2,7 +2,7 @@
 
 Portable workspace toolkit for the Zenify polyrepo — a single self-contained Go binary
 that ships the team's shared CLI: worktrees (`wt`), guards (`guard`, `secret-scan`),
-onboarding (`up`), db access (`db-read`), plugin + skills sync (`skills`), and
+onboarding (`up`), DB access (`db-read`), plugin + skills sync (`skills`), and
 observability (`observe`).
 
 > **Status:** all capability milestones M0–M9 and the W0–W6 harness plan are shipped and
