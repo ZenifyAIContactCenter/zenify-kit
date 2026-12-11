@@ -1,0 +1,78 @@
+package agentseat
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type guardInput struct {
+	ToolName  string `json:"tool_name"`
+	Cwd       string `json:"cwd"`
+	ToolInput struct {
+		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
+	} `json:"tool_input"`
+}
+
+// Guard reads a PreToolUse hook payload and blocks edits whose target (symlinks resolved)
+// is outside every allowed directory. A payload without a path is allowed; an unreadable one is blocked.
+func Guard(in io.Reader, allowed []string) (blockMsg string, block bool) {
+	var p guardInput
+	if err := json.NewDecoder(in).Decode(&p); err != nil {
+		return "zenify guard: unreadable hook input, blocking the write", true
+	}
+	target := p.ToolInput.FilePath
+	if target == "" {
+		target = p.ToolInput.NotebookPath
+	}
+	if target == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(p.Cwd, target)
+	}
+	real := resolveReal(target)
+	for _, a := range allowed {
+		if a != "" && within(resolveReal(a), real) {
+			return "", false
+		}
+	}
+	return "zenify guard: " + target + " is outside this run's worktree and allowed directories; write is blocked", true
+}
+
+// resolveReal cleans p and resolves symlinks on its longest existing ancestor,
+// re-appending the not-yet-existing tail.
+func resolveReal(p string) string {
+	p = filepath.Clean(p)
+	var tail []string
+	for cur := p; ; {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				r = filepath.Join(r, tail[i])
+			}
+			return r
+		}
+		if fi, err := os.Lstat(cur); err == nil && fi.Mode()&os.ModeSymlink != 0 { // dangling symlink: follow it by hand
+			if dest, err := os.Readlink(cur); err == nil {
+				if !filepath.IsAbs(dest) {
+					dest = filepath.Join(filepath.Dir(cur), dest)
+				}
+				return resolveReal(dest)
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func within(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
