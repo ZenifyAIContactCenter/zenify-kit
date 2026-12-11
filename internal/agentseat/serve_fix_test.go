@@ -1,6 +1,7 @@
 package agentseat
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,6 +210,7 @@ func TestDaemonStartKillsASessionWhoseLeaseIsGone(t *testing.T) {
 func TestDaemonStartRecoversAnAwaitingRunWithoutHeartbeat(t *testing.T) {
 	r := newRig(t)
 	writeRecoverable(t, r, `{"outcome":"await","await_id":"aw-1","await":{"kind":"question"}}`)
+	markSent(t, r) // the await went out before the restart
 	r.start()
 	waitFor(t, "busy wait", func() bool { a := r.z.last("job_wait"); return a != nil && a["busy"] == true })
 	time.Sleep(120 * time.Millisecond)
@@ -263,5 +265,118 @@ func TestBuildCacheDirsOnlyExisting(t *testing.T) {
 	want := []string{filepath.Join(home, ".npm"), gocache}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+// markSent writes out/sent.json as the daemon does after it delivered the run's current report.json.
+func markSent(t *testing.T, r *rig, outcomes ...string) {
+	t.Helper()
+	out := filepath.Join(RunDir(r.home, "run-aaaa1111"), "out")
+	fi, err := os.Stat(filepath.Join(out, "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(filepath.Join(out, "sent.json"), []byte(`{"mark":"`+reportMark(fi)+`","outcomes":[`+strings.Join(quoted(outcomes), ",")+`]}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func quoted(l []string) []string {
+	var o []string
+	for _, v := range l {
+		o = append(o, `"`+v+`"`)
+	}
+	return o
+}
+
+func TestRecoverSendsAnAwaitWrittenButNotYetSent(t *testing.T) {
+	r := newRig(t)
+	writeRecoverable(t, r, `{"outcome":"await","await_id":"aw-1","await":{"kind":"question"}}`)
+	r.start()
+	waitFor(t, "the await is sent", func() bool { return r.z.count("job_report") == 1 })
+	if rep := r.z.last("job_report"); rep["run_id"] != "run-aaaa1111" {
+		t.Fatalf("report = %v", rep)
+	}
+}
+
+func TestRecoverDoesNotResendADeliveredReport(t *testing.T) {
+	r := newRig(t)
+	writeRecoverable(t, r, `{"outcome":"pr","repo":"contact-center-be","pr_number":7,"head_sha":"abc"}`)
+	markSent(t, r, "pr")
+	r.start()
+	waitFor(t, "polling", func() bool { return r.z.last("job_wait") != nil })
+	time.Sleep(120 * time.Millisecond)
+	if r.z.count("job_report") != 0 || r.z.count("job_heartbeat") != 0 || len(r.run.kills) != 0 {
+		t.Fatalf("report=%d heartbeat=%d kills=%v", r.z.count("job_report"), r.z.count("job_heartbeat"), r.run.kills)
+	}
+}
+
+func TestRecoverSkipsADoneRun(t *testing.T) {
+	r := newRig(t)
+	writeRecoverable(t, r, "")
+	s, _, _ := LoadState(r.home)
+	s.Phase = phaseDone
+	if err := SaveState(r.home, s); err != nil {
+		t.Fatal(err)
+	}
+	r.start()
+	waitFor(t, "polling", func() bool { return r.z.last("job_wait") != nil })
+	time.Sleep(120 * time.Millisecond)
+	if r.z.count("job_heartbeat") != 0 {
+		t.Fatal("a done run was recovered")
+	}
+}
+
+func TestPreflightFailureKeepsTheRecoverableRunInState(t *testing.T) {
+	r := newRig(t)
+	writeRecoverable(t, r, "")
+	s, _, _ := LoadState(r.home)
+	s.Phase = phaseRunning
+	_ = SaveState(r.home, s)
+	r.cfg.Look = func(string) (string, error) { return "", errors.New("missing") }
+	r.start()
+	waitFor(t, "preflight reason", func() bool { s, _, _ := LoadState(r.home); return s.Reason != "" })
+	s, _, _ = LoadState(r.home)
+	if s.RunID != "run-aaaa1111" || s.Phase != phaseRunning {
+		t.Fatalf("state = %+v", s)
+	}
+}
+
+func TestStatePersistsThePhase(t *testing.T) {
+	r := newRig(t)
+	r.z.jobs = []string{newJob}
+	r.start()
+	waitFor(t, "start", func() bool { s, _, _ := LoadState(r.home); return s.RunID == "run-aaaa1111" && s.Phase == phaseRunning })
+	r.writeReport("run-aaaa1111", `{"outcome":"pr","repo":"contact-center-be","pr_number":7,"head_sha":"abc"}`)
+	waitFor(t, "done", func() bool { s, _, _ := LoadState(r.home); return s.Phase == phaseDone && s.RunID == "run-aaaa1111" })
+	if sm := loadSent(filepath.Join(RunDir(r.home, "run-aaaa1111"), "out")); len(sm.Outcomes) != 1 || sm.Outcomes[0] != "pr" || sm.Mark == "" {
+		t.Fatalf("sent = %+v", sm)
+	}
+}
+
+func TestResumedFollowupCarriesEveryRunInfoField(t *testing.T) {
+	r := newRig(t)
+	writeRecoverable(t, r, "")
+	prev, _, _ := LoadRun(r.home, "run-aaaa1111")
+	prev.MainCheckout, prev.Branch, prev.Workspace, prev.GitCommonDir = "/repos/main", "sonvt/fix/zen-12-bug", r.ws, "/repos/main/.git"
+	if err := os.MkdirAll(prev.Worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveRun(r.home, prev); err != nil {
+		t.Fatal(err)
+	}
+	r.run.setAlive("zenie-run-aaaa1111", false) // dead: the followup resumes
+	s := State{Polling: true, RunID: prev.RunID, Phase: phaseDone, UpdatedAt: time.Now()}
+	_ = SaveState(r.home, s)
+	_ = writeFile(filepath.Join(prev.Out, "sent.json"), []byte(`{"outcomes":["pr"]}`))
+	r.z.jobs = []string{`{"run_id":"run-cccc3333","prev_run_id":"run-aaaa1111","session_id":"sess","message":"answer"}`}
+	r.start()
+	waitFor(t, "resume", func() bool { return r.run.nStarts() == 1 })
+	got, ok, _ := LoadRun(r.home, "run-cccc3333")
+	if !ok || got.MainCheckout != prev.MainCheckout || got.Branch != prev.Branch || got.Workspace != prev.Workspace || got.Worktree != prev.Worktree {
+		t.Fatalf("followup run = %+v", got)
+	}
+	if sm := loadSent(got.Out); len(sm.Outcomes) != 1 || sm.Outcomes[0] != "pr" {
+		t.Fatalf("history lost: %+v", sm)
 	}
 }

@@ -358,3 +358,18 @@ func TestReportCarriesContestedOnPRAndAwait(t *testing.T) {
 		t.Fatalf("await = %v", rep)
 	}
 }
+
+func TestReportNoChangeDoesNotOverrideAPRThisRunAlreadyReported(t *testing.T) {
+	f := newFixture(t)
+	f.pr = &PRInfo{Number: 41, HeadSHA: "aaa111", URL: "https://github.com/ZenifyAIContactCenter/zenie/pull/41"}
+	f.write(t, filepath.Join(f.out, "no-change.json"), map[string]any{"summary": "nothing more to do"})
+	in := f.input()
+	in.HeadBefore = "aaa111"
+	if rep, _ := BuildReport(in); rep["outcome"] != "no_change" {
+		t.Fatalf("without history: %v", rep["outcome"])
+	}
+	f.write(t, filepath.Join(f.out, "sent.json"), `{"mark":"m","outcomes":["pr"]}`)
+	if rep, _ := BuildReport(in); rep["outcome"] != "pr" {
+		t.Fatalf("a pr this run reported earlier was overridden: %v", rep["outcome"])
+	}
+}

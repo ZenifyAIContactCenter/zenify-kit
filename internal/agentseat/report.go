@@ -120,7 +120,8 @@ func outcome(in ReportInput, red func(string) string) (map[string]any, error) {
 	}
 	nc := noChange(in, red)
 	// A PR whose head is where the run began only shows a PR existed; the run's own no-change verdict wins.
-	if nc != nil && in.HeadBefore != "" && in.Head != nil {
+	// Unless this run already reported a pr or moved in an earlier turn: that PR is its own.
+	if nc != nil && in.HeadBefore != "" && in.Head != nil && !sentHas(in.OutDir, "pr", "moved") {
 		if head, err := in.Head(in.Cwd); err == nil && strings.TrimSpace(head) == strings.TrimSpace(in.HeadBefore) {
 			return nc, nil
 		}
@@ -677,4 +678,16 @@ func ExecHead(dir string) (string, error) {
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
+}
+
+// sentHas reports whether the daemon delivered a report of one of these outcomes for this run (out/sent.json).
+func sentHas(out string, outcomes ...string) bool {
+	for _, o := range loadSent(out).Outcomes {
+		for _, w := range outcomes {
+			if o == w {
+				return true
+			}
+		}
+	}
+	return false
 }

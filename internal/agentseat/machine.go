@@ -90,10 +90,12 @@ func writeFile(path string, b []byte) error {
 // State is what the serve loop writes to state.json for `zenify agent status`.
 // Sandbox is "on" or "off (<reason>)".
 type State struct {
-	Polling   bool      `json:"polling"`
-	Reason    string    `json:"reason,omitempty"`
-	Sandbox   string    `json:"sandbox,omitempty"`
-	RunID     string    `json:"run_id,omitempty"`
+	Polling bool   `json:"polling"`
+	Reason  string `json:"reason,omitempty"`
+	Sandbox string `json:"sandbox,omitempty"`
+	RunID   string `json:"run_id,omitempty"`
+	// Phase is the run's phase (running, awaiting, done): a restart recovers only a run that is not done.
+	Phase     string    `json:"phase,omitempty"`
 	Tmux      string    `json:"tmux,omitempty"`
 	Worktree  string    `json:"worktree,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`

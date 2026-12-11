@@ -25,6 +25,7 @@ const DefaultJobTimeoutS = 3600
 const (
 	phaseRunning  = "running"  // the session works; the daemon heartbeats and watches the deadline
 	phaseAwaiting = "awaiting" // reported an await: busy, waiting for the followup, no lease to renew
+	phaseDone     = "done"     // nothing running: state.json keeps the last run id for followups but a restart does not recover it
 )
 
 // Caller is zenie's MCP endpoint; *zenieclient.Client satisfies it.
@@ -83,10 +84,14 @@ type RunInfo struct {
 	Worktree     string `json:"worktree"`
 	GitCommonDir string `json:"git_common_dir"`
 	// MainCheckout is the repo's own checkout: the guard keeps Bash away from it.
-	MainCheckout string   `json:"main_checkout,omitempty"`
-	Out          string   `json:"out"`
-	Tmux         string   `json:"tmux"`
-	Allowed      []string `json:"allowed"`
+	MainCheckout string `json:"main_checkout,omitempty"`
+	// Branch is the job's feature branch: the only one the run may push. Workspace is the workspace root the
+	// session runs at (the Bash guard resolves relative paths against it).
+	Branch    string   `json:"branch,omitempty"`
+	Workspace string   `json:"workspace,omitempty"`
+	Out       string   `json:"out"`
+	Tmux      string   `json:"tmux"`
+	Allowed   []string `json:"allowed"`
 }
 
 // RunDir is the directory of one run under the daemon's.
@@ -300,6 +305,17 @@ func (d *Daemon) setState(polling bool, reason string) {
 		ri = d.cur.info
 	}
 	s.RunID, s.Tmux, s.Worktree = ri.RunID, ri.Tmux, ri.Worktree
+	switch {
+	case d.cur != nil:
+		s.Phase = d.cur.phase
+	case ri.RunID != "":
+		s.Phase = phaseDone
+	case !d.recovered:
+		// Not looked at yet (a preflight failure comes first): keep what the last daemon left for recover.
+		if old, ok, _ := LoadState(d.cfg.Home); ok {
+			s.RunID, s.Tmux, s.Worktree, s.Phase = old.RunID, old.Tmux, old.Worktree, old.Phase
+		}
+	}
 	if err := SaveState(d.cfg.Home, s); err != nil {
 		d.logf("state.json: %v", err)
 	}
@@ -517,7 +533,7 @@ func (d *Daemon) startNew(j Job) error {
 	}
 	rd := RunDir(d.cfg.Home, j.RunID)
 	out := filepath.Join(rd, "out")
-	info := RunInfo{RunID: j.RunID, Worktree: wt, GitCommonDir: strings.TrimSpace(string(common)), Out: out, Tmux: tmuxName(j.RunID), MainCheckout: repoDir}
+	info := RunInfo{RunID: j.RunID, Worktree: wt, GitCommonDir: strings.TrimSpace(string(common)), Out: out, Tmux: tmuxName(j.RunID), MainCheckout: repoDir, Branch: j.Branch, Workspace: d.cfg.Workspace}
 	info.Allowed = []string{wt, info.GitCommonDir, out, d.cfg.AwaitDir}
 	for _, p := range []string{filepath.Join(rd, "in"), out, d.cfg.AwaitDir} {
 		if err := os.MkdirAll(p, 0o700); err != nil {
@@ -697,7 +713,8 @@ func (d *Daemon) startFollowup(j Job) error {
 	}
 	rd := RunDir(d.cfg.Home, j.RunID)
 	out := filepath.Join(rd, "out")
-	info := RunInfo{RunID: j.RunID, Worktree: prev.Worktree, GitCommonDir: prev.GitCommonDir, Out: out, Tmux: tmuxName(j.RunID)}
+	info := prev // every field of the chain's run (MainCheckout, Branch, Workspace...) carries over
+	info.RunID, info.Out, info.Tmux = j.RunID, out, tmuxName(j.RunID)
 	info.Allowed = []string{info.Worktree, info.GitCommonDir, out, d.cfg.AwaitDir}
 	for _, p := range []string{filepath.Join(rd, "in"), out, d.cfg.AwaitDir} {
 		if err := os.MkdirAll(p, 0o700); err != nil {
@@ -709,6 +726,10 @@ func (d *Daemon) startFollowup(j Job) error {
 	}
 	if err := d.writeAwaitBefore(out); err != nil {
 		return err
+	}
+	// What the chain already reported (a pr, a moved) still counts in the new out dir.
+	if prevSent := loadSent(prev.Out); len(prevSent.Outcomes) > 0 {
+		d.writeSent(out, sentMarker{Outcomes: prevSent.Outcomes})
 	}
 	if err := SaveRun(d.cfg.Home, info); err != nil {
 		return err
@@ -782,6 +803,10 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 	if mark == r.seen {
 		return false
 	}
+	if loadSent(r.info.Out).Mark == mark {
+		r.seen = mark // already delivered (before a restart): never twice
+		return false
+	}
 	b, err := os.ReadFile(path) //nolint:gosec // G304 -- the run's own out dir
 	if err != nil {
 		return false
@@ -800,12 +825,15 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 	var te *zenieclient.ToolError
 	switch {
 	case err == nil:
+		d.markSent(r.info.Out, mark, oc)
 	case errors.As(err, &te) && te.Code == "stale_run":
 		d.logf("run %s: report refused as stale; dropped", r.job.RunID)
+		d.markSent(r.info.Out, mark, "")
 		d.free()
 		return true
 	case errors.As(err, &te) && te.Code == "bad_report":
 		d.logf("run %s: report refused: %v", r.job.RunID, err)
+		d.markSent(r.info.Out, mark, "")
 		d.release(ctx, r.job.RunID, "bad_report")
 		d.free()
 		return true
@@ -918,7 +946,7 @@ func goEnvVar(name string) string {
 // stays busy without a lease; one zenie no longer holds is killed.
 func (d *Daemon) recover(ctx context.Context) {
 	s, ok, err := LoadState(d.cfg.Home)
-	if err != nil || !ok || s.RunID == "" || !safeIDRE.MatchString(s.RunID) {
+	if err != nil || !ok || s.RunID == "" || !safeIDRE.MatchString(s.RunID) || s.Phase == phaseDone {
 		return
 	}
 	ri, ok, err := LoadRun(d.cfg.Home, s.RunID)
@@ -940,13 +968,27 @@ func (d *Daemon) recover(ctx context.Context) {
 		t = DefaultJobTimeoutS
 	}
 	r := &activeRun{job: j, info: ri, phase: phaseRunning, started: started, timeoutS: t, lastBeat: d.cfg.Now()}
-	if b, err := os.ReadFile(filepath.Join(ri.Out, "report.json")); err == nil { //nolint:gosec // G304 -- the run's own out dir
+	if s.Phase == phaseAwaiting {
+		r.phase = phaseAwaiting
+	}
+	if fi, err := os.Stat(filepath.Join(ri.Out, "report.json")); err == nil {
 		var rep map[string]any
-		if json.Unmarshal(b, &rep) == nil && rep["outcome"] == "await" {
-			if fi, err := os.Stat(filepath.Join(ri.Out, "report.json")); err == nil {
-				r.seen = reportMark(fi)
+		if b, err := os.ReadFile(filepath.Join(ri.Out, "report.json")); err == nil && json.Unmarshal(b, &rep) == nil { //nolint:gosec // G304 -- the run's own out dir
+			oc, _ := rep["outcome"].(string)
+			mark := reportMark(fi)
+			switch {
+			case loadSent(ri.Out).Mark != mark:
+				// Written but never delivered: supervise sends it. An await not sent is not an await zenie knows.
+				if oc == "await" {
+					r.phase = phaseRunning
+				}
+			case oc == "await":
+				r.seen = mark
+				r.phase = phaseAwaiting
+			case oc != "" && oc != "none":
+				d.logf("run %s: its %s report was delivered before the restart; nothing to recover", ri.RunID, oc)
+				return
 			}
-			r.phase = phaseAwaiting
 		}
 	}
 	if r.phase == phaseRunning {
@@ -963,4 +1005,39 @@ func (d *Daemon) recover(ctx context.Context) {
 	d.cur = r
 	d.logf("run %s: recovered session %s (%s)", ri.RunID, ri.Tmux, r.phase)
 	d.setState(true, "")
+}
+
+// sentMarker is out/sent.json: the report.json mark (mtime and size) last delivered to zenie and every outcome
+// delivered for this chain, so a restart neither sends a report twice nor forgets that a pr went out.
+type sentMarker struct {
+	Mark     string   `json:"mark,omitempty"`
+	Outcomes []string `json:"outcomes,omitempty"`
+}
+
+func loadSent(out string) sentMarker {
+	var m sentMarker
+	if b, err := os.ReadFile(filepath.Join(out, "sent.json")); err == nil { //nolint:gosec // G304 -- the run's own out dir
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+func (d *Daemon) writeSent(out string, m sentMarker) {
+	b, err := json.Marshal(m)
+	if err == nil {
+		err = writeFile(filepath.Join(out, "sent.json"), append(b, '\n'))
+	}
+	if err != nil {
+		d.logf("sent.json: %v", err)
+	}
+}
+
+// markSent records that the report with this mark was delivered (or finally refused); oc is "" for a refusal.
+func (d *Daemon) markSent(out, mark, oc string) {
+	m := loadSent(out)
+	m.Mark = mark
+	if oc != "" {
+		m.Outcomes = append(m.Outcomes, oc)
+	}
+	d.writeSent(out, m)
 }
