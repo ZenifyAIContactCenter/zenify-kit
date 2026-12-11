@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -44,6 +46,8 @@ type ReportInput struct {
 	// mark past the end reads all of it.
 	TranscriptFrom int64
 	Cwd            string
+	// HeadBefore is the worktree's head when the turn began ($ZNF_OUT/head-before.txt); empty when not recorded.
+	HeadBefore string
 	// OutDir is $ZNF_OUT: summary.json, no-change.json, await-before.txt are read from it.
 	OutDir string
 	// AwaitDir is where `zenify await` writes its records.
@@ -100,6 +104,7 @@ func BuildReport(in ReportInput) (map[string]any, error) {
 		return nil, err
 	}
 	rep["run_id"] = in.RunID
+	addNotes(in, rep, red)
 	if in.SessionID != "" {
 		rep["session_id"] = in.SessionID
 	}
@@ -113,16 +118,113 @@ func outcome(in ReportInput, red func(string) string) (map[string]any, error) {
 	if rep, err := newAwait(in, red); err != nil || rep != nil {
 		return rep, err
 	}
+	nc := noChange(in, red)
+	// A PR whose head is where the run began only shows a PR existed; the run's own no-change verdict wins.
+	if nc != nil && in.HeadBefore != "" && in.Head != nil {
+		if head, err := in.Head(in.Cwd); err == nil && strings.TrimSpace(head) == strings.TrimSpace(in.HeadBefore) {
+			return nc, nil
+		}
+	}
 	if rep, err := prOutcome(in, red); err != nil || rep != nil {
 		return rep, err
 	}
-	if rep := noChange(in, red); rep != nil {
-		return rep, nil
+	if nc != nil {
+		return nc, nil
 	}
 	if rep := seatLimit(in); rep != nil {
 		return rep, nil
 	}
 	return map[string]any{"outcome": "none"}, nil
+}
+
+// addNotes adds what the run recorded beside its outcome, as agent-report.mjs does: assumptions with a pr, await or
+// no_change, security findings with those and failed, tried with a needs-human await, prs with a pr.
+func addNotes(in ReportInput, rep map[string]any, red func(string) string) {
+	oc, _ := rep["outcome"].(string)
+	if oc == "pr" || oc == "await" || oc == "no_change" {
+		if l := noteList(filepath.Join(in.OutDir, "assumptions.json"), []string{"question", "chosen", "why"}, 5, "", red); l != nil {
+			rep["assumptions"] = l
+		}
+	}
+	if oc == "pr" || oc == "await" || oc == "no_change" || oc == "failed" {
+		if l := noteList(filepath.Join(in.OutDir, "security.json"), []string{"title", "detail", "fix"}, 3, "title", red); l != nil {
+			rep["security"] = l
+		}
+	}
+	if aw, _ := rep["await"].(map[string]any); oc == "await" && aw["kind"] == "needs-human" {
+		var raw []map[string]any
+		path := filepath.Join(in.OutDir, "tried.json")
+		if _, err := os.Stat(path); err == nil {
+			ok := readSmallJSON(path, &raw) && len(raw) >= 1 && len(raw) <= 8
+			var tried []map[string]string
+			for _, e := range raw {
+				w, ok1 := e["what"].(string)
+				ev, ok2 := e["evidence"].(string)
+				if !ok1 || !ok2 {
+					ok = false
+					break
+				}
+				tried = append(tried, map[string]string{"what": cut(red(w), 300), "evidence": cut(red(ev), 300)})
+			}
+			if ok {
+				rep["tried"] = tried
+			} else {
+				rep["tried_invalid"] = true
+			}
+		}
+	}
+	if oc == "pr" {
+		var raw []map[string]any
+		if readSmallJSON(filepath.Join(in.OutDir, "prs.json"), &raw) {
+			seen := map[string]bool{}
+			var list []map[string]any
+			for _, e := range raw {
+				repo, _ := e["repo"].(string)
+				pr, ok1 := intOf(e["pr"])
+				order, ok2 := intOf(e["order"])
+				if !repoNameRE.MatchString(repo) || !ok1 || pr <= 0 || !ok2 || seen[repo+"#"+strconv.FormatInt(pr, 10)] || len(list) >= 22 {
+					continue
+				}
+				seen[repo+"#"+strconv.FormatInt(pr, 10)] = true
+				list = append(list, map[string]any{"repo": repo, "pr": int(pr), "order": int(order)})
+			}
+			sort.SliceStable(list, func(i, j int) bool { return list[i]["order"].(int) < list[j]["order"].(int) })
+			if len(list) > 0 {
+				rep["prs"] = list
+			}
+		}
+	}
+}
+
+// noteList reads a list of {keys...: string} objects: at most max, redacted and cut to 300 (titleKey to 80); nil
+// when the file is missing, not a list, or has no well-formed entry.
+func noteList(path string, keys []string, max int, titleKey string, red func(string) string) []map[string]string {
+	var raw []map[string]any
+	if !readSmallJSON(path, &raw) {
+		return nil
+	}
+	var list []map[string]string
+	for _, e := range raw {
+		one := map[string]string{}
+		for _, k := range keys {
+			v, ok := e[k].(string)
+			if !ok {
+				break
+			}
+			n := 300
+			if k == titleKey {
+				n = 80
+			}
+			one[k] = cut(red(v), n)
+		}
+		if len(one) == len(keys) {
+			list = append(list, one)
+		}
+	}
+	if len(list) > max {
+		list = list[:max]
+	}
+	return list
 }
 
 func readSmallJSON(path string, v any) bool {

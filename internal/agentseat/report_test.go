@@ -243,3 +243,73 @@ func TestWriteReportAtomic(t *testing.T) {
 		t.Fatalf("leftover temp files: %v", ents)
 	}
 }
+
+func TestReportNoChangeWinsOverAnExistingPRHead(t *testing.T) {
+	f := newFixture(t)
+	f.pr = &PRInfo{Number: 41, HeadSHA: "aaa111", URL: "https://github.com/ZenifyAIContactCenter/zenie/pull/41"}
+	f.write(t, filepath.Join(f.out, "no-change.json"), map[string]any{"summary": "nothing to do"})
+	in := f.input()
+	in.HeadBefore = "aaa111" // the worktree's head did not move this run
+	rep, err := BuildReport(in)
+	if err != nil || rep["outcome"] != "no_change" {
+		t.Fatalf("rep = %v err=%v", rep, err)
+	}
+	// A commit made this run: the PR outcome is real, no-change.json is stale.
+	in.HeadBefore = "000000"
+	if rep, _ = BuildReport(in); rep["outcome"] != "pr" {
+		t.Fatalf("rep = %v", rep)
+	}
+	// Without a recorded head the PR keeps winning, as before.
+	in.HeadBefore = ""
+	if rep, _ = BuildReport(in); rep["outcome"] != "pr" {
+		t.Fatalf("rep = %v", rep)
+	}
+}
+
+func TestReportCarriesAssumptionsSecurityTriedAndPRs(t *testing.T) {
+	f := newFixture(t)
+	f.pr = &PRInfo{Number: 41, HeadSHA: "aaa111", URL: "https://github.com/ZenifyAIContactCenter/zenie/pull/41"}
+	var asm []map[string]string
+	for i := 0; i < 7; i++ {
+		asm = append(asm, map[string]string{"question": "q" + ghp, "chosen": strings.Repeat("c", 400), "why": "w"})
+	}
+	asm = append(asm, map[string]string{"question": "no why"}) // malformed entries are dropped
+	f.write(t, filepath.Join(f.out, "assumptions.json"), asm)
+	f.write(t, filepath.Join(f.out, "security.json"), []map[string]string{{"title": strings.Repeat("t", 100), "detail": "d", "fix": "f"}})
+	f.write(t, filepath.Join(f.out, "prs.json"), []map[string]any{
+		{"repo": "zenie", "pr": 2, "order": 2}, {"repo": "contact-center-be", "pr": 1, "order": 1}, {"repo": "zenie", "pr": 2, "order": 3}, {"repo": "bad repo", "pr": 1, "order": 1}, {"repo": "zenie", "pr": 0, "order": 1},
+	})
+	in := f.input()
+	rep, err := BuildReport(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := rep["assumptions"].([]map[string]string)
+	if len(a) != 5 || a[0]["question"] != "q[redacted]" || len(a[0]["chosen"]) != 300 {
+		t.Fatalf("assumptions = %v", a)
+	}
+	if s := rep["security"].([]map[string]string); len(s) != 1 || len(s[0]["title"]) != 80 {
+		t.Fatalf("security = %v", rep["security"])
+	}
+	prs := rep["prs"].([]map[string]any)
+	if len(prs) != 2 || prs[0]["repo"] != "contact-center-be" || prs[1]["pr"] != 2 {
+		t.Fatalf("prs = %v", prs)
+	}
+	// tried belongs to a needs-human await only.
+	f.write(t, filepath.Join(f.out, "tried.json"), []map[string]string{{"what": "w", "evidence": "e"}})
+	if _, has := rep["tried"]; has {
+		t.Fatal("tried on a pr")
+	}
+	f.write(t, filepath.Join(f.await, "a1.json"), map[string]any{"id": "a1", "kind": "needs-human", "summary": "s", "created_at": "2026-12-11T01:00:00Z"})
+	rep, _ = BuildReport(f.input())
+	if rep["outcome"] != "await" || len(rep["tried"].([]map[string]string)) != 1 {
+		t.Fatalf("rep = %v", rep)
+	}
+	if _, has := rep["prs"]; has {
+		t.Fatal("prs on an await")
+	}
+	f.write(t, filepath.Join(f.out, "tried.json"), `{"not":"a list"}`)
+	if rep, _ = BuildReport(f.input()); rep["tried_invalid"] != true {
+		t.Fatalf("rep = %v", rep)
+	}
+}
