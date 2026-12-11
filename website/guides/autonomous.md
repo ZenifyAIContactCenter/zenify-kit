@@ -138,7 +138,7 @@ Worker được khởi động lại với prompt `resume <id> approved`, `resum
 
 ## Xem thêm
 
-[`zenify await`](/reference/cli/zenify_await), [`zenify await show`](/reference/cli/zenify_await_show), [Dùng credential broker](/guides/broker-client), [Dựng host credential broker](/guides/broker-host#role-agent).
+[`zenify await`](/reference/cli/zenify_await), [`zenify await show`](/reference/cli/zenify_await_show), [Dùng credential broker](/guides/broker-client), [Dựng host credential broker](/guides/broker-host#role-agent), [Seat cá nhân](/guides/personal-seat).
 
 <!-- Nguồn (cho người bảo trì, không hiển thị):
 - `internal/cli/await.go` (kind, record, mã 8, ZNF_AUTONOMOUS/ZNF_TASK_ID)
