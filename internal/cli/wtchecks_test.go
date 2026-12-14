@@ -61,9 +61,9 @@ func (f changedRunner) Run(_ string, args ...string) ([]byte, error) {
 
 func TestChangedFiles(t *testing.T) {
 	r := changedRunner{out: map[string]string{
-		"merge-base origin/staging HEAD":                                   "abc\n",
-		"-c core.quotePath=false diff --name-only --diff-filter=ACMRD abc": "a.py\nb/c.py\n",
-		"-c core.quotePath=false ls-files --others --exclude-standard":     "new.py\n",
+		"merge-base origin/staging HEAD": "abc\n",
+		"-c core.quotePath=false diff --no-renames --name-only --diff-filter=ACMRDT abc": "a.py\nb/c.py\n",
+		"-c core.quotePath=false ls-files --others --exclude-standard":                   "new.py\n",
 	}}
 	got, err := changedFiles(r, "/wt", "origin/staging")
 	if err != nil || strings.Join(got, ",") != "a.py,b/c.py,new.py" {

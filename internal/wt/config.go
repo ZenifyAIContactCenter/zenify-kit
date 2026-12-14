@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Config is the resolved .claude/worktree.json for one repo. Keys absent on
@@ -243,20 +244,24 @@ func globRegexp(g string) *regexp.Regexp {
 	}
 	var b strings.Builder
 	b.WriteString("^")
-	for i := 0; i < len(g); i++ {
+	for i := 0; i < len(g); {
 		switch {
 		case strings.HasPrefix(g[i:], "**/"):
 			b.WriteString("(?:.*/)?")
-			i += 2
+			i += 3
 		case strings.HasPrefix(g[i:], "**"):
 			b.WriteString(".*")
-			i++
+			i += 2
 		case g[i] == '*':
 			b.WriteString("[^/]*")
+			i++
 		case g[i] == '?':
 			b.WriteString("[^/]")
+			i++
 		default:
-			b.WriteString(regexp.QuoteMeta(string(g[i])))
+			r, n := utf8.DecodeRuneInString(g[i:])
+			b.WriteString(regexp.QuoteMeta(string(r)))
+			i += n
 		}
 	}
 	b.WriteString("$")

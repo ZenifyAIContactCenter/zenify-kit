@@ -311,6 +311,7 @@ func TestCheckApplies(t *testing.T) {
 		{"src/**", "src/a/b.py", true},
 		{"src/*.py", "src/a/b.py", false},
 		{"src/", "src/a/b.py", true},
+		{"t\u00e0i/**", "t\u00e0i/a.md", true}, // non-ASCII path
 		{"pyproject.toml", "pyproject.toml", true},
 		{"a?.py", "ab.py", true},
 		{"a.py", "xa.py", false},

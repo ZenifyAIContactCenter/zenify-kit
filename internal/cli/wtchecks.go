@@ -17,7 +17,7 @@ import (
 // falls back to guessing. 0 with empty stdout means declared, but none covers the changed files.
 const exitChecksUndeclared = exitcode.Cancelled
 
-// changedFiles lists the paths changed since base (added, copied, modified, renamed, deleted) plus
+// changedFiles lists the paths changed since base (added, modified, deleted, type-changed; a rename counts as delete plus add) plus
 // untracked files, repo-root-relative with slashes. dir must be the repo root: ls-files prints cwd-relative paths.
 func changedFiles(r gitx.Runner, dir, base string) ([]string, error) {
 	mb, err := r.Run(dir, "merge-base", base, "HEAD")
@@ -26,7 +26,7 @@ func changedFiles(r gitx.Runner, dir, base string) ([]string, error) {
 	}
 	var out []string
 	for _, args := range [][]string{
-		{"-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=ACMRD", strings.TrimSpace(string(mb))},
+		{"-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", "--diff-filter=ACMRDT", strings.TrimSpace(string(mb))},
 		{"-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"},
 	} {
 		b, err := r.Run(dir, args...)
@@ -79,6 +79,10 @@ func newWtChecksCmd() *cobra.Command {
 				return exitcode.New(exitChecksUndeclared, err)
 			}
 			if err != nil {
+				return err
+			}
+			// Undeclared or broken is answered before any git call: a missing base ref must not turn exit 3 into 1.
+			if err := printWtChecks(cfg, nil, true, io.Discard); err != nil {
 				return err
 			}
 			var files []string
