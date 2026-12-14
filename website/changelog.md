@@ -8,6 +8,15 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.92.0
+
+*2026-12-14*
+
+- **Repo khai báo check của mình, `ship` chạy đúng check đó:** `.claude/worktree.json` nhận khóa `checks` (mảng `{name, run, paths}`). Lệnh mới `zenify wt checks [--base] [--all]` in các check áp cho file đã đổi; `znf:ship` bước 2 dùng nó trước, repo không khai thì giữ cách cũ. lumi-agent là repo đầu tiên khai (ruff, basedpyright, pytest, semgrep). ([#481](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/481))
+- **Review và db-perf hiểu Python:** reviewer có checklist Python/AI (chặn event loop, SSRF, prompt injection, chi phí LLM, `expire_on_commit`, bulk upsert). `zenify db-perf` quét SQLAlchemy, SQL thô và alembic `op.*`; khóa tùy chọn `large_tables` biến migration trên bảng lớn thành BLOCKING; miễn trừ bằng `# znf:db-perf-ok: <lý do>`. ([#482](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/482))
+- **lumi vào contract gate qua registry hợp đồng:** khóa `gate.contracts` trong `worktree.json` trỏ tới file registry; lệnh mới `zenify gate contracts <resource>` liệt kê mọi repo ở đầu kia của một endpoint, Redis stream/key, enum hay env. Registry hỏng hoặc thiếu là lỗi, không bao giờ trả rỗng. ([#483](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/483))
+- **Chế độ tự chạy không hỏi người nữa:** khi `ZNF_AUTONOMOUS=1`, hook mới `autonomous-guard` từ chối `AskUserQuestion` và chỉ sang dòng `Ruling:` hoặc `zenify await question`. Máy đã cài cần `zenify up --apply` để hook vào settings. ([#484](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/484))
+
 ## v0.91.0
 
 *2026-12-11*
