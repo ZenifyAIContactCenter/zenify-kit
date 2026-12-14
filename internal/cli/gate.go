@@ -18,6 +18,8 @@ type participant struct {
 	Name           string   `json:"name"`
 	AccessPatterns []string `json:"accessPatterns"`
 	DBAccessor     string   `json:"dbAccessor"`
+	// Contracts is the repo-root-relative registry file (gate.contracts in worktree.json); see `gate contracts`.
+	Contracts string `json:"contracts,omitempty"`
 }
 
 // gateParticipantsFile is the store-side participant list, distributed with
@@ -41,13 +43,21 @@ func gateParticipants(workspaceDir string) ([]participant, error) {
 	for _, repo := range workspace.Discover(workspaceDir, workspace.DefaultMaxDepth, os.ReadDir) {
 		onDisk[repo.Name] = true
 		if seen[repo.Name] {
+			// the store entry stays primary, but a registry the repo declares must not be lost
+			if c, err := wt.Load(repo.Path); err == nil && c.GateContracts != "" {
+				for i := range ps {
+					if ps[i].Name == repo.Name {
+						ps[i].Contracts = c.GateContracts
+					}
+				}
+			}
 			continue
 		}
 		c, err := wt.Load(repo.Path)
-		if err != nil || !c.GateSharedStore {
+		if err != nil || (!c.GateSharedStore && c.GateContracts == "") {
 			continue
 		}
-		ps = append(ps, participant{Name: repo.Name, AccessPatterns: c.GateAccessPatterns, DBAccessor: c.GateDBAccessor})
+		ps = append(ps, participant{Name: repo.Name, AccessPatterns: c.GateAccessPatterns, DBAccessor: c.GateDBAccessor, Contracts: c.GateContracts})
 		seen[repo.Name] = true
 	}
 	// A store entry with no checkout under workspaceDir stays in the list (the
@@ -113,5 +123,6 @@ func newGateCmd() *cobra.Command {
 	participants.Flags().StringVar(&workspace, "workspace", ".", "workspace root")
 	participants.Flags().BoolVar(&asJSON, "json", false, "xuất JSON") //znf:allow-lang
 	cmd.AddCommand(participants)
+	cmd.AddCommand(newGateContractsCmd())
 	return cmd
 }

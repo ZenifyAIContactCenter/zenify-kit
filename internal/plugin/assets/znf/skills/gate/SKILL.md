@@ -22,10 +22,12 @@ zenify gate participants --json
 This merges two sources (team-maintained store list + any repo whose `worktree.json` declares
 `gate.sharedStore=true`) into one participant list, each entry carrying `accessPatterns` (how
 that repo reaches the shared store) and `dbAccessor` (its read-only query tool, if configured).
+A participant with a `contracts` field has a contract registry: run `zenify gate contracts <path|stream|enum|ENV>` first
+(`--registry <file>`: unmerged copy); open each `OTHER END` row. See `references/escalation-and-fanout.md`.
+
 Sweep against **this output**, not any list written into this file — a repo that reacts to
-*every* document change (a change-stream/CDC subscriber, if the workspace has one) is exactly
-the kind of participant that goes missing from a hand-maintained list and breaks first. Full
-sourcing details: `references/escalation-and-fanout.md`.
+*every* document change (a CDC subscriber) is the participant a hand-maintained list drops first.
+Full sourcing details: `references/escalation-and-fanout.md`.
 
 **Grepping the resource name alone finds the definition site and nothing else.** The resource
 literal appears once per repo; every reader reaches it through a model/registry symbol. Do
@@ -67,9 +69,7 @@ Pipeline stages: <file:line where the field appears inside pipeline/aggregation 
 Cannot enumerate by grep: <anything dynamic, or "none">
 ```
 
-Output that is a **map** delegates cleanly; output that is **evidence** does not, which is why
-step 3 below stays inline. See `references/escalation-and-fanout.md` for why agents run this
-step instead of an inline sweep.
+A **map** delegates cleanly; **evidence** (step 3) stays inline. Why: `references/escalation-and-fanout.md`.
 
 **Two things that must survive the fan-out:**
 

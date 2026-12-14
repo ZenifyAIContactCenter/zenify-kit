@@ -69,6 +69,7 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify figma record](./zenify_figma_record) | Ghi một part Figma agent vừa lấy vào cache của node. |
 | [zenify figma status](./zenify_figma_status) | Báo cache Figma của từng link: miss, partial hoặc hit. |
 | [zenify gate](./zenify_gate) | Nhóm lệnh hỗ trợ contract gate, bước quét cross-repo khi bạn chạm tài nguyên chung. |
+| [zenify gate contracts](./zenify_gate_contracts) | Tra registry hợp đồng của repo khai gate.contracts để biết caller/consumer nào ở repo khác bị ảnh hưởng. |
 | [zenify gate participants](./zenify_gate_participants) | Liệt kê các repo tham gia contract gate cùng cách mỗi repo truy cập DB chung. |
 | [zenify guard](./zenify_guard) | Nhóm lệnh cho git-guard, hook chặn commit, push và merge vào branch deploy. |
 | [zenify guard install](./zenify_guard_install) | Gắn hook git-guard vào .claude/settings.local.json của workspace để chặn thao tác git vào branch deploy. |

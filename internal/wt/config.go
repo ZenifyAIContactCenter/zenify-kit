@@ -39,6 +39,9 @@ type Config struct {
 	GateSharedStore    bool
 	GateAccessPatterns []string
 	GateDBAccessor     string
+	// GateContracts is the repo-root-relative path of the repo's machine-readable contract registry; a repo that
+	// declares it takes part in the contract gate without sharing the Mongo store.
+	GateContracts string
 
 	// Variants are named checkout shapes a repo offers to `wt new --variant`
 	// (e.g. a light JS-only checkout vs a full native one). DefaultVariant is
@@ -129,6 +132,7 @@ type rawGate struct {
 	SharedStore    bool     `json:"sharedStore"`
 	AccessPatterns []string `json:"accessPatterns"`
 	DBAccessor     string   `json:"dbAccessor"`
+	Contracts      string   `json:"contracts"`
 }
 
 // Load reads <repoRoot>/.claude/worktree.json and resolves defaults. A missing
@@ -168,6 +172,7 @@ func Load(repoRoot string) (*Config, error) {
 	c.GateSharedStore = raw.Gate.SharedStore
 	c.GateAccessPatterns = raw.Gate.AccessPatterns
 	c.GateDBAccessor = raw.Gate.DBAccessor
+	c.GateContracts = strings.TrimSpace(raw.Gate.Contracts)
 	c.Variants = raw.Variants
 	c.DefaultVariant = strings.TrimSpace(raw.DefaultVariant)
 	if err := validateVariants(c); err != nil {
