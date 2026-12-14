@@ -523,8 +523,8 @@ func TestEnsureWorkspace_WritesLocalOnly(t *testing.T) {
 			t.Errorf("settings.local.json missing hook %s", s.ID)
 		}
 	}
-	if len(apply.HookSpecs()) != 11 {
-		t.Errorf("HookSpecs = %d, want 11", len(apply.HookSpecs()))
+	if len(apply.HookSpecs()) != 12 {
+		t.Errorf("HookSpecs = %d, want 12", len(apply.HookSpecs()))
 	}
 	if ok, err := guardInstalled(apply.WorkspaceLocalSettings(ws)); err != nil || !ok {
 		t.Errorf("git-guard not in settings.local.json: ok=%v err=%v", ok, err)
