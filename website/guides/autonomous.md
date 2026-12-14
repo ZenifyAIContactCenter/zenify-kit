@@ -37,6 +37,12 @@ Không phải điểm dừng: bước 9 của `hotfix` (đổi quá 3 file, khô
 
 Không phải điểm dừng: bước 4 của `hotfix` khi chọn fix forward cũng không chờ ai duyệt. Agent mở PR vào base hotfix chưa deploy gì, ghi `Ruling:` trong `## Intent` của ship pack; thân PR nêu rõ là fix forward và khuyến nghị revert.
 
+## Hook chặn AskUserQuestion {#ask-guard}
+
+Quy tắc "không hỏi bằng AskUserQuestion" không chỉ dựa vào việc agent đọc tài liệu: hook PreToolUse `autonomous-guard` (matcher `AskUserQuestion`, chạy qua `zenify hooks-run autonomous-guard`) từ chối cuộc gọi đó khi `ZNF_AUTONOMOUS=1` (đúng chuỗi `1`). Thông báo từ chối chỉ sang dòng `Ruling:` hoặc `zenify await question`. Khi biến không đặt hoặc khác `1`, hook cho qua và phiên người dùng không bị ảnh hưởng. Hook chỉ có trên Claude Code (Codex không có AskUserQuestion).
+
+Hook nằm trong settings do `zenify up --apply` ghi. Máy đã cài kit cần nâng binary rồi chạy lại `zenify up --apply`, nếu không settings cũ chưa có hook và agent vẫn chỉ bị ràng buộc bằng tài liệu. Merge PR (`gh pr merge`) và push vào nhánh deploy vẫn do `git-guard` chặn ở mọi chế độ, nên worker muốn merge phải dừng bằng `zenify await irreversible`.
+
 ## Bảy điểm dừng
 
 | `kind` | Khi nào |
