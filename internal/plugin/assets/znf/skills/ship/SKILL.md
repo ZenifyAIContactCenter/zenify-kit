@@ -23,7 +23,7 @@ Stamp each check with its `fp`; step 7 needs all current.
 
 1. **Scope**: list the changed areas from the changed files.
 
-2. **Static checks**: per changed area run lint and build/typecheck, reporting the real output — no pass without it. **Never `npm`**: `pm run lint`/`build`. **Python repo**: no `pm`, `references/python-static.md`. Then `zenify rules lint ~/.zenify/knowledge/.config/rules` (kit repo: `zenify rules lint --include-go` too).
+2. **Static checks**: per changed area run lint and build/typecheck, reporting the real output — no pass without it. **Never `npm`**: `pm run lint`/`build`. `zenify wt checks` first, `references/python-static.md`. Then `zenify rules lint ~/.zenify/knowledge/.config/rules` (kit repo: `zenify rules lint --include-go` too).
 
 3. **Contract gate**: anything shared touched (collection, endpoint, queue, pub/sub channel) → run the project's contract gate and report the repos it found. Never judge a change "local".
 

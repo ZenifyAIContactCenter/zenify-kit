@@ -107,7 +107,7 @@ leaves a line.
 
 ## Step 6: Verify the fix
 
-Re-run whatever was failing with the project's verify command (not assumed `npm`); confirm it
+Re-run what failed: run col. 2 of each `zenify wt checks --all` line (exit 3: verify command, not `npm`); confirm it
 passes and run related tests. Re-run the Step 0 command on the original (unshrunk) scenario: green. Remove every `[DEBUG-xxxx]` log — `rg '\[DEBUG-'` on changed files and
 `git diff <base> | rg '\[DEBUG-'` both return nothing.
 

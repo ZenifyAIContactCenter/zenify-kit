@@ -257,3 +257,70 @@ func TestLoad_PlaneInvalid(t *testing.T) {
 		}
 	}
 }
+
+func writeCfg(t *testing.T, body string) *Config {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".claude", "worktree.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return c
+}
+
+func TestLoad_Checks(t *testing.T) {
+	c := writeCfg(t, `{"checks":[{"name":"lint","run":"ruff check .","paths":["**/*.py"]},{"name":"test","run":"pytest tests/unit"}]}`)
+	if c.ChecksErr != "" || len(c.Checks) != 2 || c.Checks[0].Run != "ruff check ." {
+		t.Fatalf("checks = %+v err %q", c.Checks, c.ChecksErr)
+	}
+	for _, body := range []string{`{}`, `{"checks":null}`, `{"checks":[]}`} {
+		if c := writeCfg(t, body); c.Checks != nil || c.ChecksErr != "" {
+			t.Errorf("%s: want undeclared, got %+v %q", body, c.Checks, c.ChecksErr)
+		}
+	}
+}
+
+func TestLoad_ChecksInvalid(t *testing.T) {
+	for _, body := range []string{
+		`{"checks":"ruff"}`,
+		`{"checks":[{"name":"Lint","run":"x"}]}`,
+		`{"checks":[{"name":"lint","run":" "}]}`,
+		`{"checks":[{"name":"a","run":"x"},{"name":"a","run":"y"}]}`,
+		`{"checks":[{"name":"a","run":"x","paths":[""]}]}`,
+		`{"checks":[{"name":"a","run":"x\ny"}]}`,
+		`{"checks":[{"name":"a","run":"go\ttest"}]}`,
+	} {
+		if c := writeCfg(t, body); c.Checks != nil || c.ChecksErr == "" {
+			t.Errorf("%s: want ignored with ChecksErr, got %+v %q", body, c.Checks, c.ChecksErr)
+		}
+	}
+}
+
+func TestCheckApplies(t *testing.T) {
+	cases := []struct {
+		glob, file string
+		want       bool
+	}{
+		{"**/*.py", "a.py", true},
+		{"**/*.py", "x/y/a.py", true},
+		{"**/*.py", "a.pyc", false},
+		{"src/**", "src/a/b.py", true},
+		{"src/*.py", "src/a/b.py", false},
+		{"src/", "src/a/b.py", true},
+		{"t\u00e0i/**", "t\u00e0i/a.md", true}, // non-ASCII path
+		{"pyproject.toml", "pyproject.toml", true},
+		{"a?.py", "ab.py", true},
+		{"a.py", "xa.py", false},
+	}
+	for _, c := range cases {
+		if got := (Check{Name: "x", Run: "x", Paths: []string{c.glob}}).Applies([]string{c.file}); got != c.want {
+			t.Errorf("%q vs %q = %v, want %v", c.glob, c.file, got, c.want)
+		}
+	}
+}

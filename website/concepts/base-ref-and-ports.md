@@ -75,6 +75,21 @@ wt base: no wt.base or baseRef found; using origin/main      # dòng này ra std
 
 Các skill `ship` và `subagent-driven-development` tính merge-base bằng lệnh này.
 
+## Check do repo khai: `zenify wt checks` {#wt-checks}
+
+Repo khai lệnh lint/test/type của mình trong `.claude/worktree.json`, để `znf:ship` và `/znf:fix` chạy đúng các lệnh đó thay vì đoán `pm run lint` (chỉ hợp repo Node):
+
+```json
+"checks": [
+  {"name": "lint", "run": "ruff check app tests", "paths": ["app/**", "tests/**"]},
+  {"name": "test", "run": "pytest tests/unit"}
+]
+```
+
+`name` là chữ thường, số, `-` hoặc `_`, không trùng nhau. `run` chạy từ gốc repo. `paths` là glob tính từ gốc repo: `**` đi qua nhiều thư mục, `dir/` là cả thư mục, bỏ trống thì áp cho mọi thay đổi.
+
+`zenify wt checks` in `<name><TAB><run>` cho các check áp cho file đã đổi so với `zenify wt base`. Thoát 0 và rỗng: có khai nhưng không check nào phủ. Thoát 3: repo không khai `checks`, skill lùi về cách cũ. Thoát 1: khai sai, sửa `worktree.json` chứ không lùi âm thầm. `--all` in mọi check, bỏ qua file đã đổi.
+
 ## Liên quan
 
 - [Worktree theo slug](/concepts/worktree-per-slug): nơi `--base` được dùng.
