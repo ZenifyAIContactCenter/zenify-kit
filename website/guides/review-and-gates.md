@@ -70,7 +70,7 @@ Liệt kê các repo tham gia contract gate cùng cách mỗi repo truy cập DB
 zenify gate participants --workspace ~/WorkingSpace/zenify
 ```
 
-Repo không chia sẻ Mongo vẫn tham gia contract gate bằng cách khai `gate.contracts` (đường dẫn file registry hợp đồng, tính từ gốc repo) trong `.claude/worktree.json`; khi đó `participants` hiện thêm trường `contracts`.
+Repo không chia sẻ Mongo vẫn tham gia contract gate bằng cách khai `gate.contracts` (đường dẫn file registry hợp đồng, tính từ gốc repo) trong `.claude/worktree.json`; khi đó `participants --json` hiện thêm trường `contracts` (bảng mặc định không có cột này).
 
 ### `zenify gate contracts`
 
@@ -78,7 +78,7 @@ Tra registry hợp đồng của các repo khai `gate.contracts`: ai gọi một
 
 ```bash
 zenify gate contracts /api/v1/references/resolve --workspace ~/WorkingSpace/zenify
-zenify gate contracts zenify:knowledge:done
+zenify gate contracts example:events
 zenify gate contracts /api/v1/bots --registry <worktree>/contracts/registry.yaml
 ```
 

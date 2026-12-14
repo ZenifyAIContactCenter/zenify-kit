@@ -34,7 +34,7 @@ Mỗi dòng là một mục registry khớp với tài nguyên (không phân bi�
 
 ```bash
 zenify gate contracts /api/v1/references/resolve --workspace ~/WorkingSpace/zenify
-zenify gate contracts zenify:knowledge:done
+zenify gate contracts example:events
 ```
 
 ## Lệnh liên quan
