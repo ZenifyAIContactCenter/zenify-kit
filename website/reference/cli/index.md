@@ -156,6 +156,7 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify wt cache](./zenify_wt_cache) | Nhóm lệnh ghi và đọc cache deps `node_modules`, dùng chung slot với `wt new`. |
 | [zenify wt cache get](./zenify_wt_cache_get) | Chép `node_modules` từ cache deps vào một thư mục, thoát 0 khi hit, 1 khi miss và 2 khi lỗi. |
 | [zenify wt cache put](./zenify_wt_cache_put) | Ghi `node_modules` của một thư mục vào cache deps, chỉ khi cây khớp `package-lock.json`. |
+| [zenify wt checks](./zenify_wt_checks) | In lệnh lint/test/type mà repo khai trong worktree.json và áp cho các file đã đổi. |
 | [zenify wt config](./zenify_wt_config) | In cấu hình worktree đã resolve của repo hiện tại, hoặc port sẽ cấp cho một key. |
 | [zenify wt ls](./zenify_wt_ls) | Liệt kê worktree trong repo hiện tại, kèm branch, port, trạng thái merge và dev server đang chạy. |
 | [zenify wt new](./zenify_wt_new) | Tạo worktree mới cho một task, kèm branch, port riêng và môi trường dev đã seed. |

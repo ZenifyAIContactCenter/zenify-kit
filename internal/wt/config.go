@@ -49,6 +49,19 @@ type Config struct {
 	Plane *PlaneConfig
 	// PlaneErr is why a present "plane" stanza was ignored; a bad stanza never fails Load.
 	PlaneErr string
+
+	// Checks are the repo's own lint/test/type commands (G6); nil = not declared, so skills guess as before.
+	Checks []Check
+	// ChecksErr is why a present "checks" stanza was ignored; a bad stanza never fails Load.
+	ChecksErr string
+}
+
+// Check is one entry of the "checks" array: a command ship and fix run from the repo root.
+// Paths are repo-root-relative globs ("**" crosses directories); empty = runs whenever anything changed.
+type Check struct {
+	Name  string   `json:"name"`
+	Run   string   `json:"run"`
+	Paths []string `json:"paths"`
 }
 
 // PlaneConfig is the optional "plane" stanza: the Plane project the repo's work items live in and
@@ -101,7 +114,8 @@ type rawConfig struct {
 	Gate           rawGate             `json:"gate"`
 	Variants       map[string]Variant  `json:"variants"`
 	DefaultVariant string              `json:"defaultVariant"`
-	Plane          json.RawMessage     `json:"plane"` // decoded apart in Load so a wrong-typed stanza never blocks wt new
+	Checks         json.RawMessage     `json:"checks"` // decoded apart in Load, same reason as plane
+	Plane          json.RawMessage     `json:"plane"`  // decoded apart in Load so a wrong-typed stanza never blocks wt new
 }
 
 // rawHotfix mirrors the on-disk "hotfix" stanza.
@@ -168,7 +182,85 @@ func Load(repoRoot string) (*Config, error) {
 			c.Plane = pc
 		}
 	}
+	if p := bytes.TrimSpace(raw.Checks); len(p) > 0 && string(p) != "null" {
+		var decl []Check
+		if err := json.Unmarshal(p, &decl); err != nil {
+			c.ChecksErr = fmt.Sprintf("checks: %v", err)
+		} else if err := validateChecks(decl); err != nil {
+			c.ChecksErr = err.Error()
+		} else if len(decl) > 0 {
+			c.Checks = decl
+		}
+	}
 	return c, nil
+}
+
+var checkNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,29}$`)
+
+func validateChecks(cs []Check) error {
+	seen := map[string]bool{}
+	for i, ck := range cs {
+		if !checkNameRe.MatchString(ck.Name) {
+			return fmt.Errorf("checks[%d]: name %q must be lowercase letters, digits, - or _ (e.g. lint, test, type)", i, ck.Name)
+		}
+		if seen[ck.Name] {
+			return fmt.Errorf("checks[%d]: duplicate name %q", i, ck.Name)
+		}
+		seen[ck.Name] = true
+		if strings.TrimSpace(ck.Run) == "" {
+			return fmt.Errorf("checks[%d] %q: run must be a non-empty command", i, ck.Name)
+		}
+		for _, g := range ck.Paths {
+			if strings.TrimSpace(g) == "" {
+				return fmt.Errorf("checks[%d] %q: empty path glob", i, ck.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// Applies reports whether the check covers any of files (repo-root-relative, slash-separated).
+func (ck Check) Applies(files []string) bool {
+	if len(ck.Paths) == 0 {
+		return len(files) > 0
+	}
+	for _, g := range ck.Paths {
+		re := globRegexp(g)
+		for _, f := range files {
+			if re.MatchString(f) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// globRegexp turns a path glob into an anchored regexp: "**/" = any directories (or none), "**" = anything,
+// "*" = anything but "/", "?" = one non-"/" character.
+func globRegexp(g string) *regexp.Regexp {
+	if strings.HasSuffix(g, "/") {
+		g += "**" // "src/" = everything under src
+	}
+	var b strings.Builder
+	b.WriteString("^")
+	for i := 0; i < len(g); i++ {
+		switch {
+		case strings.HasPrefix(g[i:], "**/"):
+			b.WriteString("(?:.*/)?")
+			i += 2
+		case strings.HasPrefix(g[i:], "**"):
+			b.WriteString(".*")
+			i++
+		case g[i] == '*':
+			b.WriteString("[^/]*")
+		case g[i] == '?':
+			b.WriteString("[^/]")
+		default:
+			b.WriteString(regexp.QuoteMeta(string(g[i])))
+		}
+	}
+	b.WriteString("$")
+	return regexp.MustCompile(b.String())
 }
 
 // normalizePlane validates the "plane" stanza and upper-cases the project key. A stanza with no
