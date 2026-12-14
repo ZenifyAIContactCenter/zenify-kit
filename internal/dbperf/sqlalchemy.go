@@ -15,7 +15,7 @@ var (
 	pyQueryRe  = regexp.MustCompile(`\.(?:query|filter|filter_by|exec_driver_sql)\(`)
 	pyTextRe   = regexp.MustCompile(`\btext\(\s*[fFrRbB]{0,2}["']`)
 	pySQLStrRe = regexp.MustCompile(`(?i)["'](?:\s*)(?:SELECT\s.+\sFROM\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|ALTER\s+TABLE\s|CREATE\s+(?:UNIQUE\s+)?INDEX\s)`)
-	pyOpRe     = regexp.MustCompile(`\bop\.(create_index|drop_index|add_column|drop_column|alter_column|create_table|drop_table|create_foreign_key|create_unique_constraint|drop_constraint|batch_alter_table|rename_table|bulk_insert)\(`)
+	pyOpRe     = regexp.MustCompile(`\bop\.(create_index|drop_index|add_column|drop_column|alter_column|create_table|drop_table|create_foreign_key|create_unique_constraint|drop_constraint|batch_alter_table|rename_table|bulk_insert|execute)\(`)
 
 	pyOffsetRe   = regexp.MustCompile(`(?i)\.offset\(\s*(\d+)\s*\)|\bOFFSET\s+(\d+)\b`)
 	pyListRe     = regexp.MustCompile(`\.all\(\)|\.order_by\(|(?i:\bORDER\s+BY\b)`)
@@ -27,8 +27,8 @@ var (
 	pyDMLRe      = regexp.MustCompile(`(?i)\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\bop\.bulk_insert\(`)
 	pyCreateRe   = regexp.MustCompile(`\bop\.create_table\(`)
 	pyMigPathRe  = regexp.MustCompile(`(?i)(?:^|/)(?:alembic|migrations?)/`)
-	pySQLTableRe = regexp.MustCompile(`(?i)\b(?:ALTER\s+TABLE|UPDATE|DELETE\s+FROM|INSERT\s+INTO|\bON)\s+[` + "`" + `"]?(?:\w+\.)?[` + "`" + `"]?(\w+)`)
-	pyQuotedRe   = regexp.MustCompile(`["'](\w+)["']`)
+	pySQLTableRe = regexp.MustCompile(`(?i)\b(?:ALTER\s+TABLE|UPDATE|DELETE\s+FROM|INSERT\s+INTO|\bON)\s+[` + "`" + `"]?(?:\w+[` + "`" + `"]?\.[` + "`" + `"]?)?(\w+)`)
+	pyQuotedRe   = regexp.MustCompile(`["'](\w+)["']|\b(None)\b`)
 )
 
 // pyNameFirstOp lists ops whose first argument is a constraint/index name, the table second.
@@ -147,7 +147,7 @@ func largeTableOn(text string, cfg Config, c *pyCtx) string {
 	}
 	if c.op {
 		for _, m := range pyQuotedRe.FindAllStringSubmatch(text, -1) {
-			if c.seen == c.idx && inListFold(m[1], cfg.LargeTables) {
+			if c.seen == c.idx && m[1] != "" && inListFold(m[1], cfg.LargeTables) {
 				c.seen++
 				return m[1]
 			}

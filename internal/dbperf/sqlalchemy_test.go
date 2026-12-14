@@ -188,3 +188,18 @@ func TestAppSQLIsNotMigration(t *testing.T) {
 		t.Fatalf("UPDATE in a migration file on a large table: %+v", r.Findings)
 	}
 }
+
+func TestNoneNameArgAndOpExecuteAndQuotedSchema(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"users"}
+	for _, line := range []string{
+		`    op.create_index(None, "users", ["email"])`,
+		`    op.execute("ALTER TABLE users ADD COLUMN x INT")`,
+		`    op.execute('ALTER TABLE "public"."users" ADD COLUMN x INT')`,
+	} {
+		r := ScanStatic(py("db/versions/x.py", line), cfg)
+		if !hasSignal(r, "migration-large-table", Blocking) {
+			t.Errorf("%q: want BLOCKING: %+v", line, r.Findings)
+		}
+	}
+}
