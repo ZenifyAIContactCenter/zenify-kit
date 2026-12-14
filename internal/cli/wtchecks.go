@@ -26,15 +26,15 @@ func changedFiles(r gitx.Runner, dir, base string) ([]string, error) {
 	}
 	var out []string
 	for _, args := range [][]string{
-		{"-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", "--diff-filter=ACMRDT", strings.TrimSpace(string(mb))},
-		{"-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"},
+		{"diff", "-z", "--no-renames", "--name-only", "--diff-filter=ACMRDT", strings.TrimSpace(string(mb))},
+		{"ls-files", "-z", "--others", "--exclude-standard"},
 	} {
 		b, err := r.Run(dir, args...)
 		if err != nil {
-			return nil, fmt.Errorf("wt checks: git %s: %w", args[2], err)
+			return nil, fmt.Errorf("wt checks: git %s: %w", args[0], err)
 		}
-		for _, l := range strings.Split(string(b), "\n") {
-			if l = strings.TrimSpace(l); l != "" {
+		for _, l := range strings.Split(string(b), "\x00") { // -z: names are raw, never quoted or trimmed
+			if l != "" {
 				out = append(out, l)
 			}
 		}

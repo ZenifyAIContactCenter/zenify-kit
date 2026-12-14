@@ -211,6 +211,9 @@ func validateChecks(cs []Check) error {
 		if strings.TrimSpace(ck.Run) == "" {
 			return fmt.Errorf("checks[%d] %q: run must be a non-empty command", i, ck.Name)
 		}
+		if strings.ContainsAny(ck.Run, "\r\n") {
+			return fmt.Errorf("checks[%d] %q: run must be one line (use && or a script)", i, ck.Name)
+		}
 		for _, g := range ck.Paths {
 			if strings.TrimSpace(g) == "" {
 				return fmt.Errorf("checks[%d] %q: empty path glob", i, ck.Name)
