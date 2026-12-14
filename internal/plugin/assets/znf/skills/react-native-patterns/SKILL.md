@@ -1,6 +1,6 @@
 ---
 name: react-native-patterns
-description: Use when writing or changing React Native app code (react-native dependency, ios/ + android/) — design tokens, spacing / control sizes / touch targets, JS-only vs native rebuild, OTA on old binaries, iOS/Android native-module parity, permissions, background push, logging, device verification.
+description: Use when writing or changing React Native app code (react-native dependency, ios/ + android/) — design tokens, spacing / control sizes / touch targets, JS-only vs native rebuild, OTA on old binaries, iOS/Android native-module parity, permissions, background push, logging, icons, device verification.
 allowed-tools: Read Grep Glob Bash
 ---
 
@@ -138,3 +138,4 @@ fonts or assets registered natively. Everything else reloads through Metro.
 Read one when its trigger fires.
 
 - `references/sizing.md` — read when setting spacing, a button / input / row height, or a touch target, or rolling a size change across the app.
+- `references/icons.md` — read when adding or replacing an icon (new icons: `lucide-react-native`, same name as web's `lucide-react`).
