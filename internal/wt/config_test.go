@@ -294,6 +294,7 @@ func TestLoad_ChecksInvalid(t *testing.T) {
 		`{"checks":[{"name":"a","run":"x"},{"name":"a","run":"y"}]}`,
 		`{"checks":[{"name":"a","run":"x","paths":[""]}]}`,
 		`{"checks":[{"name":"a","run":"x\ny"}]}`,
+		`{"checks":[{"name":"a","run":"go\ttest"}]}`,
 	} {
 		if c := writeCfg(t, body); c.Checks != nil || c.ChecksErr == "" {
 			t.Errorf("%s: want ignored with ChecksErr, got %+v %q", body, c.Checks, c.ChecksErr)
