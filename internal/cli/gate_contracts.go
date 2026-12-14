@@ -84,7 +84,7 @@ func matchContracts(owner string, reg *contractRegistry, term string) []contract
 	for _, e := range reg.Endpoints {
 		hit := has(e.Method+" "+e.Path) || has(e.Path)
 		for _, c := range e.Callers { // a catch-all route (`/qa/{path:path}`) is reached under the path the caller used
-			hit = hit || (c.CalledAs != "" && has(c.CalledAs))
+			hit = hit || (c.CalledAs != "" && (has(c.CalledAs) || has(e.Method+" "+c.CalledAs)))
 		}
 		if !hit {
 			continue
@@ -156,8 +156,8 @@ func readContractRegistry(path string) (*contractRegistry, error) {
 	if err := yaml.Unmarshal(b, &reg); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if reg.Version != 1 || len(reg.Endpoints)+len(reg.Redis) == 0 {
-		return nil, fmt.Errorf("%s: registry không hợp lệ (cần version: 1 và ít nhất một endpoint/redis)", path) //znf:allow-lang
+	if err := validateContractRegistry(b, &reg); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &reg, nil
 }
@@ -240,4 +240,45 @@ func newGateContractsCmd() *cobra.Command {
 	cmd.Flags().StringVar(&registryFile, "registry", "", "đọc file registry này thay vì các repo khai gate.contracts (vd bản trong worktree đang sửa)") //znf:allow-lang
 	cmd.Flags().BoolVar(&asJSON, "json", false, "xuất JSON")                                                                                            //znf:allow-lang
 	return cmd
+}
+
+// validateContractRegistry rejects a registry that would read as "no caller": wrong version, no supported
+// section at all, or an endpoint/redis entry whose required keys are missing or mistyped (`caller:` for
+// `callers:`). Keys the repo adds on purpose (maxlen, note, ...) stay allowed.
+func validateContractRegistry(raw []byte, reg *contractRegistry) error {
+	if reg.Version != 1 {
+		return fmt.Errorf("registry không hợp lệ: cần version: 1, có %d", reg.Version) //znf:allow-lang
+	}
+	if len(reg.Endpoints)+len(reg.Redis)+len(reg.Skills.ActionEnum)+len(reg.Skills.TypeEnum)+len(reg.Env) == 0 {
+		return fmt.Errorf("registry không hợp lệ: không có mục endpoints/redis/skills/env nào") //znf:allow-lang
+	}
+	var generic struct {
+		Endpoints []map[string]any `yaml:"endpoints"`
+		Redis     []map[string]any `yaml:"redis"`
+	}
+	if err := yaml.Unmarshal(raw, &generic); err != nil {
+		return err
+	}
+	need := func(section string, items []map[string]any, keys ...string) error {
+		for i, it := range items {
+			for _, k := range keys {
+				if _, ok := it[k]; !ok {
+					return fmt.Errorf("registry không hợp lệ: %s[%d] thiếu khóa %q (viết nhầm?)", section, i, k) //znf:allow-lang
+				}
+			}
+			if cs, ok := it["callers"].([]any); ok {
+				for j, c := range cs {
+					m, isMap := c.(map[string]any)
+					if !isMap || m["repo"] == nil || m["file"] == nil {
+						return fmt.Errorf("registry không hợp lệ: %s[%d].callers[%d] cần repo và file", section, i, j) //znf:allow-lang
+					}
+				}
+			}
+		}
+		return nil
+	}
+	if err := need("endpoints", generic.Endpoints, "method", "path", "callers"); err != nil {
+		return err
+	}
+	return need("redis", generic.Redis, "name", "producer", "consumers")
 }

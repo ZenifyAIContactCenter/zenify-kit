@@ -130,3 +130,40 @@ func TestGateParticipantsKeepsContractsOfStoreListedRepo(t *testing.T) {
 		t.Fatalf("%+v", ps)
 	}
 }
+
+func TestContractRegistryValidation(t *testing.T) {
+	cases := map[string]string{
+		"typo callers":      "version: 1\nendpoints:\n- {method: GET, path: /a, caller: []}\n",
+		"caller w/o file":   "version: 1\nendpoints:\n- {method: GET, path: /a, callers: [{repo: x}]}\n",
+		"redis w/o consume": "version: 1\nredis:\n- {name: k, producer: {repo: x, file: f}}\n",
+		"wrong version":     "version: 2\nendpoints:\n- {method: GET, path: /a, callers: []}\n",
+	}
+	for name, body := range cases {
+		path := filepath.Join(t.TempDir(), "r.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readContractRegistry(path); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "enum-only.yaml")
+	if err := os.WriteFile(path, []byte("version: 1\nskills:\n  action_enum: [a]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readContractRegistry(path); err != nil {
+		t.Errorf("enum-only registry rejected: %v", err)
+	}
+}
+
+func TestMatchContractsCalledAsWithMethod(t *testing.T) {
+	reg := &contractRegistry{}
+	reg.Endpoints = append(reg.Endpoints, struct {
+		Method  string        `yaml:"method"`
+		Path    string        `yaml:"path"`
+		Callers []contractRef `yaml:"callers"`
+	}{"GET", "/qa/{path:path}", []contractRef{{Repo: "be", File: "f", CalledAs: "/qa/report"}}})
+	if hits := matchContracts("svc", reg, "GET /qa/report"); len(hits) != 1 {
+		t.Fatalf("%+v", hits)
+	}
+}
