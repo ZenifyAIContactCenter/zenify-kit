@@ -28,6 +28,7 @@ var (
 // anti-patterns, classifying each into a two-tier severity.
 func ScanStatic(added []AddedLine, cfg Config) Result {
 	var r Result
+	consts := pyConsts(added)
 	var pc pyCtx // statement of the last Python site, so its continuation lines are scanned
 	for _, a := range added {
 		add := func(tier Tier, sig, coll, hint string) {
@@ -36,7 +37,7 @@ func ScanStatic(added []AddedLine, cfg Config) Result {
 		ext := strings.ToLower(filepath.Ext(a.File))
 		if ext == ".py" {
 			// Python reads SQLAlchemy / raw SQL / alembic, not the JS Mongo API: `"x".find(` is a str call.
-			if scanPython(a, cfg, &pc, add) {
+			if scanPython(a, cfg, &pc, consts[a.File], add) {
 				r.SitesScanned++
 			}
 			continue

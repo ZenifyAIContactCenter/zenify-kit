@@ -1,6 +1,7 @@
 package dbperf
 
 import (
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,7 +29,8 @@ var (
 	pyCreateRe   = regexp.MustCompile(`\bop\.create_table\(`)
 	pyMigPathRe  = regexp.MustCompile(`(?i)(?:^|/)(?:alembic|migrations?)/`)
 	pySQLTableRe = regexp.MustCompile(`(?i)\b(?:ALTER\s+TABLE|UPDATE|DELETE\s+FROM|INSERT\s+INTO|\bON)\s+[` + "`" + `"]?(?:\w+[` + "`" + `"]?\.[` + "`" + `"]?)?(\w+)`)
-	pyQuotedRe   = regexp.MustCompile(`["'](\w+)["']|\b(None)\b`)
+	pyQuotedRe   = regexp.MustCompile(`["'](\w+)["']|\b(None)\b|\b([A-Za-z_]\w*)\b(\s*=)?`)
+	pyConstRe    = regexp.MustCompile(`^([A-Za-z_]\w*)\s*=\s*["'](\w+)["']\s*(?:#.*)?$`)
 )
 
 // pyNameFirstOp lists ops whose first argument is a constraint/index name, the table second.
@@ -47,8 +49,9 @@ type pyCtx struct {
 	line  int // last scanned line of the statement
 	depth int // open parens left after that line
 	op    bool
-	idx   int // which quoted literal of the op is the table: 1 for (name, table, ...), else 0
-	seen  int // quoted literals consumed so far in this op
+	exec  bool // op.execute: its argument is SQL, never a table name
+	idx   int  // which quoted literal of the op is the table: 1 for (name, table, ...), else 0
+	seen  int  // quoted literals consumed so far in this op
 }
 
 func parenDelta(t string) int { return strings.Count(t, "(") - strings.Count(t, ")") }
@@ -61,21 +64,27 @@ func (c *pyCtx) continues(a AddedLine) bool {
 func isPyCode(t string) bool { return !strings.HasPrefix(strings.TrimSpace(t), "#") }
 
 // scanPython classifies one added Python line; it reports whether it was a site.
-func scanPython(a AddedLine, cfg Config, c *pyCtx, add func(Tier, string, string, string)) bool {
+func scanPython(a AddedLine, cfg Config, c *pyCtx, consts map[string]string, add func(Tier, string, string, string)) bool {
 	t := a.Text
 	if !isPyCode(t) {
 		return false
 	}
 	if !isPySite(t) {
 		if c.continues(a) { // continuation line of a formatted chain / multi-line call
-			scanContinuation(a, cfg, c, add)
+			scanContinuation(a, cfg, c, consts, add)
 			c.line, c.depth = a.Line, c.depth+parenDelta(t)
 		}
 		return false
 	}
+	prev := *c
 	*c = pyCtx{file: a.File, line: a.Line, depth: parenDelta(t)}
-	if m := pyOpRe.FindStringSubmatch(t); m != nil && !pyCreateRe.MatchString(t) {
+	if prev.exec && prev.continues(a) && !pyOpRe.MatchString(t) {
+		// the SQL string of a multi-line `op.execute(` is itself a site: keep the migration context
+		*c = prev
+		c.line, c.depth = a.Line, prev.depth+parenDelta(t)
+	} else if m := pyOpRe.FindStringSubmatch(t); m != nil && !pyCreateRe.MatchString(t) {
 		c.op = true
+		c.exec = m[1] == "execute"
 		if pyNameFirstOp[m[1]] {
 			c.idx = 1
 		}
@@ -100,7 +109,7 @@ func scanPython(a AddedLine, cfg Config, c *pyCtx, add func(Tier, string, string
 	if !c.op && !pyOpRe.MatchString(t) && !pyMigPathRe.MatchString(a.File) {
 		return true
 	}
-	large := largeTableOn(t, cfg, c)
+	large := largeTableOn(t, cfg, c, consts)
 	switch {
 	case (c.op || pyIndexRe.MatchString(t) || pyAlterRe.MatchString(t) || pyDMLRe.MatchString(t)) && large != "":
 		add(Blocking, "migration-large-table", large, "migration chạm bảng lớn (large_tables): khóa/rewrite bảng — chạy ngoài giờ, dùng online DDL hoặc batch") //znf:allow-lang
@@ -115,10 +124,10 @@ func scanPython(a AddedLine, cfg Config, c *pyCtx, add func(Tier, string, string
 }
 
 // scanContinuation applies the numeric/text signals to a line that follows a site.
-func scanContinuation(a AddedLine, cfg Config, c *pyCtx, add func(Tier, string, string, string)) {
+func scanContinuation(a AddedLine, cfg Config, c *pyCtx, consts map[string]string, add func(Tier, string, string, string)) {
 	t := a.Text
 	if c.op {
-		if large := largeTableOn(t, cfg, c); large != "" {
+		if large := largeTableOn(t, cfg, c, consts); large != "" {
 			add(Blocking, "migration-large-table", large, "migration chạm bảng lớn (large_tables): khóa/rewrite bảng — chạy ngoài giờ, dùng online DDL hoặc batch") //znf:allow-lang
 		}
 	}
@@ -141,15 +150,25 @@ func scanContinuation(a AddedLine, cfg Config, c *pyCtx, add func(Tier, string, 
 // largeTableOn returns the configured large table an alembic op or a raw SQL
 // statement on this line names. Only the table argument of an op is compared
 // (not the index name or a column), and raw SQL only after its table keyword.
-func largeTableOn(text string, cfg Config, c *pyCtx) string {
+func largeTableOn(text string, cfg Config, c *pyCtx, consts map[string]string) string {
 	if len(cfg.LargeTables) == 0 {
 		return ""
 	}
-	if c.op {
+	if c.op && !c.exec {
+		if loc := pyOpRe.FindStringIndex(text); loc != nil {
+			text = text[loc[1]:] // skip `op.name(`
+		}
 		for _, m := range pyQuotedRe.FindAllStringSubmatch(text, -1) {
-			if c.seen == c.idx && m[1] != "" && inListFold(m[1], cfg.LargeTables) {
+			name := m[1]
+			switch {
+			case m[3] != "" && m[4] != "": // keyword name, not a positional arg
+				continue
+			case m[3] != "":
+				name = consts[m[3]] // module-level string constant of the same file, else unknown
+			}
+			if c.seen == c.idx && name != "" && inListFold(name, cfg.LargeTables) {
 				c.seen++
-				return m[1]
+				return name
 			}
 			c.seen++
 		}
@@ -169,4 +188,20 @@ func inListFold(name string, list []string) bool {
 		}
 	}
 	return false
+}
+
+// pyConsts collects module-level `NAME = "string"` lines per file from the added
+// lines, so `op.create_index(..., _TABLE, ...)` can be resolved. Nothing more:
+// no reassignment, import or expression tracking.
+func pyConsts(added []AddedLine) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, a := range added {
+		if m := pyConstRe.FindStringSubmatch(a.Text); m != nil && strings.ToLower(filepath.Ext(a.File)) == ".py" {
+			if out[a.File] == nil {
+				out[a.File] = map[string]string{}
+			}
+			out[a.File][m[1]] = m[2]
+		}
+	}
+	return out
 }

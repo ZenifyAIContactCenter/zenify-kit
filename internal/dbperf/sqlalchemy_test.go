@@ -203,3 +203,56 @@ func TestNoneNameArgAndOpExecuteAndQuotedSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestOpExecuteSQLLiteralIsNotATableArg(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"users"}
+	r := ScanStatic(py("db/versions/x.py", `    op.execute("UPDATE small SET kind = 'users'")`), cfg)
+	if hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("literal inside SQL is not a table: %+v", r.Findings)
+	}
+}
+
+func TestMultiLineOpExecuteKeepsMigrationContext(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"users"}
+	added := []AddedLine{
+		{File: "db/versions/x.py", Line: 5, Text: "    op.execute("},
+		{File: "db/versions/x.py", Line: 6, Text: `        "ALTER TABLE users ADD COLUMN x INT"`},
+		{File: "db/versions/x.py", Line: 7, Text: "    )"},
+	}
+	r := ScanStatic(added, cfg)
+	if !hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("multi-line execute: want BLOCKING: %+v", r.Findings)
+	}
+	r = ScanStatic(added, Defaults())
+	if !hasSignal(r, "migration-alter", Advisory) {
+		t.Fatalf("multi-line execute without large_tables: want migration-alter: %+v", r.Findings)
+	}
+}
+
+func TestModuleConstantTableResolved(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"chat_traces"}
+	added := []AddedLine{
+		{File: "alembic/versions/x.py", Line: 20, Text: `_TABLE = "chat_traces"`},
+		{File: "alembic/versions/x.py", Line: 21, Text: `_INDEX = "ix_room"`},
+		{File: "alembic/versions/x.py", Line: 30, Text: `        op.create_index(_INDEX, _TABLE, ["chat_room_id"])`},
+		{File: "alembic/versions/x.py", Line: 31, Text: `        op.drop_index(_INDEX, table_name=_TABLE)`},
+	}
+	r := ScanStatic(added, cfg)
+	n := 0
+	for _, f := range r.Findings {
+		if f.Signal == "migration-large-table" && f.Tier == Blocking && f.Collection == "chat_traces" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("want 2 BLOCKING via constants, got %d: %+v", n, r.Findings)
+	}
+	// a constant naming a different table must not match
+	added[0].Text = `_TABLE = "small"`
+	if r := ScanStatic(added, cfg); hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("constant resolves to small: %+v", r.Findings)
+	}
+}
