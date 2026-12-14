@@ -102,7 +102,7 @@ func TestRunDbPerfMixedDiffNamesUnscannedAfterFindings(t *testing.T) {
 
 // A SQLAlchemy / alembic diff is scanned: sites counted, findings printed, no coverage gap.
 func TestRunDbPerfAlembicDiffIsScanned(t *testing.T) {
-	d := "diff --git a/alembic/versions/a.py b/alembic/versions/a.py\n+++ b/alembic/versions/a.py\n@@ -1 +1,2 @@\n+    op.create_index(\"ix\", \"goals\", [\"bot_id\"])\n"
+	d := "diff --git a/alembic/versions/a.py b/alembic/versions/a.py\n+++ b/alembic/versions/a.py\n@@ -1 +1,2 @@\n+    op.create_index(\"ix\", \"orders\", [\"ref_id\"])\n"
 	var out, errb bytes.Buffer
 	_ = runDbPerf(d, dbperf.Defaults(), false, &out, &errb)
 	got := out.String()

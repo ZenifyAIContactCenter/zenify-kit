@@ -67,6 +67,9 @@ func isPyCode(t string) bool { return !strings.HasPrefix(strings.TrimSpace(t), "
 func scanPython(a AddedLine, cfg Config, c *pyCtx, consts map[string]string, add func(Tier, string, string, string)) bool {
 	t := a.Text
 	if !isPyCode(t) {
+		if c.continues(a) { // a comment inside an open statement does not end it
+			c.line = a.Line
+		}
 		return false
 	}
 	if !isPySite(t) {
@@ -127,8 +130,15 @@ func scanPython(a AddedLine, cfg Config, c *pyCtx, consts map[string]string, add
 func scanContinuation(a AddedLine, cfg Config, c *pyCtx, consts map[string]string, add func(Tier, string, string, string)) {
 	t := a.Text
 	if c.op {
-		if large := largeTableOn(t, cfg, c, consts); large != "" {
+		switch large := largeTableOn(t, cfg, c, consts); {
+		case large != "":
 			add(Blocking, "migration-large-table", large, "migration chạm bảng lớn (large_tables): khóa/rewrite bảng — chạy ngoài giờ, dùng online DDL hoặc batch") //znf:allow-lang
+		case pyIndexRe.MatchString(t):
+			add(Advisory, "migration-index", "", "tạo index: build lâu và có thể khóa trên bảng lớn — xác nhận kích thước bảng trước") //znf:allow-lang
+		case pyAlterRe.MatchString(t):
+			add(Advisory, "migration-alter", "", "ALTER/đổi cột có thể rewrite bảng lớn — xác nhận kích thước bảng và ALGORITHM") //znf:allow-lang
+		case pyDMLRe.MatchString(t):
+			add(Advisory, "migration-bulk-dml", "", "UPDATE/DELETE hàng loạt trong migration: chia batch, kiểm WHERE") //znf:allow-lang
 		}
 	}
 	if pyListRe.MatchString(t) && !pyLimitRe.MatchString(t) {

@@ -92,8 +92,8 @@ func TestUnscannedFilesNeverNil(t *testing.T) {
 func TestPythonStrFindIsNotASite(t *testing.T) {
 	added := []AddedLine{
 		{File: "svc_comment_review/app/x.py", Line: 1, Text: `i = "abc".find("b")`},
-		{File: "app/repo.py", Line: 2, Text: "rows = session.query(Bot.brand_id).distinct()"},
-		{File: "app/repo.py", Line: 3, Text: "q = db.query(Bot).sort(1)"},
+		{File: "app/repo.py", Line: 2, Text: "rows = session.query(Item.owner_id).distinct()"},
+		{File: "app/repo.py", Line: 3, Text: "q = db.query(Item).sort(1)"},
 	}
 	r := ScanStatic(added, Defaults())
 	if r.SitesScanned != 2 || len(r.Findings) != 0 {
