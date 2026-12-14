@@ -51,6 +51,8 @@ nothing to carry.
 5. **Type safety** (dynamic code) — field names used without verification, assumes shape without reading actual data
 6. **Over-engineering** — abstractions that add complexity without justification, speculative future-proofing
 
+If the diff touches `*.py`, also check: sync I/O inside `async def` without `asyncio.to_thread`; outbound fetch of a user-controlled URL not via the repo's safe-fetch helper (SSRF); untrusted text concatenated into a system prompt (prompt injection); a new per-turn LLM call or a bigger model tier without cost numbers; attribute access after `commit()` with `expire_on_commit=True`; bulk upsert that writes absent keys as `None` (full replace) or commits per item. Cite the repo rule file:line when its CLAUDE.md states the invariant.
+
 ## Before reviewing, fetch current standards (if applicable)
 
 If the diff touches a public API, UI component, or integration layer, briefly check whether the relevant framework/library has a current recommended pattern (use WebFetch on official docs if needed).
