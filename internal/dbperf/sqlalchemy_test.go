@@ -116,3 +116,49 @@ func TestLargeTableCreateDropAndCase(t *testing.T) {
 		t.Fatalf("schema-qualified, case-insensitive: want BLOCKING: %+v", r.Findings)
 	}
 }
+
+func TestMultiLineMigrationLargeTable(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"chat_traces"}
+	added := []AddedLine{
+		{File: "alembic/versions/x.py", Line: 5, Text: "    op.create_index("},
+		{File: "alembic/versions/x.py", Line: 6, Text: `        "ix_room", "chat_traces", ["room_id"],`},
+		{File: "alembic/versions/x.py", Line: 7, Text: "    )"},
+	}
+	if r := ScanStatic(added, cfg); !hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("multi-line op must be BLOCKING: %+v", r.Findings)
+	}
+}
+
+func TestDropTableOnLargeTableBlocks(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"chat_traces"}
+	r := ScanStatic(py("alembic/versions/x.py", `    op.drop_table("chat_traces")`), cfg)
+	if !hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("drop_table on a large table: %+v", r.Findings)
+	}
+}
+
+func TestUnrelatedOffsetAfterClosedStatementNotFlagged(t *testing.T) {
+	added := []AddedLine{
+		{File: "app/r.py", Line: 10, Text: "    rows = session.query(Bot).all()"},
+		{File: "app/r.py", Line: 11, Text: "    image.offset(5000)"},
+	}
+	if r := ScanStatic(added, Defaults()); hasSignal(r, "sa-offset-deep", Blocking) {
+		t.Fatalf("closed statement must not extend: %+v", r.Findings)
+	}
+}
+
+func TestContinuationListAndCommentCoverage(t *testing.T) {
+	added := []AddedLine{
+		{File: "app/r.py", Line: 10, Text: "    stmt = (select(Bot)"},
+		{File: "app/r.py", Line: 11, Text: "        .order_by(Bot.id)"},
+	}
+	if r := ScanStatic(added, Defaults()); !hasSignal(r, "sa-unbounded-list", Advisory) {
+		t.Fatalf("continuation order_by: %+v", r.Findings)
+	}
+	c := []AddedLine{{File: "app/c.py", Line: 1, Text: "# example: select(Bot)"}}
+	if got := UnscannedFiles(c); len(got) != 1 {
+		t.Fatalf("comment-only file must stay unscanned: %v", got)
+	}
+}

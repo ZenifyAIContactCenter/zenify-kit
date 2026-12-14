@@ -17,16 +17,16 @@ var (
 	pySQLStrRe = regexp.MustCompile(`(?i)["'](?:\s*)(?:SELECT\s.+\sFROM\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|ALTER\s+TABLE\s|CREATE\s+(?:UNIQUE\s+)?INDEX\s)`)
 	pyOpRe     = regexp.MustCompile(`\bop\.(create_index|drop_index|add_column|drop_column|alter_column|create_table|drop_table|create_foreign_key|create_unique_constraint|drop_constraint|batch_alter_table|rename_table|bulk_insert)\(`)
 
-	pyOffsetRe     = regexp.MustCompile(`(?i)\.offset\(\s*(\d+)\s*\)|\bOFFSET\s+(\d+)\b`)
-	pyListRe       = regexp.MustCompile(`\.all\(\)|\.order_by\(|(?i:\bORDER\s+BY\b)`)
-	pyLimitRe      = regexp.MustCompile(`(?i)\.limit\(|\bLIMIT\b|\.first\(\)|\.one(?:_or_none)?\(\)|\.scalar(?:_one)?(?:_or_none)?\(\)|\bsession\.get\(`)
-	pyWildcardRe   = regexp.MustCompile(`(?i)\.i?like\(\s*[fF]?["']%|\bLIKE\s+[fF]?['"]%`)
-	pySelStarRe    = regexp.MustCompile(`(?i)\bSELECT\s+\*`)
-	pyIndexRe      = regexp.MustCompile(`\bop\.create_index\(|(?i:\bCREATE\s+(?:UNIQUE\s+)?INDEX\b)`)
-	pyAlterRe      = regexp.MustCompile(`\bop\.(?:alter_column|batch_alter_table|create_foreign_key|create_unique_constraint)\(|(?i:\bALTER\s+TABLE\b|\bMODIFY\s+COLUMN\b)`)
-	pyDMLRe        = regexp.MustCompile(`(?i)\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\bop\.bulk_insert\(`)
-	pyCreateDropRe = regexp.MustCompile(`\bop\.(?:create_table|drop_table)\(`)
-	pyQuotedRe     = regexp.MustCompile(`["'](\w+)["']`)
+	pyOffsetRe   = regexp.MustCompile(`(?i)\.offset\(\s*(\d+)\s*\)|\bOFFSET\s+(\d+)\b`)
+	pyListRe     = regexp.MustCompile(`\.all\(\)|\.order_by\(|(?i:\bORDER\s+BY\b)`)
+	pyLimitRe    = regexp.MustCompile(`(?i)\.limit\(|\bLIMIT\b|\.first\(\)|\.one(?:_or_none)?\(\)|\.scalar(?:_one)?(?:_or_none)?\(\)|\bsession\.get\(`)
+	pyWildcardRe = regexp.MustCompile(`(?i)\.i?like\(\s*[fF]?["']%|\bLIKE\s+[fF]?['"]%`)
+	pySelStarRe  = regexp.MustCompile(`(?i)\bSELECT\s+\*`)
+	pyIndexRe    = regexp.MustCompile(`\bop\.create_index\(|(?i:\bCREATE\s+(?:UNIQUE\s+)?INDEX\b)`)
+	pyAlterRe    = regexp.MustCompile(`\bop\.(?:alter_column|batch_alter_table|create_foreign_key|create_unique_constraint)\(|(?i:\bALTER\s+TABLE\b|\bMODIFY\s+COLUMN\b)`)
+	pyDMLRe      = regexp.MustCompile(`(?i)\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\bop\.bulk_insert\(`)
+	pyCreateRe   = regexp.MustCompile(`\bop\.create_table\(`)
+	pyQuotedRe   = regexp.MustCompile(`["'](\w+)["']`)
 )
 
 // isPySite reports whether an added Python line holds a query or migration op.
@@ -35,18 +35,38 @@ func isPySite(text string) bool {
 		pyTextRe.MatchString(text) || pySQLStrRe.MatchString(text) || pyOpRe.MatchString(text)
 }
 
+// pyCtx tracks the statement opened by the last Python site so that the lines
+// that continue it (an open paren, or a leading `.`) are scanned with it.
+type pyCtx struct {
+	file  string
+	line  int // last scanned line of the statement
+	depth int // open parens left after that line
+	op    bool
+}
+
+func parenDelta(t string) int { return strings.Count(t, "(") - strings.Count(t, ")") }
+
+func (c *pyCtx) continues(a AddedLine) bool {
+	return a.File == c.file && a.Line == c.line+1 && (c.depth > 0 || strings.HasPrefix(strings.TrimSpace(a.Text), "."))
+}
+
+// isPyCode reports whether a line is code (not a comment).
+func isPyCode(t string) bool { return !strings.HasPrefix(strings.TrimSpace(t), "#") }
+
 // scanPython classifies one added Python line; it reports whether it was a site.
-func scanPython(a AddedLine, cfg Config, near bool, add func(Tier, string, string, string)) bool {
+func scanPython(a AddedLine, cfg Config, c *pyCtx, add func(Tier, string, string, string)) bool {
 	t := a.Text
-	if strings.HasPrefix(strings.TrimSpace(t), "#") {
+	if !isPyCode(t) {
 		return false
 	}
 	if !isPySite(t) {
-		if near { // continuation line of a formatted chain / triple-quoted SQL
-			scanContinuation(a, cfg, add)
+		if c.continues(a) { // continuation line of a formatted chain / multi-line call
+			scanContinuation(a, cfg, c.op, add)
+			c.line, c.depth = a.Line, c.depth+parenDelta(t)
 		}
 		return false
 	}
+	*c = pyCtx{file: a.File, line: a.Line, depth: parenDelta(t), op: pyOpRe.MatchString(t) && !pyCreateRe.MatchString(t)}
 	if m := pyOffsetRe.FindStringSubmatch(t); m != nil {
 		n, _ := strconv.Atoi(m[1] + m[2])
 		if n > cfg.SkipLarge {
@@ -65,7 +85,7 @@ func scanPython(a AddedLine, cfg Config, near bool, add func(Tier, string, strin
 	migration := pyOpRe.MatchString(t)
 	large := largeTableOn(t, cfg)
 	switch {
-	case (migration && !pyCreateDropRe.MatchString(t) || pyIndexRe.MatchString(t) || pyAlterRe.MatchString(t) || pyDMLRe.MatchString(t)) && large != "":
+	case (migration && !pyCreateRe.MatchString(t) || pyIndexRe.MatchString(t) || pyAlterRe.MatchString(t) || pyDMLRe.MatchString(t)) && large != "":
 		add(Blocking, "migration-large-table", large, "migration chạm bảng lớn (large_tables): khóa/rewrite bảng — chạy ngoài giờ, dùng online DDL hoặc batch") //znf:allow-lang
 	case pyIndexRe.MatchString(t):
 		add(Advisory, "migration-index", "", "tạo index: build lâu và có thể khóa trên bảng lớn — xác nhận kích thước bảng trước") //znf:allow-lang
@@ -78,8 +98,16 @@ func scanPython(a AddedLine, cfg Config, near bool, add func(Tier, string, strin
 }
 
 // scanContinuation applies the numeric/text signals to a line that follows a site.
-func scanContinuation(a AddedLine, cfg Config, add func(Tier, string, string, string)) {
+func scanContinuation(a AddedLine, cfg Config, op bool, add func(Tier, string, string, string)) {
 	t := a.Text
+	if op {
+		if large := largeTableOn(t, cfg); large != "" {
+			add(Blocking, "migration-large-table", large, "migration chạm bảng lớn (large_tables): khóa/rewrite bảng — chạy ngoài giờ, dùng online DDL hoặc batch") //znf:allow-lang
+		}
+	}
+	if pyListRe.MatchString(t) && !pyLimitRe.MatchString(t) {
+		add(Advisory, "sa-unbounded-list", "", ".all()/ORDER BY không có LIMIT trên dòng này: giới hạn số dòng (bỏ qua nếu LIMIT ở dòng sau)") //znf:allow-lang
+	}
 	if m := pyOffsetRe.FindStringSubmatch(t); m != nil {
 		if n, _ := strconv.Atoi(m[1] + m[2]); n > cfg.SkipLarge {
 			add(Blocking, "sa-offset-deep", "", "deep pagination: dùng keyset (id > last_id) thay cho OFFSET lớn") //znf:allow-lang

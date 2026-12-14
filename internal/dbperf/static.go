@@ -28,7 +28,7 @@ var (
 // anti-patterns, classifying each into a two-tier severity.
 func ScanStatic(added []AddedLine, cfg Config) Result {
 	var r Result
-	pyFile, pyLine := "", 0 // last Python site, so continuation lines of a formatted chain are scanned
+	var pc pyCtx // statement of the last Python site, so its continuation lines are scanned
 	for _, a := range added {
 		add := func(tier Tier, sig, coll, hint string) {
 			r.Findings = append(r.Findings, Finding{Tier: tier, Signal: sig, File: a.File, Line: a.Line, Collection: coll, Hint: hint})
@@ -36,9 +36,8 @@ func ScanStatic(added []AddedLine, cfg Config) Result {
 		ext := strings.ToLower(filepath.Ext(a.File))
 		if ext == ".py" {
 			// Python reads SQLAlchemy / raw SQL / alembic, not the JS Mongo API: `"x".find(` is a str call.
-			if scanPython(a, cfg, a.File == pyFile && a.Line-pyLine <= 8, add) {
+			if scanPython(a, cfg, &pc, add) {
 				r.SitesScanned++
-				pyFile, pyLine = a.File, a.Line
 			}
 			continue
 		}
@@ -92,7 +91,7 @@ func UnscannedFiles(added []AddedLine) []string {
 	seen := map[string]bool{}
 	pyScanned := map[string]bool{}
 	for _, a := range added {
-		if strings.ToLower(filepath.Ext(a.File)) == ".py" && isPySite(a.Text) {
+		if strings.ToLower(filepath.Ext(a.File)) == ".py" && isPyCode(a.Text) && isPySite(a.Text) {
 			pyScanned[a.File] = true
 		}
 	}
