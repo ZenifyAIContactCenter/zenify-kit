@@ -32,6 +32,11 @@ Read the JSON `findings[]`: each has `tier` (BLOCKING/ADVISORY/WAIVED), `signal`
 applicable)" with that file list, also beside findings — never "no query in this diff"; with
 `sites_scanned == 0` stop there. If both are empty, write "no query in this diff" and stop cleanly.
 
+Python is read too: SQLAlchemy (`select(`, `.query(`, `.filter(`, `session.execute(text(...))`), raw SQL
+strings and alembic `op.*` calls (signals `sa-*`, `migration-*`). A migration touching a table listed
+in `large_tables` (knowledge-store `db-collections.json`) is BLOCKING; without the list it is ADVISORY.
+A Python file with no such site is still reported in `unscanned_files`. Waive with `# znf:db-perf-ok: <reason>`.
+
 ## Step 2 — dynamic layer (only if the DB is reachable)
 
 ```bash

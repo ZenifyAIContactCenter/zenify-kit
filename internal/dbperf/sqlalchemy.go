@@ -1,0 +1,126 @@
+package dbperf
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Python scan: SQLAlchemy queries, raw SQL strings and alembic migration ops.
+// Line-local like the Mongo scan: a chain split over several lines is judged
+// per line, so every signal here is ADVISORY unless a number or a configured
+// large table makes it certain.
+var (
+	pySelectRe = regexp.MustCompile(`(?:^|[^.\w])(?:sa\.|sqlalchemy\.)?select\(`)
+	pyQueryRe  = regexp.MustCompile(`\.(?:query|filter|filter_by|exec_driver_sql)\(`)
+	pyTextRe   = regexp.MustCompile(`\btext\(\s*[fFrRbB]{0,2}["']`)
+	pySQLStrRe = regexp.MustCompile(`(?i)["'](?:\s*)(?:SELECT\s.+\sFROM\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|ALTER\s+TABLE\s|CREATE\s+(?:UNIQUE\s+)?INDEX\s)`)
+	pyOpRe     = regexp.MustCompile(`\bop\.(create_index|drop_index|add_column|drop_column|alter_column|create_table|drop_table|create_foreign_key|create_unique_constraint|drop_constraint|batch_alter_table|rename_table|bulk_insert)\(`)
+
+	pyOffsetRe     = regexp.MustCompile(`(?i)\.offset\(\s*(\d+)\s*\)|\bOFFSET\s+(\d+)\b`)
+	pyListRe       = regexp.MustCompile(`\.all\(\)|\.order_by\(|(?i:\bORDER\s+BY\b)`)
+	pyLimitRe      = regexp.MustCompile(`(?i)\.limit\(|\bLIMIT\b|\.first\(\)|\.one(?:_or_none)?\(\)|\.scalar(?:_one)?(?:_or_none)?\(\)|\bsession\.get\(`)
+	pyWildcardRe   = regexp.MustCompile(`(?i)\.i?like\(\s*[fF]?["']%|\bLIKE\s+[fF]?['"]%`)
+	pySelStarRe    = regexp.MustCompile(`(?i)\bSELECT\s+\*`)
+	pyIndexRe      = regexp.MustCompile(`\bop\.create_index\(|(?i:\bCREATE\s+(?:UNIQUE\s+)?INDEX\b)`)
+	pyAlterRe      = regexp.MustCompile(`\bop\.(?:alter_column|batch_alter_table|create_foreign_key|create_unique_constraint)\(|(?i:\bALTER\s+TABLE\b|\bMODIFY\s+COLUMN\b)`)
+	pyDMLRe        = regexp.MustCompile(`(?i)\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\bop\.bulk_insert\(`)
+	pyCreateDropRe = regexp.MustCompile(`\bop\.(?:create_table|drop_table)\(`)
+	pyQuotedRe     = regexp.MustCompile(`["'](\w+)["']`)
+)
+
+// isPySite reports whether an added Python line holds a query or migration op.
+func isPySite(text string) bool {
+	return pySelectRe.MatchString(text) || pyQueryRe.MatchString(text) ||
+		pyTextRe.MatchString(text) || pySQLStrRe.MatchString(text) || pyOpRe.MatchString(text)
+}
+
+// scanPython classifies one added Python line; it reports whether it was a site.
+func scanPython(a AddedLine, cfg Config, near bool, add func(Tier, string, string, string)) bool {
+	t := a.Text
+	if strings.HasPrefix(strings.TrimSpace(t), "#") {
+		return false
+	}
+	if !isPySite(t) {
+		if near { // continuation line of a formatted chain / triple-quoted SQL
+			scanContinuation(a, cfg, add)
+		}
+		return false
+	}
+	if m := pyOffsetRe.FindStringSubmatch(t); m != nil {
+		n, _ := strconv.Atoi(m[1] + m[2])
+		if n > cfg.SkipLarge {
+			add(Blocking, "sa-offset-deep", "", "deep pagination: dùng keyset (id > last_id) thay cho OFFSET lớn") //znf:allow-lang
+		}
+	}
+	if pyListRe.MatchString(t) && !pyLimitRe.MatchString(t) {
+		add(Advisory, "sa-unbounded-list", "", ".all()/ORDER BY không có LIMIT trên dòng này: giới hạn số dòng (bỏ qua nếu LIMIT ở dòng sau)") //znf:allow-lang
+	}
+	if pyWildcardRe.MatchString(t) {
+		add(Advisory, "sa-leading-wildcard", "", "LIKE bắt đầu bằng %: không dùng được index") //znf:allow-lang
+	}
+	if pySelStarRe.MatchString(t) {
+		add(Advisory, "sa-select-star", "", "SELECT *: chỉ lấy cột cần dùng") //znf:allow-lang
+	}
+	migration := pyOpRe.MatchString(t)
+	large := largeTableOn(t, cfg)
+	switch {
+	case (migration && !pyCreateDropRe.MatchString(t) || pyIndexRe.MatchString(t) || pyAlterRe.MatchString(t) || pyDMLRe.MatchString(t)) && large != "":
+		add(Blocking, "migration-large-table", large, "migration chạm bảng lớn (large_tables): khóa/rewrite bảng — chạy ngoài giờ, dùng online DDL hoặc batch") //znf:allow-lang
+	case pyIndexRe.MatchString(t):
+		add(Advisory, "migration-index", "", "tạo index: build lâu và có thể khóa trên bảng lớn — xác nhận kích thước bảng trước") //znf:allow-lang
+	case pyAlterRe.MatchString(t):
+		add(Advisory, "migration-alter", "", "ALTER/đổi cột có thể rewrite bảng lớn — xác nhận kích thước bảng và ALGORITHM") //znf:allow-lang
+	case pyDMLRe.MatchString(t):
+		add(Advisory, "migration-bulk-dml", "", "UPDATE/DELETE hàng loạt trong migration: chia batch, kiểm WHERE") //znf:allow-lang
+	}
+	return true
+}
+
+// scanContinuation applies the numeric/text signals to a line that follows a site.
+func scanContinuation(a AddedLine, cfg Config, add func(Tier, string, string, string)) {
+	t := a.Text
+	if m := pyOffsetRe.FindStringSubmatch(t); m != nil {
+		if n, _ := strconv.Atoi(m[1] + m[2]); n > cfg.SkipLarge {
+			add(Blocking, "sa-offset-deep", "", "deep pagination: dùng keyset (id > last_id) thay cho OFFSET lớn") //znf:allow-lang
+		}
+	}
+	if pyWildcardRe.MatchString(t) {
+		add(Advisory, "sa-leading-wildcard", "", "LIKE bắt đầu bằng %: không dùng được index") //znf:allow-lang
+	}
+	if pySelStarRe.MatchString(t) {
+		add(Advisory, "sa-select-star", "", "SELECT *: chỉ lấy cột cần dùng") //znf:allow-lang
+	}
+}
+
+// largeTableOn returns the configured large table named by a quoted literal on the line.
+func largeTableOn(text string, cfg Config) string {
+	if len(cfg.LargeTables) == 0 {
+		return ""
+	}
+	for _, m := range pyQuotedRe.FindAllStringSubmatch(text, -1) {
+		if inListFold(m[1], cfg.LargeTables) {
+			return m[1]
+		}
+	}
+	// raw SQL: `ALTER TABLE t`, `UPDATE t SET`, `ON t (`
+	for _, w := range strings.Fields(text) {
+		w = strings.Trim(w, "`\"'(),;")
+		if i := strings.LastIndex(w, "."); i >= 0 {
+			w = w[i+1:]
+		}
+		if inListFold(w, cfg.LargeTables) {
+			return w
+		}
+	}
+	return ""
+}
+
+func inListFold(name string, list []string) bool {
+	for _, x := range list {
+		if strings.EqualFold(name, x) {
+			return true
+		}
+	}
+	return false
+}

@@ -142,7 +142,7 @@ func TestReviewSkill_FourGatesIntentOpusT3(t *testing.T) {
 		}
 	}
 	d := syncedAsset(t, "skills/review/_shared/reviewer-doctrine.md")
-	assertContainsAll(t, "reviewer-doctrine.md", d, []string{"CLAUDE.md", ".claude/rules/", "rule's file:line"})
+	assertContainsAll(t, "reviewer-doctrine.md", d, []string{"CLAUDE.md", ".claude/rules/", "rule's file:line", "Python / AI diffs", "asyncio.to_thread", "SSRF", "Prompt injection", "expire_on_commit", "Bulk upsert"})
 	lc := syncedAsset(t, "skills/review/references/lifecycle-and-t3.md")
 	for _, gone := range []string{"POST", "review-advise-gate", "review-log", "review-changes.js"} {
 		if strings.Contains(lc, gone) {

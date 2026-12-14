@@ -1,0 +1,118 @@
+package dbperf
+
+import "testing"
+
+func py(file, text string) []AddedLine { return []AddedLine{{File: file, Line: 7, Text: text}} }
+
+func TestSQLAlchemyDeepOffsetIsBlocking(t *testing.T) {
+	for _, line := range []string{
+		"rows = session.execute(select(Bot).offset(5000).limit(20))",
+		`rows = session.execute(text("SELECT id FROM bots ORDER BY id LIMIT 20 OFFSET 5000"))`,
+	} {
+		r := ScanStatic(py("app/r.py", line), Defaults())
+		if r.SitesScanned != 1 || !hasSignal(r, "sa-offset-deep", Blocking) {
+			t.Fatalf("%q: want sa-offset-deep BLOCKING: %+v", line, r)
+		}
+	}
+	r := ScanStatic(py("app/r.py", "q = db.session.query(Bot).offset(20).limit(20)"), Defaults())
+	if hasSignal(r, "sa-offset-deep", Blocking) {
+		t.Fatal("small offset must not be flagged")
+	}
+}
+
+func TestSQLAlchemyAdvisories(t *testing.T) {
+	cases := []struct{ line, sig string }{
+		{"bots = db.session.query(Bot).filter(Bot.brand_id == b).all()", "sa-unbounded-list"},
+		{"stmt = select(Bot).order_by(Bot.id)", "sa-unbounded-list"},
+		{`stmt = select(Bot).where(Bot.name.ilike(f"%{q}%"))`, "sa-leading-wildcard"},
+		{`session.execute(text("SELECT * FROM bots WHERE id = :i"), {"i": 1})`, "sa-select-star"},
+	}
+	for _, c := range cases {
+		r := ScanStatic(py("app/r.py", c.line), Defaults())
+		if !hasSignal(r, c.sig, Advisory) {
+			t.Errorf("%q: want %s ADVISORY: %+v", c.line, c.sig, r.Findings)
+		}
+	}
+	r := ScanStatic(py("app/r.py", "bot = db.session.query(Bot).filter(Bot.id == i).first()"), Defaults())
+	if r.SitesScanned != 1 || len(r.Findings) != 0 {
+		t.Fatalf(".first() lookup is a clean site: %+v", r)
+	}
+}
+
+func TestAlembicOps(t *testing.T) {
+	f := "alembic/versions/ab12_x.py"
+	cases := []struct{ line, sig string }{
+		{`    op.create_index("ix_goal_bot", "goals", ["bot_id"])`, "migration-index"},
+		{`    op.alter_column("goals", "created_at", type_=sa.Double())`, "migration-alter"},
+		{`    op.execute("UPDATE intent SET status = 'disabled' WHERE kind = 'x'")`, "migration-bulk-dml"},
+		{`    op.execute("ALTER TABLE goals MODIFY COLUMN x DOUBLE NOT NULL")`, "migration-alter"},
+	}
+	for _, c := range cases {
+		r := ScanStatic(py(f, c.line), Defaults())
+		if r.SitesScanned != 1 || !hasSignal(r, c.sig, Advisory) {
+			t.Errorf("%q: want %s ADVISORY: %+v", c.line, c.sig, r)
+		}
+	}
+	// a plain add_column is a site (so the gate is not "no query") but raises nothing
+	r := ScanStatic(py(f, `    op.add_column("goals", sa.Column("x", sa.Integer(), nullable=True))`), Defaults())
+	if r.SitesScanned != 1 || len(r.Findings) != 0 {
+		t.Fatalf("add_column: %+v", r)
+	}
+}
+
+func TestMigrationOnLargeTableIsBlocking(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"chat_traces"}
+	r := ScanStatic(py("alembic/versions/x.py", `    op.create_index("ix_room", "chat_traces", ["room_id"])`), cfg)
+	if !hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("want migration-large-table BLOCKING: %+v", r.Findings)
+	}
+	r = ScanStatic(py("alembic/versions/x.py", `    op.execute("ALTER TABLE chat_traces ADD COLUMN y INT")`), cfg)
+	if !hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("raw ALTER TABLE: want BLOCKING: %+v", r.Findings)
+	}
+	r = ScanStatic(py("alembic/versions/x.py", `    op.create_index("ix_a", "small_tbl", ["a"])`), cfg)
+	if hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatal("non-large table must stay advisory")
+	}
+}
+
+func TestPythonWaiveWithHash(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"chat_traces"}
+	r := ScanStatic(py("alembic/versions/x.py", `    op.create_index("ix", "chat_traces", ["a"])  # znf:db-perf-ok: empty table on prd`), cfg)
+	if !hasSignal(r, "migration-large-table", Waived) {
+		t.Fatalf("want WAIVED: %+v", r.Findings)
+	}
+}
+
+func TestFormattedChainContinuationLines(t *testing.T) {
+	added := []AddedLine{
+		{File: "app/r.py", Line: 10, Text: "    stmt = (select(Bot)"},
+		{File: "app/r.py", Line: 11, Text: "        .order_by(Bot.id)"},
+		{File: "app/r.py", Line: 12, Text: "        .offset(5000)"},
+		{File: "app/far.py", Line: 90, Text: "        .offset(5000)"},
+	}
+	r := ScanStatic(added, Defaults())
+	if r.SitesScanned != 1 || !hasSignal(r, "sa-offset-deep", Blocking) {
+		t.Fatalf("continuation offset must block: %+v", r)
+	}
+	for _, f := range r.Findings {
+		if f.File == "app/far.py" {
+			t.Fatal("line with no preceding site must not be scanned")
+		}
+	}
+}
+
+func TestLargeTableCreateDropAndCase(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"Chat_Traces"}
+	r := ScanStatic(py("alembic/versions/x.py", `    op.create_table("chat_traces", sa.Column("id", sa.Integer()))`), cfg)
+	if hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatal("create_table must not be BLOCKING")
+	}
+	r = ScanStatic(py("alembic/versions/x.py", `    op.execute("ALTER TABLE db.chat_traces ADD COLUMN y INT")`), cfg)
+	if !hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("schema-qualified, case-insensitive: want BLOCKING: %+v", r.Findings)
+	}
+}
