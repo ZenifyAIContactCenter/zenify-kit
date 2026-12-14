@@ -26,8 +26,13 @@ var (
 	pyAlterRe    = regexp.MustCompile(`\bop\.(?:alter_column|batch_alter_table|create_foreign_key|create_unique_constraint)\(|(?i:\bALTER\s+TABLE\b|\bMODIFY\s+COLUMN\b)`)
 	pyDMLRe      = regexp.MustCompile(`(?i)\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\bop\.bulk_insert\(`)
 	pyCreateRe   = regexp.MustCompile(`\bop\.create_table\(`)
+	pyMigPathRe  = regexp.MustCompile(`(?i)(?:^|/)(?:alembic|migrations?)/`)
+	pySQLTableRe = regexp.MustCompile(`(?i)\b(?:ALTER\s+TABLE|UPDATE|DELETE\s+FROM|INSERT\s+INTO|\bON)\s+[` + "`" + `"]?(?:\w+\.)?[` + "`" + `"]?(\w+)`)
 	pyQuotedRe   = regexp.MustCompile(`["'](\w+)["']`)
 )
+
+// pyNameFirstOp lists ops whose first argument is a constraint/index name, the table second.
+var pyNameFirstOp = map[string]bool{"create_index": true, "drop_index": true, "create_foreign_key": true, "create_unique_constraint": true, "drop_constraint": true}
 
 // isPySite reports whether an added Python line holds a query or migration op.
 func isPySite(text string) bool {
@@ -42,6 +47,8 @@ type pyCtx struct {
 	line  int // last scanned line of the statement
 	depth int // open parens left after that line
 	op    bool
+	idx   int // which quoted literal of the op is the table: 1 for (name, table, ...), else 0
+	seen  int // quoted literals consumed so far in this op
 }
 
 func parenDelta(t string) int { return strings.Count(t, "(") - strings.Count(t, ")") }
@@ -61,12 +68,18 @@ func scanPython(a AddedLine, cfg Config, c *pyCtx, add func(Tier, string, string
 	}
 	if !isPySite(t) {
 		if c.continues(a) { // continuation line of a formatted chain / multi-line call
-			scanContinuation(a, cfg, c.op, add)
+			scanContinuation(a, cfg, c, add)
 			c.line, c.depth = a.Line, c.depth+parenDelta(t)
 		}
 		return false
 	}
-	*c = pyCtx{file: a.File, line: a.Line, depth: parenDelta(t), op: pyOpRe.MatchString(t) && !pyCreateRe.MatchString(t)}
+	*c = pyCtx{file: a.File, line: a.Line, depth: parenDelta(t)}
+	if m := pyOpRe.FindStringSubmatch(t); m != nil && !pyCreateRe.MatchString(t) {
+		c.op = true
+		if pyNameFirstOp[m[1]] {
+			c.idx = 1
+		}
+	}
 	if m := pyOffsetRe.FindStringSubmatch(t); m != nil {
 		n, _ := strconv.Atoi(m[1] + m[2])
 		if n > cfg.SkipLarge {
@@ -82,10 +95,14 @@ func scanPython(a AddedLine, cfg Config, c *pyCtx, add func(Tier, string, string
 	if pySelStarRe.MatchString(t) {
 		add(Advisory, "sa-select-star", "", "SELECT *: chỉ lấy cột cần dùng") //znf:allow-lang
 	}
-	migration := pyOpRe.MatchString(t)
-	large := largeTableOn(t, cfg)
+	// migration-* signals need a migration context: an alembic op, or a file under a migrations dir.
+	// App code that runs an UPDATE/ALTER through text() is not a migration.
+	if !c.op && !pyOpRe.MatchString(t) && !pyMigPathRe.MatchString(a.File) {
+		return true
+	}
+	large := largeTableOn(t, cfg, c)
 	switch {
-	case (migration && !pyCreateRe.MatchString(t) || pyIndexRe.MatchString(t) || pyAlterRe.MatchString(t) || pyDMLRe.MatchString(t)) && large != "":
+	case (c.op || pyIndexRe.MatchString(t) || pyAlterRe.MatchString(t) || pyDMLRe.MatchString(t)) && large != "":
 		add(Blocking, "migration-large-table", large, "migration chạm bảng lớn (large_tables): khóa/rewrite bảng — chạy ngoài giờ, dùng online DDL hoặc batch") //znf:allow-lang
 	case pyIndexRe.MatchString(t):
 		add(Advisory, "migration-index", "", "tạo index: build lâu và có thể khóa trên bảng lớn — xác nhận kích thước bảng trước") //znf:allow-lang
@@ -98,10 +115,10 @@ func scanPython(a AddedLine, cfg Config, c *pyCtx, add func(Tier, string, string
 }
 
 // scanContinuation applies the numeric/text signals to a line that follows a site.
-func scanContinuation(a AddedLine, cfg Config, op bool, add func(Tier, string, string, string)) {
+func scanContinuation(a AddedLine, cfg Config, c *pyCtx, add func(Tier, string, string, string)) {
 	t := a.Text
-	if op {
-		if large := largeTableOn(t, cfg); large != "" {
+	if c.op {
+		if large := largeTableOn(t, cfg, c); large != "" {
 			add(Blocking, "migration-large-table", large, "migration chạm bảng lớn (large_tables): khóa/rewrite bảng — chạy ngoài giờ, dùng online DDL hoặc batch") //znf:allow-lang
 		}
 	}
@@ -121,24 +138,25 @@ func scanContinuation(a AddedLine, cfg Config, op bool, add func(Tier, string, s
 	}
 }
 
-// largeTableOn returns the configured large table named by a quoted literal on the line.
-func largeTableOn(text string, cfg Config) string {
+// largeTableOn returns the configured large table an alembic op or a raw SQL
+// statement on this line names. Only the table argument of an op is compared
+// (not the index name or a column), and raw SQL only after its table keyword.
+func largeTableOn(text string, cfg Config, c *pyCtx) string {
 	if len(cfg.LargeTables) == 0 {
 		return ""
 	}
-	for _, m := range pyQuotedRe.FindAllStringSubmatch(text, -1) {
-		if inListFold(m[1], cfg.LargeTables) {
-			return m[1]
+	if c.op {
+		for _, m := range pyQuotedRe.FindAllStringSubmatch(text, -1) {
+			if c.seen == c.idx && inListFold(m[1], cfg.LargeTables) {
+				c.seen++
+				return m[1]
+			}
+			c.seen++
 		}
 	}
-	// raw SQL: `ALTER TABLE t`, `UPDATE t SET`, `ON t (`
-	for _, w := range strings.Fields(text) {
-		w = strings.Trim(w, "`\"'(),;")
-		if i := strings.LastIndex(w, "."); i >= 0 {
-			w = w[i+1:]
-		}
-		if inListFold(w, cfg.LargeTables) {
-			return w
+	for _, m := range pySQLTableRe.FindAllStringSubmatch(text, -1) {
+		if inListFold(m[1], cfg.LargeTables) {
+			return m[1]
 		}
 	}
 	return ""

@@ -35,7 +35,7 @@ applicable)" with that file list, also beside findings — never "no query in th
 Python is read too: SQLAlchemy (`select(`, `.query(`, `.filter(`, `session.execute(text(...))`), raw SQL
 strings and alembic `op.*` calls (signals `sa-*`, `migration-*`). A migration touching a table listed
 in `large_tables` (knowledge-store `db-collections.json`) is BLOCKING; without the list it is ADVISORY.
-A Python file with no such site is still reported in `unscanned_files`. Waive with `# znf:db-perf-ok: <reason>`.
+A Python file with no such site is still reported in `unscanned_files`. Waive with `# znf:db-perf-ok: <reason>`. The scan sees added lines only: a changed line inside an existing multi-line statement whose opening line is not in the diff is not covered, so read that query by hand.
 
 ## Step 2 — dynamic layer (only if the DB is reachable)
 

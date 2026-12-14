@@ -162,3 +162,29 @@ func TestContinuationListAndCommentCoverage(t *testing.T) {
 		t.Fatalf("comment-only file must stay unscanned: %v", got)
 	}
 }
+
+func TestLargeTableMatchesTableArgOnly(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"users"}
+	r := ScanStatic(py("alembic/versions/x.py", `    op.create_index("ix_small_users", "small_tbl", ["users"])`), cfg)
+	if hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("column/index name is not the table: %+v", r.Findings)
+	}
+	r = ScanStatic(py("alembic/versions/x.py", `    op.create_index("ix_u", "users", ["a"])`), cfg)
+	if !hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("table arg must match: %+v", r.Findings)
+	}
+}
+
+func TestAppSQLIsNotMigration(t *testing.T) {
+	cfg := Defaults()
+	cfg.LargeTables = []string{"chat_traces"}
+	r := ScanStatic(py("app/svc.py", `    session.execute(text("UPDATE chat_traces SET status = :s WHERE id = :i"))`), cfg)
+	if len(r.Findings) != 0 {
+		t.Fatalf("app UPDATE is not a migration: %+v", r.Findings)
+	}
+	r = ScanStatic(py("alembic/versions/x.py", `    conn.execute(text("UPDATE chat_traces SET status = 'a'"))`), cfg)
+	if !hasSignal(r, "migration-large-table", Blocking) {
+		t.Fatalf("UPDATE in a migration file on a large table: %+v", r.Findings)
+	}
+}
