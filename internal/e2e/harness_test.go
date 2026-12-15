@@ -75,8 +75,11 @@ func TestHarness_AuthSetupDismissesDeclaredOverlays(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(b)
-	if !strings.Contains(src, "'.znf/e2e/e2e.config.json'") || !strings.Contains(src, ".dismissAfterLogin") {
-		t.Error("auth.setup.ts must read dismissAfterLogin from .znf/e2e/e2e.config.json")
+	if !strings.Contains(src, "process.env.ZNF_DISMISS_CONFIG") || !strings.Contains(src, ".dismissAfterLogin") {
+		t.Error("auth.setup.ts must read dismissAfterLogin from the file ZNF_DISMISS_CONFIG names")
+	}
+	if !strings.Contains(src, "errors.TimeoutError") || !strings.Contains(src, "setTimeout(") {
+		t.Error("auth.setup.ts must skip only timeouts and grow the setup budget per selector")
 	}
 	left, dismiss, save := strings.Index(src, "not.toHaveURL"), strings.Index(src, "await dismissOverlays(page);"), strings.Index(src, "storageState({ path")
 	if left < 0 || dismiss < left || save < dismiss {

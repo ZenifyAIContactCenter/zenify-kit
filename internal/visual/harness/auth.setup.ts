@@ -1,4 +1,4 @@
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, errors, expect, type Page } from '@playwright/test';
 import { existsSync, readFileSync } from 'fs';
 
 const STORAGE = process.env.STORAGE_STATE || '/tmp/znf-visual-storage.json';
@@ -39,13 +39,15 @@ const setup = base.extend({
 // selector of the element that closes each one. A selector that shows within
 // DISMISS_WAIT_MS is clicked and must then hide; one that never shows is skipped. This runs
 // before storageState is saved, so a dismissal the app keeps in localStorage or a cookie
-// carries into every test. No file or no field = nothing to dismiss; a malformed one fails.
+// carries into every test. No file or no field = nothing to dismiss; a wrong type fails.
 const DISMISS_CONFIG = '.znf/visual/visual.config.json';
 const DISMISS_WAIT_MS = 5000;
 
 function dismissAfterLogin(): string[] {
-  if (!existsSync(DISMISS_CONFIG)) return [];
-  const v = JSON.parse(readFileSync(DISMISS_CONFIG, 'utf8')).dismissAfterLogin ?? [];
+  if (!DISMISS_CONFIG || !existsSync(DISMISS_CONFIG)) return [];
+  const cfg = JSON.parse(readFileSync(DISMISS_CONFIG, 'utf8'));
+  if (!cfg || typeof cfg !== 'object' || !('dismissAfterLogin' in cfg)) return [];
+  const v = cfg.dismissAfterLogin;
   if (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || s === '')) {
     throw new Error(`${DISMISS_CONFIG}: dismissAfterLogin must be an array of selectors`);
   }
@@ -53,11 +55,21 @@ function dismissAfterLogin(): string[] {
 }
 
 async function dismissOverlays(page: Page) {
-  for (const sel of dismissAfterLogin()) {
+  const sels = dismissAfterLogin();
+  // Each selector may wait twice (show, then hide): grow the test budget so absent ones
+  // never push the login past its timeout (0 = no timeout, left as is).
+  const info = setup.info();
+  if (info.timeout > 0) info.setTimeout(info.timeout + sels.length * 2 * DISMISS_WAIT_MS);
+  for (const sel of sels) {
     const el = page.locator(sel).first();
-    const shown = await el
-      .waitFor({ state: 'visible', timeout: DISMISS_WAIT_MS })
-      .then(() => true, () => false);
+    // Only "never showed up" is skipped; a malformed selector or a closed page still fails.
+    const shown = await el.waitFor({ state: 'visible', timeout: DISMISS_WAIT_MS }).then(
+      () => true,
+      (e) => {
+        if (e instanceof errors.TimeoutError) return false;
+        throw e;
+      },
+    );
     if (!shown) continue;
     await el.click();
     await el.waitFor({ state: 'hidden', timeout: DISMISS_WAIT_MS });

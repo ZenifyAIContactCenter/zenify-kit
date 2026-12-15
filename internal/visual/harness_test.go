@@ -102,6 +102,9 @@ func TestHarness_AuthSetupDismissesDeclaredOverlays(t *testing.T) {
 	if !strings.Contains(src, "'.znf/visual/visual.config.json'") || !strings.Contains(src, ".dismissAfterLogin") {
 		t.Error("auth.setup.ts must read dismissAfterLogin from .znf/visual/visual.config.json")
 	}
+	if !strings.Contains(src, "errors.TimeoutError") || !strings.Contains(src, "setTimeout(") {
+		t.Error("auth.setup.ts must skip only timeouts and grow the setup budget per selector")
+	}
 	left, dismiss, save := strings.Index(src, "not.toHaveURL"), strings.Index(src, "await dismissOverlays(page);"), strings.Index(src, "storageState({ path")
 	if left < 0 || dismiss < left || save < dismiss {
 		t.Error("auth.setup.ts must dismiss overlays after leaving /login and before saving storageState")

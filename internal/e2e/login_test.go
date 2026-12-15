@@ -86,6 +86,12 @@ func TestLogin_NoSecretOnArgvOrEnv(t *testing.T) {
 	if !contains(last.env, "BASE_URL=http://localhost:3327") {
 		t.Fatalf("env = %v", last.env)
 	}
+	// Login has no repo: a config left in the shared harness by another repo's run is never read.
+	for _, e := range last.env {
+		if strings.HasPrefix(e, "ZNF_DISMISS_CONFIG=") {
+			t.Fatalf("login must not name a dismiss config: %v", last.env)
+		}
+	}
 }
 
 func contains(s []string, v string) bool {
