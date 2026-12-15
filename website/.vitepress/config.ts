@@ -98,6 +98,7 @@ export default withMermaid({
         { text: 'Dùng credential broker', link: '/guides/broker-client' },
         { text: 'Dựng host credential broker', link: '/guides/broker-host' },
         { text: 'Chế độ không người', link: '/guides/autonomous' },
+        { text: 'Seat cá nhân (zenify agent)', link: '/guides/personal-seat' },
         { text: 'Review và gate', link: '/guides/review-and-gates' },
         { text: 'Module và gate code mới', link: '/guides/modules' },
         { text: 'Module strict và profile', link: '/guides/strict-modules' },
