@@ -22,7 +22,7 @@ Khi journey đã qua `zenify e2e lint` và dev server của worktree đang chạ
 
 Lệnh khởi động container Playwright đã ghim phiên bản, đăng nhập một lần bằng tài khoản E2E lấy từ broker khi manifest khai báo `broker:`, hoặc bằng các key `E2E_DOMAIN`, `E2E_EMAIL`, `E2E_PASSWORD` trong `.zenify/.env` khi không có broker, rồi chạy mọi journey trong `.znf/e2e`. Kết quả Playwright in ra màn hình. Khi `ZNF_E2E_ACCOUNTS_FILE` khác rỗng (`e2e login`, `e2e run --local` và `visual check`; `e2e run` chạy Docker không đọc biến này), tài khoản của vai đọc từ file JSON đó (`{"<role>": {"domain", "email", "password"}}`), không gọi broker, không cần manifest khai `broker:`.
 
-Repo cần file `.znf/e2e/e2e.config.json`. Thiếu file này, lệnh báo repo chưa cấu hình e2e và dừng.
+Repo cần file `.znf/e2e/e2e.config.json`. Thiếu file này, lệnh báo repo chưa cấu hình e2e và dừng. Trường tùy chọn `dismissAfterLogin` (mảng selector) đóng hộp thoại app hiện ngay sau khi đăng nhập, giống trường cùng tên của `zenify visual check`: selector hiện ra trong 5 giây được bấm và phải biến mất, không hiện thì bỏ qua, trước khi lưu storage state.
 
 ## Cờ
 
