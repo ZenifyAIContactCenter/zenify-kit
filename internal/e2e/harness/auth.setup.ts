@@ -1,5 +1,6 @@
 // internal/e2e/harness/auth.setup.ts
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
+import { existsSync, readFileSync } from 'fs';
 
 const STORAGE = process.env.STORAGE_STATE || '/tmp/znf-e2e-storage.json';
 
@@ -28,6 +29,36 @@ const setup = base.extend({
   },
 });
 
+// Overlays the app shows once after login (a reminder modal, a tour) would cover every
+// page the tests open. The repo lists in .znf/e2e/e2e.config.json "dismissAfterLogin" the
+// selector of the element that closes each one. A selector that shows within
+// DISMISS_WAIT_MS is clicked and must then hide; one that never shows is skipped. This runs
+// before storageState is saved, so a dismissal the app keeps in localStorage or a cookie
+// carries into every test. No file or no field = nothing to dismiss; a malformed one fails.
+const DISMISS_CONFIG = '.znf/e2e/e2e.config.json';
+const DISMISS_WAIT_MS = 5000;
+
+function dismissAfterLogin(): string[] {
+  if (!existsSync(DISMISS_CONFIG)) return [];
+  const v = JSON.parse(readFileSync(DISMISS_CONFIG, 'utf8')).dismissAfterLogin ?? [];
+  if (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || s === '')) {
+    throw new Error(`${DISMISS_CONFIG}: dismissAfterLogin must be an array of selectors`);
+  }
+  return v;
+}
+
+async function dismissOverlays(page: Page) {
+  for (const sel of dismissAfterLogin()) {
+    const el = page.locator(sel).first();
+    const shown = await el
+      .waitFor({ state: 'visible', timeout: DISMISS_WAIT_MS })
+      .then(() => true, () => false);
+    if (!shown) continue;
+    await el.click();
+    await el.waitFor({ state: 'hidden', timeout: DISMISS_WAIT_MS });
+  }
+}
+
 setup('authenticate', async ({ page }) => {
   await page.goto(`${process.env.BASE_URL}/login`);
   await page.fill('input[name="domain"]', process.env.E2E_DOMAIN!);
@@ -39,5 +70,6 @@ setup('authenticate', async ({ page }) => {
   await page.press('input[name="password"]', 'Enter');
   await page.waitForLoadState('networkidle');
   await expect(page).not.toHaveURL(/\/login(\?|$)/);
+  await dismissOverlays(page);
   await page.context().storageState({ path: STORAGE });
 });
