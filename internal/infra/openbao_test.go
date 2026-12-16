@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	fakeRootToken   = "s.fakeROOTtoken42"
-	fakeRecoveryKey = "ZmFrZVJFQ09WRVJZa2V5"
+	fakeRootToken   = "fake-root-value"
+	fakeRecoveryKey = "fake-recovery-value"
 )
 
 // openBaoFake simulates the openbao-0 pod and the openbao-root Secret.
