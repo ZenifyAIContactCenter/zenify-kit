@@ -35,8 +35,8 @@ Mỗi dòng `KEY=***` theo thứ tự tên (bỏ `ZNF_ENV` của kit); `--reveal
 ## Ví dụ
 
 ```bash
-zenify infra env ls --local --app contact-center-be
-zenify infra env ls --local --app contact-center-be --slug base --json --reveal
+zenify infra env ls --local --app shop-api
+zenify infra env ls --local --app shop-api --slug base --json --reveal
 ```
 
 ## Lệnh liên quan
