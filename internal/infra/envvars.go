@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // EnvKVPlaceholder is the key EnsureEnvBao writes into every env KV; it
@@ -24,7 +26,7 @@ func envKVMissing(slug, repo string) error {
 // readEnvKV reads the data of KV path; ok is false when the KV does not exist.
 // Errors never quote the output: it holds the values.
 func readEnvKV(ctx context.Context, r Runner, token []byte, path string) (map[string]string, bool, error) {
-	out, err := baoExec(ctx, r, token, baoOrAbsent("bao kv get -format=json -field=data "+path))
+	out, err := baoExec(ctx, r, token, baoOrAbsent("bao kv get -format=json -field=data "+shQuote(path)))
 	if exitCode(err) == baoAbsentExit {
 		return nil, false, nil
 	}
@@ -62,7 +64,7 @@ func PatchEnvKV(ctx context.Context, r Runner, slug, repo string, vals map[strin
 		return err
 	}
 	path := EnvKVPath(slug, repo)
-	if _, err := baoExec(ctx, r, token, baoOrAbsent("bao kv metadata get -format=json "+path)); err != nil {
+	if _, err := baoExec(ctx, r, token, baoOrAbsent("bao kv metadata get -format=json "+shQuote(path))); err != nil {
 		if exitCode(err) == baoAbsentExit {
 			return envKVMissing(slug, repo)
 		}
@@ -72,7 +74,7 @@ func PatchEnvKV(ctx context.Context, r Runner, slug, repo string, vals map[strin
 	if err != nil {
 		return fmt.Errorf("openbao: encode values: %w", err)
 	}
-	if _, err := baoExecInput(ctx, r, token, b, "bao kv patch "+path+" - >/dev/null"); err != nil {
+	if _, err := baoExecInput(ctx, r, token, b, "bao kv patch "+shQuote(path)+" - >/dev/null"); err != nil {
 		return fmt.Errorf("openbao: patch %s: %w", path, err)
 	}
 	return nil
@@ -108,20 +110,24 @@ func UnsetEnvKV(ctx context.Context, r Runner, slug, repo string, keys []string)
 	if err != nil {
 		return nil, fmt.Errorf("openbao: encode values: %w", err)
 	}
-	if _, err := baoExecInput(ctx, r, token, b, "bao kv put "+path+" - >/dev/null"); err != nil {
+	if _, err := baoExecInput(ctx, r, token, b, "bao kv put "+shQuote(path)+" - >/dev/null"); err != nil {
 		return nil, fmt.Errorf("openbao: put %s: %w", path, err)
 	}
 	return removed, nil
 }
 
+// ErrNoDeployments is RepoDeployments' error for an env that runs no
+// Deployment of the repo (not deployed yet, or its app is not in the profile).
+var ErrNoDeployments = errors.New("no deployment")
+
 // RepoDeployments lists the Deployments (namespace env-<slug>) that ArgoCD
-// manages for every child Application of env slug whose app runs repo. An
-// app with no Application (not in the env's profile) adds nothing.
+// manages for every child Application of env slug whose openbaoEnv app runs
+// repo. An app with no Application (not in the env's profile) adds nothing.
 func RepoDeployments(ctx context.Context, r Runner, w Workspace, slug, repo string) ([]string, error) {
 	ns := EnvNamespace(slug)
 	var out []string
 	for _, a := range w.EnvApps {
-		if a.Repo != repo {
+		if a.Repo != repo || !a.OpenbaoEnv {
 			continue
 		}
 		name := ChildAppName(a.Key, slug)
@@ -151,7 +157,11 @@ func RepoDeployments(ctx context.Context, r Runner, w Workspace, slug, repo stri
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("env %s runs no Deployment of %s (zenify infra ls --local lists envs)", slug, repo)
+		hint := "zenify infra deploy --local --slug " + slug
+		if slug == BaseSlug {
+			hint = "zenify infra up --local"
+		}
+		return nil, fmt.Errorf("%w: env %s runs no Deployment of %s; deploy it with %s", ErrNoDeployments, slug, repo, hint)
 	}
 	return out, nil
 }
@@ -188,8 +198,11 @@ func DeploymentEnvNames(ctx context.Context, r Runner, slug, name string) ([]str
 	return names, nil
 }
 
+// rolloutWait bounds the wait for all rollouts of one RestartDeployments.
+const rolloutWait = 5 * time.Minute
+
 // RestartDeployments restarts every Deployment in names (env slug), then
-// waits up to 5 minutes for each rollout.
+// waits for their rollouts, all within one 5-minute deadline.
 func RestartDeployments(ctx context.Context, r Runner, slug string, names []string) error {
 	ns := EnvNamespace(slug)
 	for _, n := range names {
@@ -197,8 +210,13 @@ func RestartDeployments(ctx context.Context, r Runner, slug string, names []stri
 			return fmt.Errorf("restart deployment %s: %w", n, err)
 		}
 	}
+	wctx, cancel := context.WithTimeout(ctx, rolloutWait)
+	defer cancel()
 	for _, n := range names {
-		if _, err := kubectl(ctx, r, nil, "-n", ns, "rollout", "status", "deploy/"+n, "--timeout=5m"); err != nil {
+		if _, err := kubectl(wctx, r, nil, "-n", ns, "rollout", "status", "deploy/"+n, "--timeout=5m"); err != nil {
+			if werr := wctx.Err(); werr != nil {
+				err = errors.Join(err, fmt.Errorf("rollouts not done within %s: %w", rolloutWait, werr))
+			}
 			return fmt.Errorf("rollout deployment %s: %w", n, err)
 		}
 	}

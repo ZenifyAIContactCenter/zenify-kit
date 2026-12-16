@@ -27,6 +27,9 @@ type envVarsCluster struct {
 	envs    map[string][]string // container env names per Deployment
 	calls   [][]string
 	patches []string // stdin of each bao kv patch, token line removed
+
+	notDeployed bool  // env x has no Application of the repo
+	rolloutErr  error // failure of rollout status
 }
 
 func (c *envVarsCluster) Run(_ context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
@@ -68,7 +71,9 @@ func (c *envVarsCluster) Run(_ context.Context, stdin io.Reader, name string, ar
 	case strings.Contains(script, "bao kv put"):
 		c.kv = map[string]string{}
 		return nil, json.Unmarshal([]byte(body), &c.kv)
-	case strings.Contains(line, "get application contact-center-be-x-local"):
+	case strings.Contains(line, "rollout status"):
+		return nil, c.rolloutErr
+	case strings.Contains(line, "get application contact-center-be-x-local") && !c.notDeployed:
 		return []byte(`{"status":{"resources":[
 			{"kind":"Service","namespace":"env-x","name":"api"},
 			{"kind":"Deployment","namespace":"env-x","name":"api"},
@@ -132,7 +137,7 @@ func TestInfraEnvSet_PatchesKVOnStdinAndRestartsRepoDeployments(t *testing.T) {
 	if len(c.patches) != 1 || c.patches[0] != `{"FEATURE_X":"true"}` {
 		t.Fatalf("patches = %q", c.patches)
 	}
-	if !c.has("bao kv patch env/x/contact-center-be -") {
+	if !c.has("bao kv patch 'env/x/contact-center-be' -") {
 		t.Fatalf("no kv patch of env/x/contact-center-be: %v", c.calls)
 	}
 	for _, call := range c.calls {
@@ -165,11 +170,14 @@ func TestInfraEnvSet_KeyOwnedByChartStopsBeforeKV(t *testing.T) {
 }
 
 func TestInfraEnvSet_BadKeysAreBadArgs(t *testing.T) {
-	for _, arg := range []string{"1BAD=x", "ZNF_ENV=y", "NOVALUE"} {
+	for _, arg := range []string{"1BAD=s3cret", "ZNF_ENV=s3cret", "s3cret", "K=s3cret\nB=1"} {
 		d, c := envVarsInfra(t)
 		_, _, err := runInfra(d, "env", "set", arg, "--local", "--app", "contact-center-be", "--slug", "x")
 		if exitcode.Code(err) != exitcode.BadArgs {
 			t.Fatalf("%s: err = %v", arg, err)
+		}
+		if strings.Contains(err.Error(), "s3cret") {
+			t.Fatalf("value in the error: %v", err)
 		}
 		if len(c.calls) != 0 {
 			t.Fatalf("%s: ran %v", arg, c.calls)
@@ -238,5 +246,70 @@ func TestInfraEnv_RepoWithoutOpenbaoEnvAppIsBadArgs(t *testing.T) {
 	_, _, err := runInfra(d, "env", "ls", "--local", "--app", "chatting", "--slug", "x")
 	if exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "repo chatting has no app with openbaoEnv in infra.json") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The KV is written before the restart: a rollout that fails must not read as
+// "nothing was saved", or the developer sets the values again.
+func TestInfraEnvSet_RolloutFailureSaysValuesAreWritten(t *testing.T) {
+	d, c := envVarsInfra(t)
+	c.rolloutErr = kubectlExit(1)
+	_, _, err := runInfra(d, "env", "set", "FEATURE_X=s3cret", "--local", "--app", "contact-center-be", "--slug", "x")
+	if exitcode.Code(err) == 0 || !strings.Contains(err.Error(), "already written to openbao env/x/contact-center-be") || strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// An env that runs none of the repo's Deployments: set stops before the KV and
+// names the deploy command; unset still removes the key and skips the restart.
+func TestInfraEnv_NoDeployment(t *testing.T) {
+	d, c := envVarsInfra(t)
+	c.notDeployed = true
+	_, _, err := runInfra(d, "env", "set", "A=1", "--local", "--app", "contact-center-be", "--slug", "x")
+	if exitcode.Code(err) == 0 || !strings.Contains(err.Error(), "zenify infra deploy --local --slug x") || len(c.patches) != 0 {
+		t.Fatalf("err = %v patches = %v", err, c.patches)
+	}
+	c.kv["FEATURE_X"] = "true"
+	out, _, err := runInfra(d, "env", "unset", "FEATURE_X", "--local", "--app", "contact-center-be", "--slug", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.kv["FEATURE_X"]; ok || !strings.Contains(out, "restart skipped") || c.has("rollout restart") {
+		t.Fatalf("kv = %v out = %q", c.kv, out)
+	}
+}
+
+// openbaoWorkspace is the fixture with shop-api reading OpenBao, plus an
+// openbaoEnv app that only profile full runs.
+func openbaoWorkspace(t *testing.T) infra.Workspace {
+	t.Helper()
+	w := testWorkspace(t)
+	for i := range w.EnvApps {
+		if w.EnvApps[i].Repo == "shop-api" {
+			w.EnvApps[i].OpenbaoEnv = true
+		}
+	}
+	w.EnvApps = append(w.EnvApps, infra.WorkspaceApp{Key: "full-only", Phase: 2, Repo: "scan-tool", OpenbaoEnv: true, Profiles: []string{"full"}})
+	return w
+}
+
+// FR-12.2: up and deploy prepare the KV of every injected repo of the profile
+// (its pods cannot start without it), and none for an app the profile leaves out.
+func TestInfraEnvOpenbao_OnlyReposOfTheProfile(t *testing.T) {
+	d, steps, _ := fakeInfra(t, true)
+	d.spec = func(string) (infra.Workspace, error) { return openbaoWorkspace(t), nil }
+	if _, _, err := runInfra(d, "up", "--local"); err != nil {
+		t.Fatal(err)
+	}
+	if indexOf(*steps, "env-openbao base shop-api") < 0 {
+		t.Errorf("up: %v", *steps)
+	}
+	f := fakeDeploy(t)
+	f.d.spec = func(string) (infra.Workspace, error) { return openbaoWorkspace(t), nil }
+	if _, _, err := runInfra(f.d, "deploy", "--local", "--slug", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if indexOf(*f.steps, "env-openbao x shop-api") < 0 {
+		t.Errorf("deploy: %v", *f.steps)
 	}
 }

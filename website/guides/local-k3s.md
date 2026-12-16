@@ -76,7 +76,7 @@ zenify infra rm --orphans --local --apply
 - Image trong registry nội bộ chưa được dọn khi xoá env.
 - Laptop chưa tự có `/etc/hosts` cho env mới; việc này sẽ có ở lát 3. Tạm thời thêm tay các host `<svc>-<slug>.<domain>` trỏ về IP devbox.
 
-Biến `.env` riêng của từng env đặt bằng `zenify infra env set|unset|ls`; hiện mới nối `contact-center-be`, và sau khi nâng kit cần chạy `zenify infra up --local` một lần. Chi tiết ở [Làm việc trên devbox k3s](/guides/local-k3s-dev#openbao).
+Biến `.env` riêng của từng env đặt bằng `zenify infra env set|unset|ls`; chỉ repo có app khai `"openbaoEnv": true` trong `infra.json` mới đọc, và sau khi nâng kit cần chạy `zenify infra up --local` một lần. Chi tiết ở [Làm việc trên devbox k3s](/guides/local-k3s-dev#openbao).
 
 ## Agent dùng env local {#agent-dung-env-local}
 

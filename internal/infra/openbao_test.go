@@ -5,6 +5,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -149,10 +152,33 @@ func TestEnsureOpenBaoInitializedWithoutSecret(t *testing.T) {
 // Business rule: with the static seal a sealed OpenBao means the seal key is
 // wrong or missing; the kit cannot unseal it and must not carry on.
 func TestEnsureOpenBaoSealedAfterInit(t *testing.T) {
+	old := baoStatusRetry
+	baoStatusRetry = time.Millisecond
+	defer func() { baoStatusRetry = old }()
 	o := &openBaoFake{initialized: true, sealed: true, secret: true, mounts: mountsWithEnv, auths: authsWithK8s}
 	_, err := EnsureOpenBao(context.Background(), &fakeRunner{respond: o.respond})
 	if err == nil || !strings.Contains(err.Error(), "static") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Business rule: right after a start the static seal is still unsealing; up
+// waits for it instead of telling the developer to reset the cluster.
+func TestEnsureOpenBaoWaitsForUnseal(t *testing.T) {
+	old := baoStatusRetry
+	baoStatusRetry = time.Millisecond
+	defer func() { baoStatusRetry = old }()
+	o := &openBaoFake{initialized: true, sealed: true, secret: true, mounts: mountsWithEnv, auths: authsWithK8s}
+	polls := 0
+	r := &fakeRunner{respond: func(c call) ([]byte, error) {
+		if strings.Contains(c.args[len(c.args)-1], "bao status") {
+			polls++
+			o.sealed = polls < 3
+		}
+		return o.respond(c)
+	}}
+	if _, err := EnsureOpenBao(context.Background(), r); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -214,8 +240,8 @@ func TestEnsureOpenBaoCanceledAfterInitStillSavesSecret(t *testing.T) {
 		}
 		return o.respond(c)
 	}}
-	if _, err := EnsureOpenBao(ctx, cancelAwareRunner{r}); err == nil {
-		t.Fatal("want the cancel to surface after the save")
+	if _, err := EnsureOpenBao(ctx, cancelAwareRunner{r}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the cancel to surface after the save", err)
 	}
 	if !o.secret {
 		t.Fatalf("Secret %s not saved after cancel: %v", OpenBaoRootSecret, r.calls)
@@ -274,6 +300,7 @@ type envBaoFake struct {
 	folders         map[string][]string // KV keys under a nested folder path, e.g. env/x/foo/
 	role, policy    bool
 	readErr         error // failure of kv metadata get / kv list other than absent
+	putErr          error // failure of kv put
 }
 
 func (o *envBaoFake) respond(c call) ([]byte, error) {
@@ -296,9 +323,12 @@ func (o *envBaoFake) respond(c call) ([]byte, error) {
 			return nil, o.readErr
 		}
 		if strings.Contains(script, "bao kv list") {
-			keys := o.keys
+			var keys []string // a folder the test did not declare is absent
+			if strings.Contains(script, "bao kv list 'env/x/' ") {
+				keys = o.keys
+			}
 			for f, sub := range o.folders {
-				if strings.Contains(script, "bao kv list "+f+" ") {
+				if strings.Contains(script, "bao kv list '"+f+"' ") {
 					keys = sub
 				}
 			}
@@ -308,12 +338,15 @@ func (o *envBaoFake) respond(c call) ([]byte, error) {
 			return []byte("Keys\n----\n" + strings.Join(keys, "\n") + "\n"), nil
 		}
 		for _, k := range o.keys {
-			if strings.Contains(script, "/"+k+" ") || strings.HasSuffix(script, "/"+k) {
+			if strings.Contains(script, "/"+k+"' ") {
 				return []byte("{}"), nil
 			}
 		}
 		return nil, exitErr(3)
 	case strings.Contains(script, "bao kv put"):
+		if o.putErr != nil {
+			return nil, o.putErr
+		}
 		o.keys = append(o.keys, "put")
 	case strings.Contains(script, "bao kv metadata delete"):
 		if len(o.keys) > 0 {
@@ -356,7 +389,7 @@ func TestEnsureEnvBaoCreatesPolicyRoleAndPlaceholder(t *testing.T) {
 	if r.count("bao write auth/kubernetes/role/env-x bound_service_account_names='*' bound_service_account_namespaces=env-x policies=env-x ttl=1h") != 1 {
 		t.Errorf("role not written: %v", r.calls)
 	}
-	if n := r.count("bao kv put env/x/contact-center-be ZNF_ENV=x"); n != 1 {
+	if n := r.count("bao kv put -cas=0 'env/x/contact-center-be' ZNF_ENV=x"); n != 1 {
 		t.Errorf("placeholder put %d times: %v", n, r.calls)
 	}
 }
@@ -395,7 +428,7 @@ func TestRemoveEnvBaoDeletesEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	noTokenInArgv(t, r)
-	for _, want := range []string{"bao kv metadata delete env/x/contact-center-be", "bao kv metadata delete env/x/other-repo",
+	for _, want := range []string{"bao kv metadata delete 'env/x/contact-center-be'", "bao kv metadata delete 'env/x/other-repo'",
 		"bao delete auth/kubernetes/role/env-x", "bao policy delete env-x"} {
 		if r.count(want) != 1 {
 			t.Errorf("missing %q: %v", want, r.calls)
@@ -447,13 +480,13 @@ func TestRemoveEnvBaoRecursesIntoFolders(t *testing.T) {
 	if err := RemoveEnvBao(context.Background(), r, "x"); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"bao kv metadata delete env/x/foo/baz", "bao kv metadata delete env/x/bar"} {
+	for _, want := range []string{"bao kv metadata delete 'env/x/foo/baz'", "bao kv metadata delete 'env/x/bar'"} {
 		if r.count(want) != 1 {
 			t.Errorf("missing %q: %v", want, r.calls)
 		}
 	}
 	for _, c := range r.calls {
-		if strings.HasSuffix(c.line(), "bao kv metadata delete env/x/foo/") {
+		if strings.HasSuffix(c.line(), "bao kv metadata delete 'env/x/foo/'") {
 			t.Errorf("deleted the folder itself: %s", c.line())
 		}
 	}
@@ -472,5 +505,75 @@ func TestEnsureEnvBaoWithoutOpenBaoSaysRunUp(t *testing.T) {
 		if r.count("bao policy write") != 0 {
 			t.Errorf("%s: wrote to OpenBao: %v", name, r.calls)
 		}
+	}
+}
+
+// Business rule: a KV created between the read and the put holds a
+// developer's values; losing that race is not an error and overwrites nothing.
+func TestEnsureEnvBaoKVCreatedMeanwhileIsKept(t *testing.T) {
+	o := &envBaoFake{putErr: errors.New("exit status 2: * check-and-set parameter did not match the current version")}
+	if err := EnsureEnvBao(context.Background(), &fakeRunner{respond: o.respond}, "x", []string{"shop-api"}); err != nil {
+		t.Fatal(err)
+	}
+	o.putErr = errors.New("exit status 2: permission denied")
+	if err := EnsureEnvBao(context.Background(), &fakeRunner{respond: o.respond}, "x", []string{"shop-api"}); err == nil {
+		t.Fatal("a put that failed for another reason passed")
+	}
+}
+
+// Business rule: a workspace where no app reads OpenBao deploys on a cluster
+// without it.
+func TestEnsureEnvBaoNoRepoNeedsNoOpenBao(t *testing.T) {
+	o := &envBaoFake{noPod: true}
+	r := &fakeRunner{respond: o.respond}
+	if err := EnsureEnvBao(context.Background(), r, "x", nil); err != nil || len(r.calls) != 0 {
+		t.Fatalf("err = %v, calls = %v", err, r.calls)
+	}
+}
+
+// Business rule: rm must finish on an OpenBao that was never initialized;
+// otherwise every rerun fails after the namespace is already gone.
+func TestRemoveEnvBaoNotInitializedIsOK(t *testing.T) {
+	o := &envBaoFake{noSecret: true}
+	r := &fakeRunner{respond: o.respond}
+	if err := RemoveEnvBao(context.Background(), r, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if r.count(" exec ") != 0 {
+		t.Errorf("exec without a root token: %v", r.calls)
+	}
+}
+
+// Business rule (SC-42): only "No value found" means the KV is absent. The
+// real script runs in sh with a stub bao: taking another failure for absent
+// would overwrite a developer's values, and losing stdout would lose the KV.
+func TestBaoOrAbsentScript(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stub           string
+		code           int
+		stdout, stderr string
+	}{
+		"absent":        {`echo "No value found at env/metadata/x" >&2; exit 2`, baoAbsentExit, "", ""},
+		"other failure": {`echo "permission denied" >&2; exit 2`, 2, "", "permission denied\n"},
+		"success":       {`echo "a warning" >&2; echo '{"K":"v"}'`, 0, "{\"K\":\"v\"}\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "bao"), []byte("#!/bin/sh\n"+tc.stub+"\n"), 0o755); err != nil { //nolint:gosec // G306 -- the stub must be executable
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "-c", baoOrAbsent("bao kv get "+shQuote("env/x/it's $(a) repo"))) //nolint:gosec // G204 -- fixed test script
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			var out, errb strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, &errb
+			err := cmd.Run()
+			var ee *exec.ExitError
+			if err != nil && !errors.As(err, &ee) {
+				t.Fatal(err)
+			}
+			if got := cmd.ProcessState.ExitCode(); got != tc.code || out.String() != tc.stdout || errb.String() != tc.stderr {
+				t.Errorf("exit %d stdout %q stderr %q", got, out.String(), errb.String())
+			}
+		})
 	}
 }

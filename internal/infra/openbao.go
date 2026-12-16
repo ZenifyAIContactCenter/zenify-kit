@@ -83,6 +83,25 @@ func readBaoStatus(ctx context.Context, r Runner) (baoStatus, error) {
 	return s, nil
 }
 
+// waitUnsealed polls the status of an initialized, sealed OpenBao (the static
+// seal unseals it shortly after start or init) within the same budget as
+// readBaoStatus; it returns the last status, sealed or not.
+func waitUnsealed(ctx context.Context, r Runner, st baoStatus) (baoStatus, error) {
+	for i := 0; st.Initialized && st.Sealed && i < baoStatusAttempts; i++ {
+		report(ctx, "waiting openbao unsealed")
+		select {
+		case <-ctx.Done():
+			return st, fmt.Errorf("openbao status: %w", ctx.Err())
+		case <-time.After(baoStatusRetry):
+		}
+		var err error
+		if st, err = readBaoStatus(ctx, r); err != nil {
+			return st, err
+		}
+	}
+	return st, nil
+}
+
 // EnsureOpenBao initializes the platform OpenBao once (root token and
 // recovery key kept in Secret openbao-root), then enables the env/ KV v2
 // mount and the kubernetes/ auth mount when they are missing.
@@ -106,8 +125,12 @@ func EnsureOpenBao(ctx context.Context, r Runner) (changed bool, err error) {
 			return changed, err
 		}
 	}
+	if st, err = waitUnsealed(ctx, r, st); err != nil {
+		return changed, err
+	}
 	if st.Sealed {
-		return changed, errors.New(`openbao is sealed although it uses seal "static": the unseal key in secret ` +
+		return changed, errors.New(`openbao is still sealed although it uses seal "static": rerun zenify infra up --local, ` +
+			`it may still be unsealing; if it stays sealed the unseal key in secret ` +
 			PlatformNamespace + `/openbao-unseal is missing or does not match; reset with zenify infra down --apply`)
 	}
 	token, err := readRootToken(ctx, r)
@@ -121,7 +144,8 @@ func EnsureOpenBao(ctx context.Context, r Runner) (changed bool, err error) {
 // initOpenBao runs `bao operator init` and stores its root token and recovery
 // key in Secret openbao-root. Neither value appears in an error.
 func initOpenBao(ctx context.Context, r Runner) error {
-	out, err := baoExec(ctx, r, nil, "bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json")
+	// a Ctrl-C during init would leave OpenBao initialized with its token nowhere
+	out, err := baoExec(context.WithoutCancel(ctx), r, nil, "bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json")
 	if err != nil {
 		return fmt.Errorf("openbao init: %w", err)
 	}
@@ -277,7 +301,10 @@ func EnsureEnvBao(ctx context.Context, r Runner, slug string, repos []string) er
 	if err := ValidSlug(slug); err != nil {
 		return fmt.Errorf("openbao env: %w", err)
 	}
-	// without OpenBao be would start without its .env keys: stop, never skip
+	if len(repos) == 0 {
+		return nil // no app reads OpenBao: up and deploy must not need it
+	}
+	// without OpenBao the app would start without its .env keys: stop, never skip
 	token, err := envBaoToken(ctx, r)
 	if err != nil {
 		return err
@@ -294,8 +321,8 @@ func EnsureEnvBao(ctx context.Context, r Runner, slug string, repos []string) er
 		}
 	}
 	for _, repo := range repos {
-		path := "env/" + slug + "/" + repo
-		_, err := baoExec(ctx, r, token, baoOrAbsent("bao kv metadata get -format=json "+path))
+		path := EnvKVPath(slug, repo)
+		_, err := baoExec(ctx, r, token, baoOrAbsent("bao kv metadata get -format=json "+shQuote(path)))
 		if err == nil {
 			continue
 		}
@@ -303,12 +330,20 @@ func EnsureEnvBao(ctx context.Context, r Runner, slug string, repos []string) er
 			return fmt.Errorf("openbao env %s: read %s: %w", slug, path, err)
 		}
 		report(ctx, "creating openbao kv %s", path)
-		if _, err := baoExec(ctx, r, token, "bao kv put "+path+" "+EnvKVPlaceholder+"="+slug); err != nil {
+		// -cas=0 writes only a KV that does not exist: one created meanwhile is kept
+		_, err = baoExec(ctx, r, token, "bao kv put -cas=0 "+shQuote(path)+" "+EnvKVPlaceholder+"="+slug)
+		if err != nil && !strings.Contains(err.Error(), casMismatch) {
 			return fmt.Errorf("openbao env %s: put %s: %w", slug, path, err)
 		}
 	}
 	return nil
 }
+
+// casMismatch is what bao reports when -cas does not match the KV's version.
+const casMismatch = "check-and-set parameter did not match"
+
+// shQuote single-quotes s for a `sh -c` script.
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // envBaoToken is the root token of an installed, initialized OpenBao, else
 // the error that says to run zenify infra up --local.
@@ -329,7 +364,8 @@ func envBaoToken(ctx context.Context, r Runner) ([]byte, error) {
 
 // RemoveEnvBao deletes every KV under env/<slug>/ (all versions and
 // metadata), then role and policy env-<slug>. Anything already gone is not
-// an error (bao deletes are idempotent), nor is a cluster without OpenBao.
+// an error (bao deletes are idempotent), nor is a cluster without OpenBao
+// or with an OpenBao never initialized.
 func RemoveEnvBao(ctx context.Context, r Runner, slug string) error {
 	if err := ValidSlug(slug); err != nil {
 		return fmt.Errorf("openbao env: %w", err)
@@ -343,6 +379,10 @@ func RemoveEnvBao(ctx context.Context, r Runner, slug string) error {
 		return nil
 	}
 	token, err := readRootToken(ctx, r)
+	if errors.Is(err, errNoRootSecret) {
+		report(ctx, "openbao not initialized; nothing to clean for env %s", slug)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -362,7 +402,7 @@ func RemoveEnvBao(ctx context.Context, r Runner, slug string) error {
 // sub-folders: deleting a folder's own metadata would leave its children.
 // A missing folder is not an error.
 func removeKVTree(ctx context.Context, r Runner, token []byte, folder string) error {
-	out, err := baoExec(ctx, r, token, baoOrAbsent("bao kv list "+folder))
+	out, err := baoExec(ctx, r, token, baoOrAbsent("bao kv list "+shQuote(folder)))
 	if exitCode(err) == baoAbsentExit {
 		return nil
 	}
@@ -376,7 +416,7 @@ func removeKVTree(ctx context.Context, r Runner, token []byte, folder string) er
 			}
 			continue
 		}
-		s := "bao kv metadata delete " + folder + k
+		s := "bao kv metadata delete " + shQuote(folder+k)
 		if _, err := baoExec(ctx, r, token, s); err != nil {
 			return fmt.Errorf("%s: %w", s, err)
 		}

@@ -138,13 +138,14 @@ Mỗi env có đường KV `env/<slug>/<repo>`, một policy và một role `env
 ```bash
 zenify infra env set FEATURE_X=true --app contact-center-be --local     # ghi rồi restart Deployment của repo
 zenify infra env unset FEATURE_X --app contact-center-be --local
-zenify infra env ls --app contact-center-be --local [--reveal] [--json]  # mặc định ẩn giá trị
+zenify infra env ls --app contact-center-be --local [--reveal] [--json]  # mặc định ẩn giá trị, không hiện ZNF_ENV
 ```
 
-`--slug` mặc định là worktree đang đứng; ngoài worktree thì truyền `--slug`. Biến được ghi vào `/app/.env` của pod lúc khởi động, nên `set` và `unset` restart các Deployment của repo.
+`--slug` mặc định là worktree đang đứng; ngoài worktree thì truyền `--slug`. Biến được ghi vào `/app/.env` của pod lúc khởi động, nên `set` và `unset` restart các Deployment của repo. Giá trị gõ trong `env set KEY=VALUE` hiện trong shell history và danh sách process của devbox: chỉ dùng giá trị thử, đừng dùng secret thật.
 
 - **Phạm vi 2d-1:** mới nối `contact-center-be`; các repo khác chưa đọc OpenBao. Kit không ghi cứng tên repo: app nào đọc OpenBao do `infra.json` khai bằng `"openbaoEnv": true` trên từng mục `envApps[]`.
-- **Bật trong `infra.json` sau khi phát hành kit:** chỉ thêm `"openbaoEnv": true` vào các app `contact-center-be` (api và các worker) của `infra.json` dùng chung SAU khi bản kit có trường này đã phát hành, vì kit cũ từ chối trường lạ (`ParseWorkspace` dùng `DisallowUnknownFields`). Chưa bật thì pod không có injector và `zenify infra env` thoát mã 2.
+- **Bật trong `infra.json` sau khi phát hành kit:** chỉ thêm `"openbaoEnv": true` vào các app `contact-center-be` (api và các worker) của `infra.json` dùng chung SAU khi bản kit có trường này đã phát hành, vì kit cũ từ chối trường lạ (`ParseWorkspace` dùng `DisallowUnknownFields`). Chưa bật thì pod không có injector và `zenify infra env` thoát mã 2. Mọi app cùng một repo phải cùng bật hoặc cùng tắt.
+- **Sau khi bật `openbaoEnv`:** chạy `zenify infra up --local` cho env `base` và `zenify infra deploy --local` trong từng worktree, để pod có injector và KV được tạo; trước đó `zenify infra env` dừng và nhắc deploy. App đó phải thuộc profile của env (`core` hoặc `full`).
 - **Khoá bị từ chối:** khoá đặt làm container env trong `envs/local/<repo>.yaml` (ví dụ `NODE_ENV`) thì `env set` từ chối và thoát khác 0, vì container env thắng `.env` và giá trị trong OpenBao sẽ không có tác dụng.
 - **Sau khi nâng kit:** chạy `zenify infra up --local` một lần để cập nhật chart platform và policy OpenBao.
 - **Xoá env:** `zenify infra rm <slug> --local --apply` xoá luôn đường KV và role của env.

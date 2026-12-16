@@ -92,6 +92,8 @@ func (d infraDeps) envLsCmd() *cobra.Command {
 
 // checkEnvKey rejects a key that is not a valid .env name or that the kit owns.
 func checkEnvKey(k string) error {
+	// a key=value pasted by mistake: quote only the key part, never the value
+	k, _, _ = strings.Cut(k, "=")
 	if !envKeyRe.MatchString(k) {
 		return exitcode.New(exitcode.BadArgs, fmt.Errorf("invalid key %q: must match %s", k, envKeyRe))
 	}
@@ -149,10 +151,11 @@ func (d infraDeps) repoDeployments(ctx context.Context, w infra.Workspace, slug,
 	return deps, nil
 }
 
-func (d infraDeps) restart(ctx context.Context, out io.Writer, slug string, deps []string) error {
+func (d infraDeps) restart(ctx context.Context, out io.Writer, slug, app string, deps []string) error {
 	fmt.Fprintf(out, "restarting %s in %s\n", strings.Join(deps, ", "), infra.EnvNamespace(slug))
 	if err := infra.RestartDeployments(ctx, d.runner, slug, deps); err != nil {
-		return failStep("rollout", err)
+		return failStep("rollout", fmt.Errorf("the values are already written to openbao %s, only the restart is pending: %w",
+			infra.EnvKVPath(slug, app), err))
 	}
 	fmt.Fprintln(out, "rolled out")
 	return nil
@@ -161,13 +164,17 @@ func (d infraDeps) restart(ctx context.Context, out io.Writer, slug string, deps
 func (d infraDeps) runEnvSet(ctx context.Context, out io.Writer, o envVarsOpts, args []string) error {
 	vals := map[string]string{}
 	var keys []string
-	for _, a := range args {
+	for i, a := range args {
 		k, v, ok := strings.Cut(a, "=")
 		if !ok {
-			return exitcode.New(exitcode.BadArgs, fmt.Errorf("%q: expected KEY=VALUE", k))
+			return exitcode.New(exitcode.BadArgs, fmt.Errorf("argument %d: expected KEY=VALUE", i+1))
 		}
 		if err := checkEnvKey(k); err != nil {
 			return err
+		}
+		// the injector renders one KEY=value line per key
+		if strings.ContainsAny(v, "\r\n") {
+			return exitcode.New(exitcode.BadArgs, fmt.Errorf("%s: the value contains a newline", k))
 		}
 		if _, dup := vals[k]; !dup {
 			keys = append(keys, k)
@@ -202,7 +209,7 @@ func (d infraDeps) runEnvSet(ctx context.Context, out io.Writer, o envVarsOpts, 
 		return failStep("kv", err)
 	}
 	fmt.Fprintf(out, "set %s in openbao %s\n", strings.Join(keys, ", "), infra.EnvKVPath(slug, o.app))
-	return d.restart(ctx, out, slug, deps)
+	return d.restart(ctx, out, slug, o.app, deps)
 }
 
 func (d infraDeps) runEnvUnset(ctx context.Context, out io.Writer, o envVarsOpts, keys []string) error {
@@ -212,10 +219,6 @@ func (d infraDeps) runEnvUnset(ctx context.Context, out io.Writer, o envVarsOpts
 		}
 	}
 	slug, w, err := d.envVarsTarget(o)
-	if err != nil {
-		return err
-	}
-	deps, err := d.repoDeployments(ctx, w, slug, o.app)
 	if err != nil {
 		return err
 	}
@@ -233,7 +236,15 @@ func (d infraDeps) runEnvUnset(ctx context.Context, out io.Writer, o envVarsOpts
 		return nil
 	}
 	fmt.Fprintf(out, "unset %s in openbao %s\n", strings.Join(removed, ", "), path)
-	return d.restart(ctx, out, slug, deps)
+	deps, err := infra.RepoDeployments(ctx, d.runner, w, slug, o.app)
+	if errors.Is(err, infra.ErrNoDeployments) {
+		fmt.Fprintf(out, "restart skipped: %v\n", err)
+		return nil
+	}
+	if err != nil {
+		return failStep("deployments", err)
+	}
+	return d.restart(ctx, out, slug, o.app, deps)
 }
 
 func (d infraDeps) runEnvLs(ctx context.Context, out io.Writer, o envVarsOpts, asJSON, reveal bool) error {
