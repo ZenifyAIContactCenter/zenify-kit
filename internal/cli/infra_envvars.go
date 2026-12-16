@@ -92,8 +92,10 @@ func (d infraDeps) envLsCmd() *cobra.Command {
 
 // checkEnvKey rejects a key that is not a valid .env name or that the kit owns.
 func checkEnvKey(k string) error {
-	// a key=value pasted by mistake: quote only the key part, never the value
-	k, _, _ = strings.Cut(k, "=")
+	// unset given KEY=VALUE by mistake: the error must not echo the value
+	if name, _, ok := strings.Cut(k, "="); ok {
+		return exitcode.New(exitcode.BadArgs, fmt.Errorf("invalid key %q: expected KEY, not KEY=VALUE", name))
+	}
 	if !envKeyRe.MatchString(k) {
 		return exitcode.New(exitcode.BadArgs, fmt.Errorf("invalid key %q: must match %s", k, envKeyRe))
 	}

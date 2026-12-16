@@ -313,3 +313,12 @@ func TestInfraEnvOpenbao_OnlyReposOfTheProfile(t *testing.T) {
 		t.Errorf("deploy: %v", *f.steps)
 	}
 }
+
+// A value pasted into unset must neither reach the terminal nor the cluster.
+func TestInfraEnvUnset_KeyValueIsBadArgsWithoutTheValue(t *testing.T) {
+	d, c := envVarsInfra(t)
+	out, _, err := runInfra(d, "env", "unset", "FOO=s3cret", "--local", "--app", "contact-center-be", "--slug", "x")
+	if exitcode.Code(err) != exitcode.BadArgs || strings.Contains(out+err.Error(), "s3cret") || len(c.calls) != 0 {
+		t.Fatalf("err = %v out = %q calls = %v", err, out, c.calls)
+	}
+}

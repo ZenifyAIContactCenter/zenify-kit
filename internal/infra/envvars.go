@@ -214,7 +214,7 @@ func RestartDeployments(ctx context.Context, r Runner, slug string, names []stri
 	defer cancel()
 	for _, n := range names {
 		if _, err := kubectl(wctx, r, nil, "-n", ns, "rollout", "status", "deploy/"+n, "--timeout=5m"); err != nil {
-			if werr := wctx.Err(); werr != nil {
+			if werr := wctx.Err(); errors.Is(werr, context.DeadlineExceeded) {
 				err = errors.Join(err, fmt.Errorf("rollouts not done within %s: %w", rolloutWait, werr))
 			}
 			return fmt.Errorf("rollout deployment %s: %w", n, err)
