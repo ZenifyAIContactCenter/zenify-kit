@@ -622,6 +622,19 @@ func TestInfraRm_ApplyDeletesAppThenNamespace(t *testing.T) {
 	}
 }
 
+// rm --orphans finds envs by their Application: a failed OpenBao cleanup must
+// leave it, or the env's values stay behind with nothing left to list them.
+func TestInfraRm_OpenBaoFailureKeepsTheApplication(t *testing.T) {
+	f := rmFixture(t, "env-base", "env-x")
+	f.d.removeEnvBao = func(context.Context, infra.Runner, string) error { return errors.New("openbao away") }
+	if _, _, err := runInfra(f.d, "rm", "x", "--local", "--apply"); exitcode.Code(err) == 0 {
+		t.Fatal("rm reported success")
+	}
+	if indexOf(*f.steps, "delete-app env-x") >= 0 || indexOf(*f.steps, "delete-ns env-x") >= 0 {
+		t.Errorf("env deleted although its openbao data is still there: %v", *f.steps)
+	}
+}
+
 // FR-5.1: a slug that is not a valid k8s name segment is a usage error, before any delete.
 func TestInfraRm_InvalidSlugIsBadArgs(t *testing.T) {
 	f := rmFixture(t, "env-base")

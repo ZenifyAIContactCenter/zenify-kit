@@ -260,7 +260,8 @@ func TestInfraEnvSet_RolloutFailureSaysValuesAreWritten(t *testing.T) {
 	d, c := envVarsInfra(t)
 	c.rolloutErr = kubectlExit(1)
 	_, _, err := runInfra(d, "env", "set", "FEATURE_X=s3cret", "--local", "--app", "contact-center-be", "--slug", "x")
-	if exitcode.Code(err) == 0 || !strings.Contains(err.Error(), "already written to openbao env/x/contact-center-be") || strings.Contains(err.Error(), "s3cret") {
+	if exitcode.Code(err) == 0 || !strings.Contains(err.Error(), "already written to openbao env/x/contact-center-be") || strings.Contains(err.Error(), "s3cret") ||
+		!strings.Contains(err.Error(), "-n env-x rollout restart deploy api be-worker") {
 		t.Fatalf("err = %v", err)
 	}
 }
