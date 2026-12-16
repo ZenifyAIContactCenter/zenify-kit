@@ -23,7 +23,7 @@ func newWtCmd() *cobra.Command {
 		Use:   "wt",
 		Short: "Quản lý git worktree + môi trường dev: tạo, liệt kê, gỡ, dọn worktree theo slug", //znf:allow-lang
 	}
-	cmd.AddCommand(newWtPathCmd(), newWtConfigCmd(), newWtNewCmd(), newWtLsCmd(), newWtUrlCmd(), newWtRmCmd(), newWtSweepCmd(), newWtWireCmd(), newWtPromoteCmd(), newWtBaseCmd(), newWtCacheCmd())
+	cmd.AddCommand(newWtPathCmd(), newWtConfigCmd(), newWtNewCmd(), newWtLsCmd(), newWtUrlCmd(), newWtRmCmd(), newWtSweepCmd(), newWtWireCmd(), newWtPromoteCmd(), newWtBaseCmd(), newWtChecksCmd(), newWtCacheCmd())
 	return cmd
 }
 
@@ -163,7 +163,7 @@ func newWtNewCmd() *cobra.Command {
 				Runner:       gitx.ExecRunner(),
 				RemoteRunner: gitx.TimeoutRunner(wt.RemoteTimeout),
 				Stderr:       cmd.ErrOrStderr(),
-				OnStart:      planeStartHook(os.Getenv, ws, planeClient),
+				OnStart:      planeStartHook(os.Getenv, ws, planeClient, planeKeysFor(root)...),
 			})
 		},
 		SilenceUsage:  true,

@@ -1,0 +1,12 @@
+{
+  "include": ["src", "tests"],
+  "pythonVersion": "{{.Runtime}}",
+  "typeCheckingMode": "all",
+  "failOnWarnings": true,
+  "reportIgnoreCommentWithoutRule": "error",
+  "reportUnnecessaryTypeIgnoreComment": "error",
+{{- range exc "basedpyright"}}
+  "{{.Rule}}": "none", // exception: {{.Reason}} (expires {{.Expires}})
+{{- end}}
+  "extraPaths": ["src"]
+}

@@ -27,13 +27,14 @@ func TestCountSweepable_NoFetchNoLsof(t *testing.T) {
 	}
 	seedSweepRepo(t, root, []Worktree{{Slug: "gone", Branch: "namph/feat/gone", Path: gone, Ports: []int{3202}}})
 	s := &rmStub{out: map[string]string{
-		root + "|worktree list --porcelain":         "worktree " + root + "\n\n" + "worktree " + done + "\n\n",
-		done + "|config --get wt.slug":              "done",
-		done + "|symbolic-ref --quiet --short HEAD": "namph/feat/done",
-		done + "|config --get wt.port":              "3207",
-		done + "|status --porcelain":                "",
-		root + "|diff origin/main..namph/feat/done": "",
-		root + "|diff origin/main..namph/feat/gone": "d",
+		root + "|worktree list --porcelain":                                   "worktree " + root + "\n\n" + "worktree " + done + "\n\n",
+		done + "|config --get wt.slug":                                        "done",
+		done + "|symbolic-ref --quiet --short HEAD":                           "namph/feat/done",
+		done + "|config --get wt.port":                                        "3207",
+		done + "|status --porcelain":                                          "",
+		root + "|diff origin/main..namph/feat/done":                           "",
+		root + "|reflog show --date=unix --format=%gd%x09%gs namph/feat/done": "namph/feat/done@{1}\tcommit: x\n",
+		root + "|diff origin/main..namph/feat/gone":                           "d",
 	}, err: map[string]error{
 		root + "|merge-base --is-ancestor namph/feat/done origin/main": errors.New("x"),
 		root + "|merge-base --is-ancestor namph/feat/gone origin/main": errors.New("x"),

@@ -39,6 +39,7 @@ func znfHookSpecs() []hookSpec {
 		{Event: "PreToolUse", Matcher: "Read", ID: "read-guard", Purpose: "Chặn Read file quá lớn (text > 200 KB không có offset+limit, PDF không có pages, ảnh > 300 KB) trước khi kết quả vào context"},                       //znf:allow-lang
 		{Event: "PreToolUse", Matcher: "mcp__zenify-plane__.*", ID: "plane-guard", Purpose: "Plane MCP: action đọc chạy thẳng, action ghi luôn hỏi người dùng (kể cả chế độ bypass)"},                                           //znf:allow-lang
 		{Event: "PreToolUse", Matcher: "Write|Edit|NotebookEdit", ID: "write-guard", Purpose: "Chặn Write/Edit ra ngoài quy ước thư mục workspace (root ngoài allowlist, file ngay dưới docs/, docs/<tên lạ>) và chỉ chỗ đúng"}, //znf:allow-lang
+		{Event: "PreToolUse", Matcher: "AskUserQuestion", ID: "autonomous-guard", Purpose: "Khi ZNF_AUTONOMOUS=1 chặn AskUserQuestion và chỉ sang Ruling hoặc zenify await question"},                                           //znf:allow-lang
 	}
 }
 
@@ -65,7 +66,7 @@ func codexEntries(specs []hookSpec) []hookSpec {
 	out := make([]hookSpec, 0, len(specs))
 	for _, s := range specs {
 		switch {
-		case s.ID == "read-guard" || s.ID == "write-guard" || s.ID == "plane-guard":
+		case s.ID == "read-guard" || s.ID == "write-guard" || s.ID == "plane-guard" || s.ID == "autonomous-guard":
 			continue
 		case s.Matcher == "Task|Agent":
 			s.Matcher = codexSubagentTool

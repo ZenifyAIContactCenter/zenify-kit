@@ -479,6 +479,23 @@ func TestCodexEntries_DropsWriteGuard(t *testing.T) {
 	if len(got) != 8 {
 		t.Fatalf("codexEntries len = %d, want 8", len(got))
 	}
+	for _, s := range got {
+		if s.ID == "autonomous-guard" {
+			t.Fatalf("codexEntries must drop autonomous-guard (Codex has no AskUserQuestion): %+v", got)
+		}
+	}
+}
+
+func TestZnfHookSpecs_AutonomousGuard(t *testing.T) {
+	var got []hookSpec
+	for _, s := range znfHookSpecs() {
+		if s.ID == "autonomous-guard" {
+			got = append(got, s)
+		}
+	}
+	if len(got) != 1 || got[0].Event != "PreToolUse" || got[0].Matcher != "AskUserQuestion" {
+		t.Fatalf("want one PreToolUse AskUserQuestion autonomous-guard, got %+v", got)
+	}
 }
 
 func TestZnfHookSpecs_PlaneGuard(t *testing.T) {

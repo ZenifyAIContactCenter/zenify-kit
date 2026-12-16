@@ -28,15 +28,25 @@ var (
 // anti-patterns, classifying each into a two-tier severity.
 func ScanStatic(added []AddedLine, cfg Config) Result {
 	var r Result
+	consts := pyConsts(added)
+	var pc pyCtx // statement of the last Python site, so its continuation lines are scanned
 	for _, a := range added {
-		// callSiteRe is the JS Mongo API: in Python, `"x".find(` / `.distinct(` are str/ORM calls, not scans.
-		if unscannedExts[strings.ToLower(filepath.Ext(a.File))] || !callSiteRe.MatchString(a.Text) {
-			continue
-		}
-		r.SitesScanned++
 		add := func(tier Tier, sig, coll, hint string) {
 			r.Findings = append(r.Findings, Finding{Tier: tier, Signal: sig, File: a.File, Line: a.Line, Collection: coll, Hint: hint})
 		}
+		ext := strings.ToLower(filepath.Ext(a.File))
+		if ext == ".py" {
+			// Python reads SQLAlchemy / raw SQL / alembic, not the JS Mongo API: `"x".find(` is a str call.
+			if scanPython(a, cfg, &pc, consts[a.File], add) {
+				r.SitesScanned++
+			}
+			continue
+		}
+		// callSiteRe is the JS Mongo API.
+		if unscannedExts[ext] || !callSiteRe.MatchString(a.Text) {
+			continue
+		}
+		r.SitesScanned++
 		classifyTenant(a, cfg, add)
 		// static BLOCKING signals
 		if m := skipRe.FindStringSubmatch(a.Text); m != nil {
@@ -70,7 +80,9 @@ func ScanStatic(added []AddedLine, cfg Config) Result {
 }
 
 // unscannedExts are source extensions whose query calls callSiteRe cannot see:
-// it matches the JS Mongo driver / Mongoose API only.
+// it matches the JS Mongo driver / Mongoose API only. .py is read by scanPython
+// (SQLAlchemy / SQL / alembic), so a .py file counts as unscanned only when none
+// of its added lines is a site.
 var unscannedExts = map[string]bool{".py": true, ".java": true, ".kt": true, ".go": true, ".rb": true, ".php": true, ".cs": true}
 
 // UnscannedFiles returns the files among added whose stack the static scan does
@@ -78,8 +90,14 @@ var unscannedExts = map[string]bool{".py": true, ".java": true, ".kt": true, ".g
 func UnscannedFiles(added []AddedLine) []string {
 	out := []string{}
 	seen := map[string]bool{}
+	pyScanned := map[string]bool{}
 	for _, a := range added {
-		if seen[a.File] || !unscannedExts[strings.ToLower(filepath.Ext(a.File))] {
+		if strings.ToLower(filepath.Ext(a.File)) == ".py" && isPyCode(a.Text) && isPySite(a.Text) {
+			pyScanned[a.File] = true
+		}
+	}
+	for _, a := range added {
+		if seen[a.File] || pyScanned[a.File] || !unscannedExts[strings.ToLower(filepath.Ext(a.File))] {
 			continue
 		}
 		seen[a.File] = true
@@ -88,7 +106,7 @@ func UnscannedFiles(added []AddedLine) []string {
 	return out
 }
 
-var waiveRe = regexp.MustCompile(`//\s*znf:db-perf-ok:\s*(\S.*)$`)
+var waiveRe = regexp.MustCompile(`(?://|#)\s*znf:db-perf-ok:\s*(\S.*)$`)
 
 // applyWaive downgrades a BLOCKING finding to WAIVED when its own line carries a
 // non-empty `// znf:db-perf-ok: <reason>` marker, recording the reason in Hint.

@@ -14,6 +14,7 @@ type Config struct {
 	ScanRatioBlock    int      `json:"scan_ratio_block"`
 	ScanRatioAdvisory int      `json:"scan_ratio_advisory"`
 	SkipLarge         int      `json:"skip_large"`
+	LargeTables       []string `json:"large_tables"` // SQL tables a migration must not lock/rewrite casually
 }
 
 // Defaults are the fallback thresholds when the config file or a key is absent.

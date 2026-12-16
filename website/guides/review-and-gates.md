@@ -70,6 +70,18 @@ Liệt kê các repo tham gia contract gate cùng cách mỗi repo truy cập DB
 zenify gate participants --workspace ~/WorkingSpace/zenify
 ```
 
+Repo không chia sẻ Mongo vẫn tham gia contract gate bằng cách khai `gate.contracts` (đường dẫn file registry hợp đồng, tính từ gốc repo) trong `.claude/worktree.json`; khi đó `participants --json` hiện thêm trường `contracts` (bảng mặc định không có cột này).
+
+### `zenify gate contracts`
+
+Tra registry hợp đồng của các repo khai `gate.contracts`: ai gọi một endpoint, ai sinh và đọc một stream hoặc key Redis, enum nào được sao chép ở đâu, repo nào phải đặt biến môi trường nào. `/znf:gate` chạy lệnh này trước khi grep caller của một participant có registry. Mỗi dòng kết quả là một repo, file và dòng ở đầu bên kia để mở ra đối chiếu. Registry khai báo mà không đọc được hoặc sai cấu trúc là lỗi, không phải kết quả rỗng.
+
+```bash
+zenify gate contracts /api/v1/references/resolve --workspace ~/WorkingSpace/zenify
+zenify gate contracts example:events
+zenify gate contracts /api/v1/bots --registry <worktree>/contracts/registry.yaml
+```
+
 ### `/znf:contract-sweep`
 
 Bước leo thang từ `/znf:gate`, quét sâu hơn khi một lượt quét inline không đủ tin: quá nhiều chỗ dùng để đánh giá chung, thay đổi chạm nhiều tài nguyên cùng lúc, hoặc gate báo sạch mà bạn vẫn nghi. Skill chạy mỗi repo một agent, tìm mọi chỗ dùng qua ba lượt (nơi định nghĩa, nơi dùng qua model symbol hoặc registry, nơi gọi raw driver và pipeline stage), rồi phán BREAKING, RISKY hoặc SAFE cho từng chỗ dùng.
@@ -109,7 +121,7 @@ Finding chuyển sang WAIVED và lý do được ghi lại. Một collection ch�
 | `/znf:review` | Danh sách finding xếp theo mức độ nghiêm trọng, kèm câu trả lời có ship được hay không |
 | `/znf:gate` | Bảng usage theo repo, kèm nhận định phá vỡ hay không và thứ tự deploy an toàn |
 | `/znf:contract-sweep` | Verdict BREAKING/RISKY/SAFE cho từng chỗ dùng, cùng các thay đổi cần có trước khi deploy |
-| `zenify db-perf` | Finding BLOCKING hoặc ADVISORY kèm gợi ý sửa, hoặc "gate pass" nếu diff không có query; kèm dòng `coverage: unsupported stack` (không áp dụng, không phải pass) khi diff chạm stack scanner không đọc được, ví dụ file `.py` |
+| `zenify db-perf` | Finding BLOCKING hoặc ADVISORY kèm gợi ý sửa, hoặc "gate pass" nếu diff không có query; kèm dòng `coverage: unsupported stack` (không áp dụng, không phải pass) khi diff chạm stack scanner không đọc được (file `.py` không có query SQLAlchemy/SQL/alembic nào, hoặc `.java`, `.go`...). File Python có SQLAlchemy, SQL thô hoặc `op.*` của alembic được quét (tín hiệu `sa-*`, `migration-*`); bảng khai trong `large_tables` của `db-collections.json` làm migration BLOCKING; waive bằng `# znf:db-perf-ok: <lý do>` |
 
 ## Lưu ý
 

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Print a greeting for the name given as the first argument.
+set -euo pipefail
+
+greet() {
+  local name="${1:-}"
+  if [[ -z "${name}" ]]; then
+    echo "name must not be empty" >&2
+    return 1
+  fi
+  printf 'Hello, %s!\n' "${name}"
+}
+
+greet "$@"

@@ -8,6 +8,40 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.92.0
+
+*2026-12-14*
+
+- **Repo khai báo check của mình, `ship` chạy đúng check đó:** `.claude/worktree.json` nhận khóa `checks` (mảng `{name, run, paths}`). Lệnh mới `zenify wt checks [--base] [--all]` in các check áp cho file đã đổi; `znf:ship` bước 2 dùng nó trước, repo không khai thì giữ cách cũ. lumi-agent là repo đầu tiên khai (ruff, basedpyright, pytest, semgrep). ([#481](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/481))
+- **Review và db-perf hiểu Python:** reviewer có checklist Python/AI (chặn event loop, SSRF, prompt injection, chi phí LLM, `expire_on_commit`, bulk upsert). `zenify db-perf` quét SQLAlchemy, SQL thô và alembic `op.*`; khóa tùy chọn `large_tables` biến migration trên bảng lớn thành BLOCKING; miễn trừ bằng `# znf:db-perf-ok: <lý do>`. ([#482](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/482))
+- **lumi vào contract gate qua registry hợp đồng:** khóa `gate.contracts` trong `worktree.json` trỏ tới file registry; lệnh mới `zenify gate contracts <resource>` liệt kê mọi repo ở đầu kia của một endpoint, Redis stream/key, enum hay env. Registry hỏng hoặc thiếu là lỗi, không bao giờ trả rỗng. ([#483](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/483))
+- **Chế độ tự chạy không hỏi người nữa:** khi `ZNF_AUTONOMOUS=1`, hook mới `autonomous-guard` từ chối `AskUserQuestion` và chỉ sang dòng `Ruling:` hoặc `zenify await question`. Máy đã cài cần `zenify up --apply` để hook vào settings. ([#484](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/484))
+
+## v0.91.0
+
+*2026-12-11*
+
+- **File web viết tay khai báo là `staticAssets`:** `.github/modules.json` nhận key `staticAssets` (mảng glob) cho file JS/CSS/HTML phục vụ nguyên trạng, không build (`.js .mjs .cjs .css .html .htm`). Các file này không thuộc module nào và không bị lint, nhưng vẫn được đếm: đuôi khác khớp glob báo `static-not-static`, khớp cả `staticAssets` lẫn `include` của module báo `overlap`, file `.js` nằm ngoài cả hai vẫn fail. `modules plan` không đổi. Trước đây phải khai một module `typescript-ratchet` giả kèm `package.json` rỗng. Xem [Module và gate code mới](/guides/modules). ([#474](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/474))
+
+## v0.90.0
+
+*2026-12-10*
+
+- **Repo khai báo project Plane, kit tự tạo việc:** stanza tùy chọn `"plane": {"project": "AI", "labels": {"product": "lumi"}}` trong `.claude/worktree.json`. Khi `cook`/`fix` bắt đầu mà chưa có key, kit tạo việc trong project đó kèm label hai cấp (`product/lumi`), tạo label nếu thiếu. Lệnh mới `zenify plane auto` (fail-open, chỉ in key), `zenify plane declared`; `plane create` có thêm `--label`, `--json`, `--repo`. Stanza sai kiểu không làm `wt new` lỗi. Repo không khai báo giữ nguyên ZEN/OPS. Xem [Worktree theo slug](/concepts/worktree-per-slug). ([#464](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/464))
+- **`wt` sweep không còn xoá worktree đang làm:** worktree chưa có commit riêng mà còn dưới 24 giờ, hoặc có thay đổi chưa commit, file untracked, hay `git status` lỗi, đều được giữ. Trước đây `wt new` của session khác coi worktree mới tạo là "đã merge" và gỡ mất. Worktree đã merge và sạch vẫn được dọn. ([#470](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/470))
+- **Module chỉ nhận file đúng ngôn ngữ:** `zenify modules check` không cho module python nuốt file `.ts`/`.go` khớp glob của nó nữa; file chỉ có module khác ngôn ngữ khớp thì báo `wrong-language` kèm lệnh sửa. ([#471](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/471))
+
+## v0.89.0
+
+*2026-12-10*
+
+- **Module và gate code mới:** lệnh `zenify modules check|plan|render` và `zenify module add` đọc manifest `.github/modules.json`: mỗi file code thuộc đúng một module, mỗi module khai lockfile, `AGENTS.md`/`CLAUDE.md` (≤ 8 KiB), ngoại lệ có hạn. `modules plan --base <ref> --json` cho CI biết module nào bị đổi và chạy bước nào. Config sinh từ profile bị so từng byte, sửa tay là đỏ. Xem [Module và gate code mới](/guides/modules). ([#466](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/466))
+- **`zenify module new` dựng module strict:** catalog profile `*-strict` và `*-ratchet` cho python, typescript, go, shell; lệnh `module new <path> --lang <ngôn ngữ>` tạo module đã có config gate nghiêm ngặt, `AGENTS.md`, một test chạy được, lockfile và dòng manifest. Mọi tool ghim version; `# noqa`, `eslint-disable` thiếu lý do, `pragma: no cover` và các file đổi cách đo bị chặn. Xem [Module strict](/guides/strict-modules). ([#467](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/467))
+- **Gate kit không còn chặn nhầm diff Python:** ui-verify không coi `svc_comment_review/`, `views/x.py` là UI; db-perf bỏ qua file `.py` và nói rõ "không áp dụng"; review tier đọc `.github/risk-paths.json` ở base và coi `alembic/` là vùng nhạy cảm; `mechanical-gate` chạy lớp tĩnh Python cả khi ship đã chạy lint. ([#465](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/465))
+- **Ngữ cảnh repo nạp từ lần chạm đầu:** session mở ở root workspace giờ được gắn `CLAUDE.md` và danh sách skill của repo ở tool call đầu tiên chạm `repos/<r>/` (cả `git show`, `git grep`, Bash), một lần cho mỗi agent và repo. ([#463](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/463))
+- **Agent verify trên env devbox:** feature `infra` (`zenify feature infra on|off`), lệnh `zenify infra target` chọn chỗ verify; `znf:run` deploy worktree lên env local thay vì dựng dev server khi feature bật. ([#459](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/459))
+- **e2e và visual trên env local:** `zenify e2e login|run` và `zenify visual check --base-url` nhận domain env local; `infra deploy` ghi file tài khoản 6 role cho agent đăng nhập. ([#461](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/461))
+
 ## v0.88.1
 
 *2026-12-04*
