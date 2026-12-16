@@ -147,5 +147,7 @@ zenify infra env ls --app contact-center-be --local [--reveal] [--json]  # mặc
 - **Bật trong `infra.json` sau khi phát hành kit:** chỉ thêm `"openbaoEnv": true` vào các app `contact-center-be` (api và các worker) của `infra.json` dùng chung SAU khi bản kit có trường này đã phát hành, vì kit cũ từ chối trường lạ (`ParseWorkspace` dùng `DisallowUnknownFields`). Chưa bật thì pod không có injector và `zenify infra env` thoát mã 2. Mọi app cùng một repo phải cùng bật hoặc cùng tắt.
 - **Sau khi bật `openbaoEnv`:** chạy `zenify infra up --local` cho env `base` và `zenify infra deploy --local` trong từng worktree, để pod có injector và KV được tạo; trước đó `zenify infra env` dừng và nhắc deploy. App đó phải thuộc profile của env (`core` hoặc `full`).
 - **Khoá bị từ chối:** khoá đặt làm container env trong `envs/local/<repo>.yaml` (ví dụ `NODE_ENV`) thì `env set` từ chối và thoát khác 0, vì container env thắng `.env` và giá trị trong OpenBao sẽ không có tác dụng.
+- **Giá trị bị từ chối:** `env set` thoát mã 2 với giá trị có xuống dòng, có khoảng trắng ở đầu hay cuối, hoặc chứa cả `'` lẫn `#`, vì dotenv không đọc lại đúng. Các ký tự khác (`#`, `$`, dấu nháy) giữ nguyên.
+- **Restart lỗi:** giá trị đã ghi vào OpenBao rồi; chạy lệnh `kubectl rollout restart` in trong lỗi. Chạy lại `env unset` không restart, vì key đã bị xoá.
 - **Sau khi nâng kit:** chạy `zenify infra up --local` một lần để cập nhật chart platform và policy OpenBao.
-- **Xoá env:** `zenify infra rm <slug> --local --apply` xoá luôn đường KV và role của env.
+- **Xoá env:** `zenify infra rm <slug> --local --apply` xoá luôn đường KV và role của env. OpenBao đang không trả lời thì lệnh dừng trước khi xoá env, đợi pod `openbao-0` chạy rồi chạy lại.
