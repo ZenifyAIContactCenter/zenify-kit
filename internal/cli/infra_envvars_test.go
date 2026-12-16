@@ -60,17 +60,18 @@ func (c *envVarsCluster) Run(_ context.Context, stdin io.Reader, name string, ar
 		return json.Marshal(c.kv)
 	case strings.Contains(script, "bao kv patch"):
 		c.patches = append(c.patches, body)
-		var m map[string]string
+		var m map[string]*string // merge patch: null deletes the key
 		if err := json.Unmarshal([]byte(body), &m); err != nil {
 			return nil, err
 		}
 		for k, v := range m {
-			c.kv[k] = v
+			if v == nil {
+				delete(c.kv, k)
+				continue
+			}
+			c.kv[k] = *v
 		}
 		return nil, nil
-	case strings.Contains(script, "bao kv put"):
-		c.kv = map[string]string{}
-		return nil, json.Unmarshal([]byte(body), &c.kv)
 	case strings.Contains(line, "rollout status"):
 		return nil, c.rolloutErr
 	case strings.Contains(line, "get application contact-center-be-x-local") && !c.notDeployed:
@@ -170,7 +171,7 @@ func TestInfraEnvSet_KeyOwnedByChartStopsBeforeKV(t *testing.T) {
 }
 
 func TestInfraEnvSet_BadKeysAreBadArgs(t *testing.T) {
-	for _, arg := range []string{"1BAD=s3cret", "ZNF_ENV=s3cret", "s3cret", "K=s3cret\nB=1"} {
+	for _, arg := range []string{"1BAD=s3cret", "ZNF_ENV=s3cret", "s3cret", "K=s3cret\nB=1", "K= s3cret", "K=it's s3cret # x"} {
 		d, c := envVarsInfra(t)
 		_, _, err := runInfra(d, "env", "set", arg, "--local", "--app", "contact-center-be", "--slug", "x")
 		if exitcode.Code(err) != exitcode.BadArgs {
@@ -228,6 +229,10 @@ func TestInfraEnvUnset_RemovesPresentKeysOnly(t *testing.T) {
 	if len(c.kv) != 1 || c.kv["ZNF_ENV"] != "x" {
 		t.Fatalf("kv = %v", c.kv)
 	}
+	// a full rewrite would drop a key another set adds between our read and write
+	if len(c.patches) != 1 || c.patches[0] != `{"FEATURE_X":null}` {
+		t.Fatalf("patches = %q", c.patches)
+	}
 	if !strings.Contains(out, "GONE") || !c.has("rollout restart deploy/api") {
 		t.Fatalf("out = %q calls = %v", out, c.calls)
 	}
@@ -236,7 +241,7 @@ func TestInfraEnvUnset_RemovesPresentKeysOnly(t *testing.T) {
 	if _, _, err := runInfra(d, "env", "unset", "GONE", "--local", "--app", "contact-center-be", "--slug", "x"); err != nil {
 		t.Fatal(err)
 	}
-	if c.has("bao kv put") || c.has("rollout") {
+	if len(c.patches) != 0 || c.has("rollout") {
 		t.Fatalf("nothing to remove, yet wrote or restarted: %v", c.calls)
 	}
 }

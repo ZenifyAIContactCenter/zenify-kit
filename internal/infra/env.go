@@ -189,7 +189,7 @@ func appValues(w Workspace, a WorkspaceApp, slug, domain, configRev string, imag
 }
 
 // injectorAnnotations make the OpenBao agent injector render KV
-// env/<slug>/<repo> as K=V lines into /vault/secrets/.env in an init
+// env/<slug>/<repo> as K='V' lines (dotenv cuts an unquoted # or outer quote) into /vault/secrets/.env in an init
 // container (no sidecar), logged in with role env-<slug>.
 func injectorAnnotations(slug, repo string) map[string]any {
 	secret := "env/data/" + slug + "/" + repo
@@ -200,7 +200,7 @@ func injectorAnnotations(slug, repo string) map[string]any {
 		"vault.hashicorp.com/service":                 OpenBaoAddr,
 		"vault.hashicorp.com/agent-inject-secret-env": secret,
 		"vault.hashicorp.com/agent-inject-file-env":   ".env",
-		"vault.hashicorp.com/agent-inject-template-env": `{{ with secret "` + secret + `" }}{{ range $k, $v := .Data.data }}{{ $k }}={{ $v }}
+		"vault.hashicorp.com/agent-inject-template-env": `{{ with secret "` + secret + `" }}{{ range $k, $v := .Data.data }}{{ $k }}='{{ $v }}'
 {{ end }}{{ end }}`,
 	}
 }

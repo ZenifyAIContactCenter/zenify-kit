@@ -144,7 +144,7 @@ func TestEnsureOpenBaoReadyIsUnchanged(t *testing.T) {
 func TestEnsureOpenBaoInitializedWithoutSecret(t *testing.T) {
 	o := &openBaoFake{initialized: true, mounts: mountsWithEnv, auths: authsWithK8s}
 	_, err := EnsureOpenBao(context.Background(), &fakeRunner{respond: o.respond})
-	if err == nil || !strings.Contains(err.Error(), OpenBaoRootSecret) || !strings.Contains(err.Error(), "zenify infra down --apply") {
+	if err == nil || !strings.Contains(err.Error(), OpenBaoRootSecret) || !strings.Contains(err.Error(), "zenify infra down --local --apply") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -296,6 +296,8 @@ func TestEnsureOpenBaoStatusGivesUp(t *testing.T) {
 // bao's "No value found" to.
 type envBaoFake struct {
 	noPod, noSecret bool
+	installed       bool // StatefulSet openbao exists although noPod
+	initialized     bool // bao status, read only when the root Secret is missing
 	keys            []string            // KV keys under env/<slug>/
 	folders         map[string][]string // KV keys under a nested folder path, e.g. env/x/foo/
 	role, policy    bool
@@ -312,6 +314,13 @@ func (o *envBaoFake) respond(c call) ([]byte, error) {
 			return nil, nil
 		}
 		return []byte("pod/" + OpenBaoPod + "\n"), nil
+	case strings.Contains(line, " get statefulset openbao"):
+		if o.installed {
+			return []byte("statefulset.apps/openbao\n"), nil
+		}
+		return nil, nil
+	case strings.Contains(script, "bao status"):
+		return []byte(`{"initialized":` + boolJSON(o.initialized) + `,"sealed":false}`), nil
 	case strings.Contains(line, " get secret "+OpenBaoRootSecret):
 		if o.noSecret {
 			return nil, nil
@@ -539,8 +548,21 @@ func TestRemoveEnvBaoNotInitializedIsOK(t *testing.T) {
 	if err := RemoveEnvBao(context.Background(), r, "x"); err != nil {
 		t.Fatal(err)
 	}
-	if r.count(" exec ") != 0 {
-		t.Errorf("exec without a root token: %v", r.calls)
+	if r.count("bao kv") != 0 {
+		t.Errorf("kv touched without a root token: %v", r.calls)
+	}
+}
+
+// Business rule: an OpenBao that is only away keeps the KV of the env on its
+// volume; rm must fail, or the next env of that slug inherits the old values.
+func TestRemoveEnvBaoUnreachableFails(t *testing.T) {
+	for name, o := range map[string]*envBaoFake{
+		"pod being recreated": {noPod: true, installed: true},
+		"root token lost":     {noSecret: true, initialized: true},
+	} {
+		if err := RemoveEnvBao(context.Background(), &fakeRunner{respond: o.respond}, "x"); err == nil {
+			t.Errorf("%s: rm reported success", name)
+		}
 	}
 }
 

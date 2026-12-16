@@ -402,7 +402,7 @@ func TestAppValues_InjectorAnnotationsOnInjectedRepo(t *testing.T) {
 		"vault.hashicorp.com/service":                 "http://openbao.zenify-system.svc:8200",
 		"vault.hashicorp.com/agent-inject-secret-env": "env/data/x/contact-center-be",
 		"vault.hashicorp.com/agent-inject-file-env":   ".env",
-		"vault.hashicorp.com/agent-inject-template-env": `{{ with secret "env/data/x/contact-center-be" }}{{ range $k, $v := .Data.data }}{{ $k }}={{ $v }}
+		"vault.hashicorp.com/agent-inject-template-env": `{{ with secret "env/data/x/contact-center-be" }}{{ range $k, $v := .Data.data }}{{ $k }}='{{ $v }}'
 {{ end }}{{ end }}`,
 	}
 	got, _ := dig(v, "podAnnotations").(map[string]any)

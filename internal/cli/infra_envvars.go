@@ -156,8 +156,8 @@ func (d infraDeps) repoDeployments(ctx context.Context, w infra.Workspace, slug,
 func (d infraDeps) restart(ctx context.Context, out io.Writer, slug, app string, deps []string) error {
 	fmt.Fprintf(out, "restarting %s in %s\n", strings.Join(deps, ", "), infra.EnvNamespace(slug))
 	if err := infra.RestartDeployments(ctx, d.runner, slug, deps); err != nil {
-		return failStep("rollout", fmt.Errorf("the values are already written to openbao %s, only the restart is pending: %w",
-			infra.EnvKVPath(slug, app), err))
+		return failStep("rollout", fmt.Errorf("the values are already written to openbao %s, only the restart is pending (kubectl --kubeconfig %s -n %s rollout restart deploy %s): %w",
+			infra.EnvKVPath(slug, app), infra.K3sKubeconfig, infra.EnvNamespace(slug), strings.Join(deps, " "), err))
 	}
 	fmt.Fprintln(out, "rolled out")
 	return nil
@@ -177,6 +177,10 @@ func (d infraDeps) runEnvSet(ctx context.Context, out io.Writer, o envVarsOpts, 
 		// the injector renders one KEY=value line per key
 		if strings.ContainsAny(v, "\r\n") {
 			return exitcode.New(exitcode.BadArgs, fmt.Errorf("%s: the value contains a newline", k))
+		}
+		// the .env line is KEY='value': these are what dotenv would still change
+		if v != strings.TrimSpace(v) || (strings.Contains(v, "'") && strings.Contains(v, "#")) {
+			return exitcode.New(exitcode.BadArgs, fmt.Errorf("%s: dotenv cannot read back a value with outer spaces, or with both ' and #", k))
 		}
 		if _, dup := vals[k]; !dup {
 			keys = append(keys, k)

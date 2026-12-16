@@ -17,7 +17,7 @@ import (
 const baoSealedExit = 2
 
 // openBaoMissingRoot is the error for an initialized OpenBao whose root token is gone.
-var openBaoMissingRoot = fmt.Sprintf("openbao is initialized but secret %s/%s is missing; reset with zenify infra down --apply",
+var openBaoMissingRoot = fmt.Sprintf("openbao is initialized but secret %s/%s is missing; reset with zenify infra down --local --apply",
 	PlatformNamespace, OpenBaoRootSecret)
 
 // errNoRootSecret is readRootToken's error when Secret openbao-root does not exist.
@@ -131,7 +131,7 @@ func EnsureOpenBao(ctx context.Context, r Runner) (changed bool, err error) {
 	if st.Sealed {
 		return changed, errors.New(`openbao is still sealed although it uses seal "static": rerun zenify infra up --local, ` +
 			`it may still be unsealing; if it stays sealed the unseal key in secret ` +
-			PlatformNamespace + `/openbao-unseal is missing or does not match; reset with zenify infra down --apply`)
+			PlatformNamespace + `/openbao-unseal is missing or does not match; reset with zenify infra down --local --apply`)
 	}
 	token, err := readRootToken(ctx, r)
 	if err != nil {
@@ -155,15 +155,15 @@ func initOpenBao(ctx context.Context, r Runner) error {
 	}
 	// the output holds the secrets: never quote it
 	if err := json.Unmarshal(out, &res); err != nil {
-		return fmt.Errorf("openbao is initialized but its init output is not JSON (the token is lost; reset with zenify infra down --apply): %w", err)
+		return fmt.Errorf("openbao is initialized but its init output is not JSON (the token is lost; reset with zenify infra down --local --apply): %w", err)
 	}
 	if res.RootToken == "" || len(res.RecoveryKeys) == 0 {
-		return errors.New("openbao is initialized but its init output has no root token or recovery key (the token is lost; reset with zenify infra down --apply)")
+		return errors.New("openbao is initialized but its init output has no root token or recovery key (the token is lost; reset with zenify infra down --local --apply)")
 	}
 	// a Ctrl-C now would leave OpenBao initialized with its token nowhere: save regardless
 	if err := saveRootSecret(context.WithoutCancel(ctx), r, res.RootToken, res.RecoveryKeys[0]); err != nil {
 		msg := strings.ReplaceAll(strings.ReplaceAll(err.Error(), res.RootToken, "***"), res.RecoveryKeys[0], "***")
-		return fmt.Errorf("openbao is initialized but saving its root token to secret %s/%s failed (the token is lost; reset with zenify infra down --apply): %s",
+		return fmt.Errorf("openbao is initialized but saving its root token to secret %s/%s failed (the token is lost; reset with zenify infra down --local --apply): %s",
 			PlatformNamespace, OpenBaoRootSecret, msg)
 	}
 	return nil
@@ -365,7 +365,8 @@ func envBaoToken(ctx context.Context, r Runner) ([]byte, error) {
 // RemoveEnvBao deletes every KV under env/<slug>/ (all versions and
 // metadata), then role and policy env-<slug>. Anything already gone is not
 // an error (bao deletes are idempotent), nor is a cluster without OpenBao
-// or with an OpenBao never initialized.
+// or with an OpenBao never initialized. An OpenBao that is only unreachable
+// is one: its storage would hand the old values to the next env of that slug.
 func RemoveEnvBao(ctx context.Context, r Runner, slug string) error {
 	if err := ValidSlug(slug); err != nil {
 		return fmt.Errorf("openbao env: %w", err)
@@ -375,16 +376,29 @@ func RemoveEnvBao(ctx context.Context, r Runner, slug string) error {
 		return fmt.Errorf("openbao env %s: %w", slug, err)
 	}
 	if !ok {
-		report(ctx, "no openbao pod, nothing to remove for env %s", slug)
+		out, err := kubectl(ctx, r, nil, "-n", PlatformNamespace, "get", "statefulset", "openbao", "--ignore-not-found", "-o", "name")
+		if err != nil {
+			return fmt.Errorf("openbao env %s: get statefulset openbao: %w", slug, err)
+		}
+		if len(bytes.TrimSpace(out)) > 0 {
+			return fmt.Errorf("openbao env %s: pod %s/%s is not there but openbao is installed; wait for it and rerun", slug, PlatformNamespace, OpenBaoPod)
+		}
+		report(ctx, "openbao not installed, nothing to remove for env %s", slug)
 		return nil
 	}
 	token, err := readRootToken(ctx, r)
 	if errors.Is(err, errNoRootSecret) {
-		report(ctx, "openbao not initialized; nothing to clean for env %s", slug)
-		return nil
+		st, serr := readBaoStatus(ctx, r)
+		if serr != nil {
+			return fmt.Errorf("openbao env %s: %w", slug, serr)
+		}
+		if !st.Initialized {
+			report(ctx, "openbao not initialized; nothing to clean for env %s", slug)
+			return nil
+		}
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("openbao env %s: %w", slug, err)
 	}
 	if err := removeKVTree(ctx, r, token, "env/"+slug+"/"); err != nil {
 		return fmt.Errorf("openbao env %s: %w", slug, err)

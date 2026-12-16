@@ -80,9 +80,10 @@ func PatchEnvKV(ctx context.Context, r Runner, slug, repo string, vals map[strin
 	return nil
 }
 
-// UnsetEnvKV removes keys from KV env/<slug>/<repo> by writing back the rest
-// (values on stdin). It returns the keys it removed; keys not in the KV are
-// not an error, and when none is there nothing is written.
+// UnsetEnvKV removes keys from KV env/<slug>/<repo> with a merge patch (null
+// deletes a key), so a key set at the same time is never written over. It
+// returns the keys it removed; keys not in the KV are not an error, and when
+// none is there nothing is written.
 func UnsetEnvKV(ctx context.Context, r Runner, slug, repo string, keys []string) ([]string, error) {
 	token, err := envBaoToken(ctx, r)
 	if err != nil {
@@ -97,21 +98,22 @@ func UnsetEnvKV(ctx context.Context, r Runner, slug, repo string, keys []string)
 		return nil, envKVMissing(slug, repo)
 	}
 	var removed []string
+	patch := map[string]any{}
 	for _, k := range keys {
 		if _, has := data[k]; has && !slices.Contains(removed, k) {
-			delete(data, k)
+			patch[k] = nil
 			removed = append(removed, k)
 		}
 	}
 	if len(removed) == 0 {
 		return nil, nil
 	}
-	b, err := json.Marshal(data)
+	b, err := json.Marshal(patch)
 	if err != nil {
-		return nil, fmt.Errorf("openbao: encode values: %w", err)
+		return nil, fmt.Errorf("openbao: encode keys: %w", err)
 	}
-	if _, err := baoExecInput(ctx, r, token, b, "bao kv put "+shQuote(path)+" - >/dev/null"); err != nil {
-		return nil, fmt.Errorf("openbao: put %s: %w", path, err)
+	if _, err := baoExecInput(ctx, r, token, b, "bao kv patch "+shQuote(path)+" - >/dev/null"); err != nil {
+		return nil, fmt.Errorf("openbao: patch %s: %w", path, err)
 	}
 	return removed, nil
 }

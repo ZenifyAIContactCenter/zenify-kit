@@ -753,6 +753,11 @@ func (d infraDeps) runRm(ctx context.Context, out io.Writer, slug string, orphan
 		case !apply:
 			fmt.Fprintf(out, "would delete application %s and namespace %s (and its volumes) and its openbao policy, role and kv env/%s/; rerun with --apply\n", name, ns, s)
 		default:
+			// First: if it fails the application is still there, so a rerun
+			// (also --orphans, which lists applications) finds the env again.
+			if err := d.removeEnvBao(ctx, d.runner, s); err != nil {
+				return failStep("rm "+s, err)
+			}
 			if hasApp {
 				if err := d.deleteApp(ctx, d.runner, name, true); err != nil {
 					return failStep("rm "+s, err)
@@ -760,9 +765,6 @@ func (d infraDeps) runRm(ctx context.Context, out io.Writer, slug string, orphan
 			}
 			// Also clears a namespace left behind by an earlier rm that stopped half way.
 			if err := d.deleteNamespace(ctx, d.runner, ns); err != nil {
-				return failStep("rm "+s, err)
-			}
-			if err := d.removeEnvBao(ctx, d.runner, s); err != nil {
 				return failStep("rm "+s, err)
 			}
 			if err := infra.RemoveEnvAccounts(home, s); err != nil {
