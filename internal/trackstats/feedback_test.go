@@ -156,21 +156,25 @@ func TestFeedback_BotReview(t *testing.T) {
 	wantLines(t, got, "- bot review: push rounds 2, threads CRITICAL 1 HIGH 0 MEDIUM 1 LOW 1, Declined: 1")
 }
 
-// A finding the bot lists only in its summary comment still counts as escaped; one that also has a
-// thread counts once, and the scoring table that names every severity counts for nothing.
+// A finding the bot lists only in its summary comment still counts as escaped, once however many
+// review rounds repeat it. One with its own thread is not counted again, but the same title on
+// another file is. The scoring table that names every severity counts for nothing.
 func TestFeedback_SummaryOnlyFinding(t *testing.T) {
 	body := "### Open findings\n" +
 		"1. 🟠 **HIGH** · Security · **Leaked key** — `a.go:1-2`: x\n" +
-		"2. 🟡 **MEDIUM** · Logic · **Wrong count** — `b.go:3`: y\n\n" +
+		"2. 🟡 **MEDIUM** · Logic · **Wrong count** — `b.go:3`: y\n" +
+		"3. 🟡 **MEDIUM** · Logic · **Wrong count** — `c.go:9`: z\n\n" +
 		"| 1/5 | any CRITICAL | rethink |\n| 2/5 | two HIGH | fix |\n"
+	th := fbThread("🟡 **MEDIUM** · Logic · **Wrong count**")
+	th.Path = "b.go"
 	snap := &ReviewSnapshot{
-		BotComments: []ReviewComment{{AuthorType: "Bot", Body: body}},
-		Threads:     []ReviewThread{fbThread("🟡 **MEDIUM** · Logic · **Wrong count**")},
+		BotComments: []ReviewComment{{AuthorType: "Bot", Body: body}, {AuthorType: "Bot", Body: body}},
+		Threads:     []ReviewThread{th},
 	}
 	got := Feedback(fbInput(t, snap, "shipped · - · 0,0,0,0 · 0"))
 	wantLines(t, got,
 		"threads CRITICAL 0 HIGH 0 MEDIUM 1 LOW 0",
-		"- bot summary, no thread: CRITICAL 0 HIGH 1 MEDIUM 0 LOW 0",
+		"- bot summary, no thread: CRITICAL 0 HIGH 1 MEDIUM 1 LOW 0",
 		"- escaped: internal review 0,0,0,0, bot review CRITICAL 0 HIGH 1")
 }
 
