@@ -33,6 +33,12 @@ func TestBuildArgs_StorageStateEnv(t *testing.T) {
 	}
 }
 
+func TestBuildArgs_DismissConfigEnv(t *testing.T) {
+	if !strings.Contains(args("linux"), "-e "+DismissConfigEnv) {
+		t.Fatal("e2e run must name the mounted e2e.config.json for dismissAfterLogin")
+	}
+}
+
 func TestBuildArgs_LinuxAddHost(t *testing.T) {
 	if !strings.Contains(args("linux"), "--add-host=host.docker.internal:host-gateway") {
 		t.Fatal("linux missing --add-host")

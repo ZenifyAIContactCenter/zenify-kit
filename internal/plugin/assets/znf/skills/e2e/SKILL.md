@@ -23,7 +23,9 @@ Step 5), the same shape as the "which task deserves a browser run" decision for 
 
 ## Repo layout
 
-- `.znf/e2e/e2e.config.json` — repo-owned: `{ "apiBaseUrl": "<staging api base>" }`.
+- `.znf/e2e/e2e.config.json` — repo-owned: `{ "apiBaseUrl": "<staging api base>" }`. Optional
+  `"dismissAfterLogin": ["<selector>"]` closes an overlay the app shows right after login (a
+  reminder modal): login clicks each selector that shows within 5s, before storageState is saved.
 - `.znf/e2e/<journey>.spec.ts` — the journey, importing fixtures: `import { test, expect } from '../../fixtures';`
 
 Kit-provided generic fixtures (materialized at `run`): `page` (already logged in via storageState),

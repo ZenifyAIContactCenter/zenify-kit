@@ -15,6 +15,11 @@ import (
 	"github.com/ZenifyAIContactCenter/zenify-kit/internal/pwdocker"
 )
 
+// DismissConfigEnv points auth.setup at the run's own e2e.config.json (relative to the
+// harness cwd) for its dismissAfterLogin selectors. Only `e2e run` sets it: `e2e login`
+// has no repo, and the shared host harness may hold another repo's copy.
+const DismissConfigEnv = "ZNF_DISMISS_CONFIG=.znf/e2e/e2e.config.json"
+
 type RunConfig struct {
 	HarnessDir string // tmp dir the embedded harness was written to (fixtures + config + auth.setup)
 	E2EDir     string // <repo>/.znf/e2e (mount ro-ish: holds e2e.config.json + *.spec.ts)
@@ -34,6 +39,7 @@ func BuildArgs(o pwdocker.Options, cfg RunConfig) []string {
 		"-v", cfg.E2EDir+":/harness/.znf/e2e",
 		"-e", "BASE_URL="+baseURL,
 		"-e", "STORAGE_STATE=/tmp/znf-e2e-storage.json",
+		"-e", DismissConfigEnv,
 	)
 	args = append(args, pwdocker.AuthEnvArgs()...)
 	args = append(args, "-e", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1")

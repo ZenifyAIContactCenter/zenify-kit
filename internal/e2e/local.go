@@ -75,7 +75,7 @@ func RunLocal(o LocalOptions) error {
 	tmp := f.Name()
 	_ = f.Close()
 	defer func() { _ = os.Remove(tmp) }()
-	env := append([]string{"BASE_URL=" + o.BaseURL, "STORAGE_STATE=" + tmp}, o.Env...)
+	env := append([]string{"BASE_URL=" + o.BaseURL, "STORAGE_STATE=" + tmp, DismissConfigEnv}, o.Env...)
 	if err := o.Run(harness, "npx", []string{"playwright", "test"}, env); err != nil {
 		return exitcode.New(exitcode.Fail, fmt.Errorf("e2e run: %w", err))
 	}
