@@ -3,6 +3,7 @@ package trackstats
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,11 @@ type FeedbackInput struct {
 }
 
 var severityRe = regexp.MustCompile(`\b(CRITICAL|HIGH|MEDIUM|LOW)\b`)
+
+// summaryFindingRe is one open finding in the bot's summary comment, e.g.
+// "1. 🟠 **HIGH** · Logic · **Title** — `file:1-2`: ...". The numbered shape is required: the same
+// comment carries a scoring table that also names the severities.
+var summaryFindingRe = regexp.MustCompile(`^\d+\. \S+ \*\*(CRITICAL|HIGH|MEDIUM|LOW)\*\* · [^·]+ · \*\*(.+?)\*\*`)
 
 // ledgerMarks are the ledger line markers the Feedback counts, in output order.
 var ledgerMarks = []struct{ mark, label, signal string }{
@@ -130,6 +136,7 @@ func feedbackBlock(b *strings.Builder, in FeedbackInput, prURL string) {
 	if snap != nil {
 		sev := map[string]int{}
 		declined, human := 0, 0
+		var threadHeads []string
 		for _, th := range snap.Threads {
 			if len(th.Comments) == 0 {
 				continue
@@ -140,6 +147,7 @@ func feedbackBlock(b *strings.Builder, in FeedbackInput, prURL string) {
 				continue
 			}
 			firstLine, _, _ := strings.Cut(th.Comments[0].Body, "\n")
+			threadHeads = append(threadHeads, firstLine)
 			if m := severityRe.FindString(firstLine); m != "" {
 				sev[m]++
 			}
@@ -152,6 +160,13 @@ func feedbackBlock(b *strings.Builder, in FeedbackInput, prURL string) {
 		}
 		fmt.Fprintf(b, "- bot review: push rounds %d, threads CRITICAL %d HIGH %d MEDIUM %d LOW %d, Declined: %d\n",
 			pushRounds(snap), sev["CRITICAL"], sev["HIGH"], sev["MEDIUM"], sev["LOW"], declined)
+		if only := summaryOnly(snap, threadHeads); len(only) > 0 {
+			fmt.Fprintf(b, "- bot summary, no thread: CRITICAL %d HIGH %d MEDIUM %d LOW %d\n",
+				only["CRITICAL"], only["HIGH"], only["MEDIUM"], only["LOW"])
+			for s, n := range only {
+				sev[s] += n
+			}
+		}
 		if human > 0 {
 			fmt.Fprintf(b, "- human review: threads %d\n", human)
 		}
@@ -163,6 +178,25 @@ func feedbackBlock(b *strings.Builder, in FeedbackInput, prURL string) {
 	for _, s := range signals {
 		b.WriteString("- " + s + "\n")
 	}
+}
+
+// summaryOnly counts by severity the findings listed in the bot's summary comments that have no
+// thread of their own; threadHeads are the first lines of the bot threads.
+func summaryOnly(snap *ReviewSnapshot, threadHeads []string) map[string]int {
+	sev := map[string]int{}
+	for _, c := range snap.BotComments {
+		for _, l := range strings.Split(c.Body, "\n") {
+			m := summaryFindingRe.FindStringSubmatch(strings.TrimSpace(l))
+			if m == nil {
+				continue
+			}
+			title := "**" + m[2] + "**"
+			if !slices.ContainsFunc(threadHeads, func(h string) bool { return strings.Contains(h, title) }) {
+				sev[m[1]]++
+			}
+		}
+	}
+	return sev
 }
 
 func feedbackItem(in FeedbackInput, id string) (Item, bool) {

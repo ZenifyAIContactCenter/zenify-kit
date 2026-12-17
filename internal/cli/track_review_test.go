@@ -20,7 +20,7 @@ func reviewWS(t *testing.T, prs []string, cache map[string]string) (ws, id strin
 	t.Helper()
 	ws = trackWS(t, true)
 	id = startTrack(t, ws, "cook")
-	args := []string{"end", id, "--rounds", "0"}
+	args := []string{"end", id, "--no-ship", "--rounds", "0"}
 	for _, p := range prs {
 		args = append(args, "--pr", p)
 	}

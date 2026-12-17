@@ -156,6 +156,24 @@ func TestFeedback_BotReview(t *testing.T) {
 	wantLines(t, got, "- bot review: push rounds 2, threads CRITICAL 1 HIGH 0 MEDIUM 1 LOW 1, Declined: 1")
 }
 
+// A finding the bot lists only in its summary comment still counts as escaped; one that also has a
+// thread counts once, and the scoring table that names every severity counts for nothing.
+func TestFeedback_SummaryOnlyFinding(t *testing.T) {
+	body := "### Open findings\n" +
+		"1. 🟠 **HIGH** · Security · **Leaked key** — `a.go:1-2`: x\n" +
+		"2. 🟡 **MEDIUM** · Logic · **Wrong count** — `b.go:3`: y\n\n" +
+		"| 1/5 | any CRITICAL | rethink |\n| 2/5 | two HIGH | fix |\n"
+	snap := &ReviewSnapshot{
+		BotComments: []ReviewComment{{AuthorType: "Bot", Body: body}},
+		Threads:     []ReviewThread{fbThread("🟡 **MEDIUM** · Logic · **Wrong count**")},
+	}
+	got := Feedback(fbInput(t, snap, "shipped · - · 0,0,0,0 · 0"))
+	wantLines(t, got,
+		"threads CRITICAL 0 HIGH 0 MEDIUM 1 LOW 0",
+		"- bot summary, no thread: CRITICAL 0 HIGH 1 MEDIUM 0 LOW 0",
+		"- escaped: internal review 0,0,0,0, bot review CRITICAL 0 HIGH 1")
+}
+
 // A ledger keyed by an id that is not a track id is never named as a path.
 func TestFeedback_LedgerIDRevalidated(t *testing.T) {
 	bad := "../../etc/passwd"

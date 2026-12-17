@@ -3,7 +3,7 @@ summary: Đóng một lượt theo dõi với PR, branch, rollback hoặc cancel
 ---
 ## Khi nào dùng
 
-Sau khi `znf:ship` mở PR, hoặc ở step 10 của hotfix. Id chưa start hoặc đã end thì lệnh báo lỗi và không ghi.
+Sau khi `znf:ship` mở PR, hoặc ở step 10 của hotfix. Id chưa start hoặc đã end thì lệnh báo lỗi và không ghi. `--pr` với id chưa có dòng `ship` cũng bị từ chối; PR cố ý không qua `znf:ship` thì thêm `--no-ship`.
 
 ## Kết quả
 

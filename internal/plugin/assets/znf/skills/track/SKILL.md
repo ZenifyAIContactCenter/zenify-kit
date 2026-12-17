@@ -55,7 +55,8 @@ dropped. Escape an embedded `'` as `'\''`; never use double quotes around user t
   work; ask when unclear) and tells it to pass `--from '<id>'` on its `start`. Ops work, no PR:
   `zenify track start --kind task --repo <repo> --est <S|M|L|-> --from '<code>'`; keep the printed id.
 - `done [--pr <url>…]`: no `--pr` → `zenify track end <id> --done --rounds 0`; with `--pr` →
-  `zenify track end <id> --pr <url> [--pr <url>…] --rounds 0`.
+  `zenify track end <id> --pr <url> [--pr <url>…] --rounds 0`, plus `--no-ship` when `znf:ship` did
+  not open the PR (refused without it).
 - `cancel`: `zenify track end <id> --cancelled --rounds 0`.
 - `est S|M|L`: `zenify track est <id> <S|M|L>`.
 

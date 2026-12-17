@@ -11,12 +11,12 @@ title: zenify track end
 ## Cú pháp
 
 ```text
-zenify track end <id> (--pr <url>... | --branch <name> | --rollback | --cancelled | --done) [--ledger <path>] --rounds N [flags]
+zenify track end <id> (--pr <url>... [--no-ship] | --branch <name> | --rollback | --cancelled | --done) [--ledger <path>] --rounds N [flags]
 ```
 
 ## Khi nào dùng
 
-Sau khi `znf:ship` mở PR, hoặc ở step 10 của hotfix. Id chưa start hoặc đã end thì lệnh báo lỗi và không ghi.
+Sau khi `znf:ship` mở PR, hoặc ở step 10 của hotfix. Id chưa start hoặc đã end thì lệnh báo lỗi và không ghi. `--pr` với id chưa có dòng `ship` cũng bị từ chối; PR cố ý không qua `znf:ship` thì thêm `--no-ship`.
 
 ## Kết quả
 
@@ -36,6 +36,7 @@ zenify track end fix-261030-ab12 --pr https://github.com/org/repo/pull/1 --ledge
 | `--cancelled` | the run was cancelled |
 | `--done` | the work is finished with no PR (ops work) |
 | `--ledger` | SDD ledger file; its `Task \<N\>: complete` lines are counted and its first-line plan path is kept |
+| `--no-ship` | with --pr: the PR deliberately skipped znf:ship |
 | `--pr` | pull request URL (repeatable) |
 | `--rollback` | the run ended in a rollback |
 | `--rounds` | fix rounds of the review in znf:ship |
