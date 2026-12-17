@@ -177,7 +177,7 @@ func TestTrack_RowsAndStats(t *testing.T) {
 func TestTrackStats_MergedCheckThrottled(t *testing.T) {
 	ws := trackWS(t, true)
 	id := startTrack(t, ws, "fix")
-	if _, err := runTrack(t, ws, "end", id, "--pr", "https://github.com/o/r/pull/9", "--rounds", "0"); err != nil {
+	if _, err := runTrack(t, ws, "end", id, "--pr", "https://github.com/o/r/pull/9", "--no-ship", "--rounds", "0"); err != nil {
 		t.Fatal(err)
 	}
 	asked := 0
@@ -935,22 +935,32 @@ func TestTrackStatsBriefSelfSession(t *testing.T) { // SC-7
 	}
 }
 
-func TestTrackEnd_WarnsWithoutShipRow(t *testing.T) {
+// A PR that skipped the pre-ship gate must not close its run unnoticed: the run stays open until
+// the gate ran or the skip is stated.
+func TestTrackEnd_RefusesPRWithoutShip(t *testing.T) {
 	ws := trackWS(t, true)
 	id := startTrack(t, ws, "fix")
-	stderr, err := runTrackErr(t, ws, "end", id, "--pr", "https://x/pr/1", "--rounds", "0")
-	if err != nil {
-		t.Fatal(err)
+	before := trackLog(t, ws)
+	if _, err := runTrack(t, ws, "end", id, "--pr", "https://x/pr/1", "--rounds", "0"); err == nil ||
+		!strings.Contains(err.Error(), "--no-ship") {
+		t.Fatalf("err = %v, want a refusal naming --no-ship", err)
 	}
-	if !strings.Contains(stderr, "has no ship row") {
-		t.Fatalf("stderr %q lacks the ship-row warning", stderr)
+	if got := trackLog(t, ws); got != before {
+		t.Fatalf("refused end wrote to the log:\n%s", got)
+	}
+	if _, err := runTrack(t, ws, "end", id, "--pr", "https://x/pr/1", "--no-ship", "--rounds", "0"); err != nil {
+		t.Fatal(err)
 	}
 	if !strings.Contains(trackLog(t, ws), " · end · "+id+" · https://x/pr/1") {
 		t.Fatalf("end row missing in log:\n%s", trackLog(t, ws))
 	}
+	other := startTrack(t, ws, "fix")
+	if _, err := runTrack(t, ws, "end", other, "--done", "--no-ship", "--rounds", "0"); err == nil {
+		t.Fatal("--no-ship without --pr was accepted")
+	}
 }
 
-func TestTrackEnd_NoWarnAfterShip(t *testing.T) {
+func TestTrackEnd_AcceptedAfterShip(t *testing.T) {
 	ws := trackWS(t, true)
 	id := startTrack(t, ws, "fix")
 	if _, err := runTrackErr(t, ws, "ship", id, "--outcome", "shipped", "--findings", "-", "--rounds", "0"); err != nil {
@@ -1040,7 +1050,7 @@ func TestTrackEnd_LedgerCopied(t *testing.T) {
 	if err := os.WriteFile(ledger, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runTrackErr(t, ws, "end", id, "--pr", "https://github.com/o/r/pull/1", "--ledger", ledger, "--rounds", "0"); err != nil {
+	if _, err := runTrackErr(t, ws, "end", id, "--pr", "https://github.com/o/r/pull/1", "--no-ship", "--ledger", ledger, "--rounds", "0"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(ws, ".zenify", "track", "ledgers", id+".md"))
