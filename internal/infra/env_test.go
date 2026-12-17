@@ -2,6 +2,7 @@ package infra
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -380,5 +381,58 @@ func TestRenderEnvAppRev_RootCarriesProfileAndRevision(t *testing.T) {
 	}
 	if _, ok := a.Metadata.Annotations["zenify.dev/config-revision"]; ok || a.Metadata.Annotations["zenify.dev/profile"] != "core" {
 		t.Errorf("root annotations without revision = %v", a.Metadata.Annotations)
+	}
+}
+
+// Business rule (FR-12.3): an app with openbaoEnv gets the OpenBao injector
+// annotations that render env/<slug>/<repo> into /vault/secrets/.env before
+// it starts; an app without it gets none.
+func TestAppValues_InjectorAnnotationsOnInjectedRepo(t *testing.T) {
+	images := map[string]string{"contact-center-be": "t1", "shop-api": "t2"}
+	be := WorkspaceApp{Key: "be", Phase: 2, Repo: "contact-center-be", OpenbaoEnv: true}
+	v, err := appValues(Workspace{}, be, "x", "zenify.test", "c0ffee1", images, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"zenify.dev/config-revision":                  "c0ffee1",
+		"vault.hashicorp.com/agent-inject":            "true",
+		"vault.hashicorp.com/agent-pre-populate-only": "true",
+		"vault.hashicorp.com/role":                    "env-x",
+		"vault.hashicorp.com/service":                 "http://openbao.zenify-system.svc:8200",
+		"vault.hashicorp.com/agent-inject-secret-env": "env/data/x/contact-center-be",
+		"vault.hashicorp.com/agent-inject-file-env":   ".env",
+		"vault.hashicorp.com/agent-inject-template-env": `{{ with secret "env/data/x/contact-center-be" }}{{ range $k, $v := .Data.data }}{{ $k }}='{{ $v }}'
+{{ end }}{{ end }}`,
+	}
+	got, _ := dig(v, "podAnnotations").(map[string]any)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("podAnnotations = %#v\nwant %#v", got, want)
+	}
+
+	api := WorkspaceApp{Key: "shop-api", Phase: 2, Repo: "shop-api"}
+	v, err = appValues(Workspace{}, api, "x", "zenify.test", "c0ffee1", images, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := range dig(v, "podAnnotations").(map[string]any) {
+		if strings.HasPrefix(k, "vault.hashicorp.com/") {
+			t.Errorf("shop-api got %s", k)
+		}
+	}
+}
+
+// Business rule: only the repo of an openbaoEnv app the active profile runs
+// gets a placeholder KV (once, though api and workers share it); a profile
+// without be leaves OpenBao without its KV.
+func TestInjectedRepos(t *testing.T) {
+	be := WorkspaceApp{Key: "be", Phase: 2, Repo: "contact-center-be", OpenbaoEnv: true}
+	worker := WorkspaceApp{Key: "be-worker", Phase: 2, Repo: "contact-center-be", OpenbaoEnv: true}
+	api := WorkspaceApp{Key: "shop-api", Phase: 2, Repo: "shop-api"}
+	if got := InjectedRepos(Workspace{EnvApps: []WorkspaceApp{api, be, worker}}); !reflect.DeepEqual(got, []string{"contact-center-be"}) {
+		t.Errorf("with be = %v", got)
+	}
+	if got := InjectedRepos(Workspace{EnvApps: []WorkspaceApp{api}}); len(got) != 0 {
+		t.Errorf("without be = %v", got)
 	}
 }

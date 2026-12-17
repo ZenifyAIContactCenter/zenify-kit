@@ -33,6 +33,8 @@ Mọi image được build xong rồi mới apply: một image lỗi thì lệnh
 
 Profile (`core` hoặc `full`) lấy theo thứ tự: `--profile`, profile đã lưu ở env (annotation `zenify.dev/profile` trên Application gốc `env-<slug>`), rồi `core`. `deploy` không bao giờ ghi `state.json` và không đụng env `base`.
 
+Sau khi tạo ConfigMap `local-ca` (bước `env-ca`) và trước khi apply, bước `env-openbao` ghi policy OpenBao `env-<slug>` (chỉ đọc `env/data/<slug>/*`) và role `env-<slug>` (mọi service account của namespace `env-<slug>`), và, với mỗi repo có app `openbaoEnv` trong profile, tạo KV `env/<slug>/<repo>` chứa `ZNF_ENV=<slug>` nếu KV đó chưa có; KV đã có thì không ghi đè (đổi giá trị bằng `zenify infra env set`). Cluster chưa có pod `openbao-0` hoặc Secret `openbao-root` (kit mới mà chưa chạy lại `up`) thì bước này dừng và nhắc chạy `zenify infra up --local`. Pod của app có `openbaoEnv` mang annotation injector OpenBao (`vault.hashicorp.com/*`, role `env-<slug>`): init container ghi KV đó thành file `/vault/secrets/.env` (mỗi dòng `KEY=value`) trước khi app chạy. `zenify infra rm` xoá policy, role và KV của env.
+
 Xong lệnh in `ready:` kèm URL các app và dòng `seed login:` (email, tenant domain, mật khẩu).
 
 Sau đó lệnh ghi file `~/.zenify/infra/envs/<slug>/accounts.json` (quyền `0600`, thư mục `0700`) và in dòng `accounts: <path>`. File có dạng `{<role>:{domain,email,password}}`, đúng định dạng `ZNF_E2E_ACCOUNTS_FILE` của `zenify e2e login`/`e2e run --local`. Mỗi role lấy từ `seed.accounts` (tài khoản đầu tiên của role đó), với domain `seed.tenant` và mật khẩu `seed.password`; lệnh không gọi API nào để tạo user, nên user phải có sẵn trong dữ liệu seed.
