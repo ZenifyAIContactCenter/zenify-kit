@@ -1,19 +1,19 @@
 {
-    "version": "0.92.0",
+    "version": "0.93.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/ZenifyAIContactCenter/zenify-kit/releases/download/v0.92.0/zenify_windows_amd64.zip",
+            "url": "https://github.com/ZenifyAIContactCenter/zenify-kit/releases/download/v0.93.0/zenify_windows_amd64.zip",
             "bin": [
                 "zenify.exe"
             ],
-            "hash": "c55cf03d1ce9284dba8df341bac85fef1369bfaec40da5b8077c169011353038"
+            "hash": "7358c7e470f46eda4b52de9064cf3c2053661b9e7e089a42f056ee5eff7cb7b7"
         },
         "arm64": {
-            "url": "https://github.com/ZenifyAIContactCenter/zenify-kit/releases/download/v0.92.0/zenify_windows_arm64.zip",
+            "url": "https://github.com/ZenifyAIContactCenter/zenify-kit/releases/download/v0.93.0/zenify_windows_arm64.zip",
             "bin": [
                 "zenify.exe"
             ],
-            "hash": "0729fee574d1d307fe6aa37d90219574b93d15f53e7320de140be71858fd169a"
+            "hash": "eb386f74d4dc8a1ef15da31fd93cfdfa325c377576137ea9fa047b089af41c33"
         }
     }
 }
