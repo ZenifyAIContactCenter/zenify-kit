@@ -8,6 +8,15 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.93.0
+
+*2026-12-21*
+
+- **Máy dev nhận việc từ Zenie (seat cá nhân):** nhóm lệnh mới `zenify agent` (`register`, `serve`, `install`, `stop`, `status`, `pause`, `resume`). Máy đăng ký qua broker, mỗi việc chạy trong một phiên `claude --remote-control` (hiện trong app Claude) trên worktree riêng. Hook `zenify agent guard` chặn ghi ngoài worktree, push nhánh deploy và merge PR. Xem [Seat cá nhân](/guides/personal-seat). ([#479](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/479))
+- **Biến `.env` của env k3s local đặt qua OpenBao:** lệnh mới `zenify infra env set|unset|ls`; giá trị nằm trong OpenBao trên devbox, kit tự restart app. App bật bằng `"openbaoEnv": true` trong `infra.json`, chỉ thêm khóa này sau khi cả team đã lên bản này. Xem [Devbox k3s cục bộ](/guides/local-k3s). ([#488](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/488))
+- **Track đếm đủ lỗi Zenie, chặn đóng PR chưa qua ship:** báo cáo cuối ngày đếm cả lỗi Zenie chỉ nêu trong comment tổng kết. `zenify track end --pr` từ chối lượt chưa có dòng `ship`; cố ý bỏ qua thì thêm `--no-ship`. ([#489](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/489))
+- **Bỏ bước hỏi khi ghi Plane, cho riêng mình:** đặt `ZENIFY_PLANE_GUARD=write` trong `env` của `~/.claude/settings.json` cá nhân thì thao tác ghi Plane qua MCP chạy không hỏi; đặt `state` vẫn bị chặn. Không đặt biến này ở settings workspace hay repo. Xem [Plane cho agent](/guides/broker-client#plane-cho-agent). ([#490](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/490))
+
 ## v0.92.0
 
 *2026-12-14*
