@@ -8,6 +8,12 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.93.1
+
+*2026-12-22*
+
+- **Phiên chính ghim Opus 5.6:** `zenify up` và `zenify ensure` ghi `"model": "claude-opus-5-6[1m]"` (Opus 5.6, 1M context) vào `settings.json` của workspace, thay cho `claude-opus-5-5[1m]`. Opus 5.6 bắt buộc lưu dữ liệu 30 ngày, nên org dùng Claude API với ZDR sẽ bị lỗi 400. `/model` hoặc `--model` theo từng phiên vẫn override được; quay lại bản cũ trong một phiên: `/model claude-opus-5-5[1m]`. Subagent vẫn là `sonnet`. Xem [Chọn model](/concepts/model-routing). ([#493](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/493))
+
 ## v0.93.0
 
 *2026-12-21*
