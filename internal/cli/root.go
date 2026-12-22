@@ -76,8 +76,11 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(newPmCmd())
 	root.AddCommand(newBrowserCmd())
 	root.AddCommand(newAwaitCmd())
+	root.AddCommand(newAgentCmd())
 	root.AddCommand(newPlaneMCPCmd())
 	root.AddCommand(newPlaneCmd())
 	root.AddCommand(newInfraCmd())
+	root.AddCommand(newModulesCmd())
+	root.AddCommand(newModuleCmd())
 	return root
 }

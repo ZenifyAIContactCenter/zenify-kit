@@ -77,6 +77,18 @@ func TestWorkspaceValidateRejectsUnsafeValues(t *testing.T) {
 		{"scan secret charset", func(w *Workspace) { w.Scan.OptionalSecrets = []string{"NPM-TOKEN"} }, `scan.optionalSecrets "NPM-TOKEN" (^[a-z0-9_]+$)`},
 		{"scan empty arg key", func(w *Workspace) { w.Scan.Args = map[string]string{"": "v"} }, `scan.args "" (^[A-Za-z_]`},
 		{"built app in phase 1", func(w *Workspace) { w.EnvApps[4].Phase = 1 }, "envApps[4].phase (an app with repo runs in phase 2)"},
+		// the injector renders KV env/<slug>/<repo>: an app without a repo has none to read
+		{"openbaoEnv on an app is valid", func(w *Workspace) { w.EnvApps[4].OpenbaoEnv = true }, ""},
+		{"openbaoEnv on a datastore", func(w *Workspace) { w.EnvApps[0].OpenbaoEnv = true }, "envApps[0].openbaoEnv (needs a repo; not a datastore or the seed)"},
+		{"openbaoEnv on the seed", func(w *Workspace) { w.EnvApps[3].OpenbaoEnv = true }, "envApps[3].openbaoEnv (needs a repo"},
+		// api and workers of one repo share one KV: half injected would run half without its .env
+		{"apps of one repo agree on openbaoEnv", func(w *Workspace) {
+			w.EnvApps[4].OpenbaoEnv = true
+			w.EnvApps = append(w.EnvApps, WorkspaceApp{Key: "shop-worker", Phase: 2, Repo: "shop-api", OpenbaoEnv: true})
+		}, ""},
+		{"apps of one repo disagree on openbaoEnv", func(w *Workspace) {
+			w.EnvApps = append(w.EnvApps, WorkspaceApp{Key: "shop-worker", Phase: 2, Repo: "shop-api", OpenbaoEnv: true})
+		}, "envApps[7].openbaoEnv (apps of repo shop-api must agree"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

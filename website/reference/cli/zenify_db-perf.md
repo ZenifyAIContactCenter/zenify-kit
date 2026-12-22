@@ -24,7 +24,7 @@ Lệnh không cần kết nối DB. Nó đọc diff giữa hai ref, tìm các qu
 
 Để waive một dòng, thêm chú thích `// znf:db-perf-ok: <lý do>` ngay trên dòng query đó. Finding chuyển sang WAIVED và lý do được ghi lại.
 
-Khi diff không có query backend, lệnh in "gate pass". Scanner chỉ đọc được lời gọi Mongo kiểu JS; nếu diff chạm file Python, Java, Kotlin, Go, Ruby, PHP hoặc C#, lệnh in thêm một dòng `coverage: unsupported stack` kèm danh sách file — "gate pass" lúc đó nghĩa là không quét, không phải an toàn. Với `--json`, kết quả luôn là JSON (kể cả khi 0 query) và có trường `unscanned_files`. Khi không đọc được diff hoặc config, lệnh bỏ qua và không chặn.
+Khi diff không có query backend, lệnh in "gate pass". Scanner chỉ đọc được lời gọi Mongo kiểu JS/TS; file Python, Java, Kotlin, Go, Ruby, PHP hoặc C# không bao giờ được tính là đã quét (`"abc".find(` hay `.distinct(` của SQLAlchemy không phải Mongo). Nếu diff chạm các file đó, lệnh in dòng `coverage: unsupported stack` kèm danh sách file và ghi rõ không áp dụng — diff chỉ có file Python thì không in "gate pass"; diff trộn thì dòng này nằm sau các finding. Dòng này nghĩa là chưa quét, không phải an toàn. Với `--json`, kết quả luôn là JSON (kể cả khi 0 query) và có trường `unscanned_files`. Khi không đọc được diff hoặc config, lệnh bỏ qua và không chặn.
 
 ## Cờ
 

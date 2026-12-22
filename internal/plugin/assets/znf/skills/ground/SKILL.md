@@ -8,12 +8,10 @@ model: sonnet
 background: false
 ---
 
-**Ground the things named in the argument.** The argument is the text after the skill name. Verify each against its real source and
+**Ground the things named in the argument.** Verify each against its real source and
 report back. You have no other context; assume nothing about the caller's plan.
 
 Tool names for each action: `znf:_shared/harness-tools` (harness mapping table).
-
-**Read before write.**
 
 **One direction only — "what is X?"** "What depends on X?" is `/scout`; grounding never proves a caller survives.
 
@@ -30,11 +28,12 @@ From the argument, say which shapes are unverified:
 - Env var names — **and config values**, read live, not from a file
 
 Read `.claude/GLOSSARY.md` for any domain term you cannot define.
+Before `git show`/`git grep` into repo X, Read `repos/X/CLAUDE.md` (loads rules, skills).
 
 ## Step 1b: Route skills (report, do not invoke)
 
 For each shape identified, look up its signal in `znf:_shared/skill-routing` and list the matching
-`znf:<skill>` / `<repo>-conventions` names in the report — the plan copies them into `_Skills:`.
+`znf:<skill>` / `<repo>-conventions` / `repo:<name>` names — the plan copies them into `_Skills:`.
 
 ## Step 2: Fetch the real shape
 

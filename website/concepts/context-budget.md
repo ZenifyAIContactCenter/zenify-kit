@@ -36,6 +36,15 @@ Hook `PostToolUse` đo byte kết quả tool. Một kết quả trên 50 KB sinh
 
 `znf:discipline` §10: mọi dispatch ghi rõ cap trả về, tối đa 40 dòng. Bảng, danh sách dài, log ghi ra file và trả đường dẫn. Đây là quy tắc bằng chữ, không có hook chặn; tin nhắn agent trả về là nguồn lớn thứ hai lấp context sau kết quả tool.
 
+## Ngữ cảnh repo khi session mở ở root workspace
+
+Từ session ở root workspace, `CLAUDE.md` của repo, path rule và skill của repo chỉ nạp khi tool Read chạm một file trong repo. `git show <rev>:<path>`, `git grep <rev>` và `grep -r <dir>` không nạp gì, và Bash không bao giờ đăng ký skill repo. Hook của plugin `znf` bù chỗ này: ở tool call đầu tiên của mỗi agent (session chính hoặc subagent) chạm `repos/<repo>/` dưới bất kỳ dạng nào (`git -C repos/<repo>`, `cd`, đường dẫn, kể cả `repos/<repo>/.worktrees/<slug>/`), hook gắn một lần cho mỗi cặp (agent, repo):
+
+- `CLAUDE.md` của repo đọc ở `baseRef` khai trong `.claude/worktree.json` (đúng cả khi main checkout đang ở nhánh khác); không có ref thì rơi về HEAD rồi working tree. Cắt ở 12 KB, phần còn lại bảo Read file.
+- Danh sách skill của repo (tên, mô tả, đường dẫn `SKILL.md`), bỏ `speckit-*`, kèm lưu ý: nếu tool Skill báo `Unknown skill` thì Read thẳng `SKILL.md`.
+
+Hook fail-open: lỗi git hay file thiếu thì không thêm gì và không chặn tool call. Session start mới (compact, clear) nạp lại. Chữ hướng dẫn tương ứng: trước lệnh `git show`/`git grep` đầu tiên vào repo X, Read `repos/X/CLAUDE.md` bằng tool Read rồi theo bảng routing của nó.
+
 ## Task list của harness: tắt
 
 Kit không dùng `TodoWrite`/`TaskCreate`. Đo trên bốn phiên (2026-09-20): mỗi lệnh task list là một lượt API riêng, không lượt nào gộp cùng tool khác, và các lượt đó chiếm 7 đến 18% chi phí lượt tool (đọc cache cộng token suy nghĩ), trong khi nội dung bảng chỉ dưới 3% byte. Tiến độ nằm trong ledger file mà skill đặt tên: `progress.md` của SDD, board của ship, scope block của research. Agent im lặng vẫn hiện là dòng chưa tick trong file, và file sống qua compaction. Sau khi compact hoặc quay lại sau khi nghỉ, [`/znf:where`](/reference/skills/where) đọc lại các ledger này cùng branch, worktree và PR để tóm tắt task tới đâu. Đừng đặt `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` trong settings.

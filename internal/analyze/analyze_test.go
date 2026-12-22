@@ -108,7 +108,7 @@ func TestAnalyze_SkillsTag(t *testing.T) {
 	spec := "**FR-1.** do X\n"
 	plan := "### Task 1: no tag\n- `_Requirements: FR-1_`\n" +
 		"### Task 2: none\n- `_Requirements: FR-1_`\n- `_Skills: none_`\n" +
-		"### Task 3: known\n- `_Requirements: FR-1_`\n- `_Skills: znf:mongo-data-safety, be-conventions_`\n" +
+		"### Task 3: known\n- `_Requirements: FR-1_`\n- `_Skills: znf:mongo-data-safety, be-conventions, repo:search-tuning_`\n" +
 		"### Task 4: unknown\n- `_Requirements: FR-1_`\n- `_Skills: foo_`\n" +
 		"### Task 5: prose after tag\n- `_Requirements: FR-1_`\n- `_Skills: znf:react-patterns_` — UI only\n" +
 		"### Task 6: empty tag\n- `_Requirements: FR-1_`\n- `_Skills: _`\n"

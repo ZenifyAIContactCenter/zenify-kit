@@ -1,0 +1,4 @@
+name: typescript-ratchet
+version: "1"
+lang: typescript
+strict: false

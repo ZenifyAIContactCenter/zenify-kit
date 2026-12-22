@@ -501,10 +501,10 @@ func newTrackCICmd(ws *string) *cobra.Command {
 func newTrackEndCmd(ws *string) *cobra.Command {
 	var prs []string
 	var branch, ledger string
-	var rollback, cancelled, done bool
+	var rollback, cancelled, done, noShip bool
 	var rounds int
 	c := &cobra.Command{
-		Use:   "end <id> (--pr <url>... | --branch <name> | --rollback | --cancelled | --done) [--ledger <path>] --rounds N",
+		Use:   "end <id> (--pr <url>... [--no-ship] | --branch <name> | --rollback | --cancelled | --done) [--ledger <path>] --rounds N",
 		Short: "Đóng một lượt theo dõi", //znf:allow-lang
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -545,6 +545,14 @@ func newTrackEndCmd(ws *string) *cobra.Command {
 				if rounds < 0 {
 					return "", nil, false, badTrack("--rounds must be >= 0")
 				}
+				if noShip && len(prs) == 0 {
+					return "", nil, false, badTrack("--no-ship goes with --pr")
+				}
+				if len(prs) > 0 && !noShip {
+					if err := refuseEndWithoutShip(*ws, a[0]); err != nil {
+						return "", nil, false, err
+					}
+				}
 				tasks, plan := 0, ""
 				if ledger != "" {
 					n, p, hasPlanPrefix, err := readLedger(ledger)
@@ -569,9 +577,6 @@ func newTrackEndCmd(ws *string) *cobra.Command {
 				}
 				return "end", fields, true, nil
 			})
-			if err == nil && len(prs) > 0 && len(args) == 1 {
-				warnEndWithoutShip(cmd.ErrOrStderr(), *ws, args[0])
-			}
 			if err == nil && ledger != "" && len(args) == 1 {
 				copyEndLedger(cmd.ErrOrStderr(), *ws, args[0], ledger)
 			}
@@ -579,6 +584,7 @@ func newTrackEndCmd(ws *string) *cobra.Command {
 		},
 	}
 	c.Flags().StringArrayVar(&prs, "pr", nil, "pull request URL (repeatable)")
+	c.Flags().BoolVar(&noShip, "no-ship", false, "with --pr: the PR deliberately skipped znf:ship")
 	c.Flags().StringVar(&branch, "branch", "", "pushed branch name (hotfix; the human opens the PR)")
 	c.Flags().BoolVar(&rollback, "rollback", false, "the run ended in a rollback")
 	c.Flags().BoolVar(&cancelled, "cancelled", false, "the run was cancelled")
@@ -611,25 +617,29 @@ func copyEndLedger(w io.Writer, flag, id, ledger string) {
 	}
 }
 
-// warnEndWithoutShip warns on w when id ended with a PR but log.md has no ship row.
-// It never fails the end: the end row is already written.
-func warnEndWithoutShip(w io.Writer, flag, id string) {
-	wsDir, on, err := trackWorkspace(flag)
+// refuseEndWithoutShip is the error of ending id with a PR while log.md has no ship row for it.
+// An id that never started is left to checkTrackID, whose error names that.
+func refuseEndWithoutShip(flag, id string) error {
+	wsDir, _, err := trackWorkspace(flag)
 	if err != nil {
-		fmt.Fprintf(w, "track: check ship row: %v\n", err)
-		return
+		return err
 	}
-	if !on {
-		return
-	}
-	shipped, err := trackIDShipped(filepath.Join(wsDir, ".zenify", "track", "log.md"), id)
+	logPath := filepath.Join(wsDir, ".zenify", "track", "log.md")
+	started, err := trackIDStarted(logPath, id)
 	if err != nil {
-		fmt.Fprintf(w, "track: check ship row: %v\n", err)
-		return
+		return exitcode.New(exitcode.Fail, err)
+	}
+	if !started {
+		return nil
+	}
+	shipped, err := trackIDShipped(logPath, id)
+	if err != nil {
+		return exitcode.New(exitcode.Fail, err)
 	}
 	if !shipped {
-		fmt.Fprintf(w, "track: warning: %s ends with a PR but has no ship row — open PRs through znf:ship\n", id)
+		return badTrack("%s has no ship row: open the PR through znf:ship, or pass --no-ship when the PR deliberately skipped it", id)
 	}
+	return nil
 }
 
 const ledgerPlanPrefix = "# SDD ledger — plan: "

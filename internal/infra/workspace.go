@@ -77,6 +77,10 @@ type WorkspaceApp struct {
 	Seed bool `json:"seed,omitempty"`
 	// Profiles lists the profiles (core, full) the app belongs to; absent = both.
 	Profiles []string `json:"profiles,omitempty"`
+	// OpenbaoEnv gives the app's pods the OpenBao Agent Injector annotations
+	// that render KV env/<slug>/<repo> of its repo into /vault/secrets/.env;
+	// `infra env --app <repo>` works only for a repo with such an app.
+	OpenbaoEnv bool `json:"openbaoEnv,omitempty"`
 }
 
 // Profiles of `zenify infra up --local --profile`.
@@ -251,6 +255,7 @@ func (w Workspace) validate() error {
 	}
 	seeds := 0
 	keys := map[string]bool{}
+	openbao := map[string]bool{} // openbaoEnv of the first app of each repo
 	for i, a := range w.EnvApps {
 		p := fmt.Sprintf("envApps[%d].", i)
 		need(labelOK(a.Key) && !strings.HasPrefix(a.Key, "env-"), fmt.Sprintf("%skey (DNS label of at most %d bytes, not starting with env-)", p, maxLabelLen))
@@ -276,6 +281,15 @@ func (w Workspace) validate() error {
 			seeds++
 			need(a.Phase == 1, p+"phase (the seed app runs in phase 1, before the apps)")
 			need(a.Repo == "" && a.Svc == "" && len(a.Ingress) == 0, p+"seed (the seed app takes no repo, svc or ingress)")
+		}
+		// the injector reads KV env/<slug>/<repo>: no repo, no KV
+		need(!a.OpenbaoEnv || (a.Repo != "" && !a.Seed), p+"openbaoEnv (needs a repo; not a datastore or the seed)")
+		if a.Repo != "" {
+			if on, seen := openbao[a.Repo]; seen {
+				need(on == a.OpenbaoEnv, p+"openbaoEnv (apps of repo "+a.Repo+" must agree: they share one KV)")
+			} else {
+				openbao[a.Repo] = a.OpenbaoEnv
+			}
 		}
 		// an app built by the kit starts after the seed, never with it
 		need(a.Repo == "" || a.Phase == 2, p+"phase (an app with repo runs in phase 2)")

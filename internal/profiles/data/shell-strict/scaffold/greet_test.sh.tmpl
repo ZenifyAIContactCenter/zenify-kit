@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+actual="$("${here}/../src/greet.sh" Ada)"
+if [[ "${actual}" != "Hello, Ada!" ]]; then
+  echo "FAIL: got '${actual}'" >&2
+  exit 1
+fi
+
+if "${here}/../src/greet.sh" "" 2>/dev/null; then
+  echo "FAIL: an empty name must fail" >&2
+  exit 1
+fi
+
+echo "ok"

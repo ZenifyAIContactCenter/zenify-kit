@@ -33,7 +33,7 @@ Engine review hợp nhất của kit, đi qua bốn gate: PRE, BUNDLE, REVIEW, V
 |---|---|
 | Nhỏ | T1: một reviewer độc lập |
 | Trên 200 dòng | T2: năm reviewer chạy song song, mỗi người phụ trách một trục: lỗi, bảo mật, hiệu năng, hợp đồng, ý định (`intent`) |
-| Chạm vùng nhạy cảm, bất kể kích thước: một file đổi nằm trong thư mục, hoặc có tên, đúng bằng `auth`, `iam`, `oauth`, `security`, `permission(s)`, `tenant(s)`, `migration(s)` | T3: năm trục như T2, cả năm reviewer chạy opus; không còn Workflow hay vòng skeptic |
+| Chạm vùng nhạy cảm, bất kể kích thước: một file đổi nằm trong thư mục, hoặc có tên, đúng bằng `auth`, `iam`, `oauth`, `security`, `permission(s)`, `tenant(s)`, `migration(s)`, `alembic/`, hoặc khớp một glob trong `.github/risk-paths.json` của repo (đọc ở base ref) | T3: năm trục như T2, cả năm reviewer chạy opus; không còn Workflow hay vòng skeptic |
 
 Diff chạm hợp đồng chung (một collection, endpoint, queue, hoặc kênh pub/sub) được nâng mức soi tối thiểu lên mức vừa, kể cả khi diff nhỏ.
 
@@ -68,6 +68,18 @@ Liệt kê các repo tham gia contract gate cùng cách mỗi repo truy cập DB
 
 ```bash
 zenify gate participants --workspace ~/WorkingSpace/zenify
+```
+
+Repo không chia sẻ Mongo vẫn tham gia contract gate bằng cách khai `gate.contracts` (đường dẫn file registry hợp đồng, tính từ gốc repo) trong `.claude/worktree.json`; khi đó `participants --json` hiện thêm trường `contracts` (bảng mặc định không có cột này).
+
+### `zenify gate contracts`
+
+Tra registry hợp đồng của các repo khai `gate.contracts`: ai gọi một endpoint, ai sinh và đọc một stream hoặc key Redis, enum nào được sao chép ở đâu, repo nào phải đặt biến môi trường nào. `/znf:gate` chạy lệnh này trước khi grep caller của một participant có registry. Mỗi dòng kết quả là một repo, file và dòng ở đầu bên kia để mở ra đối chiếu. Registry khai báo mà không đọc được hoặc sai cấu trúc là lỗi, không phải kết quả rỗng.
+
+```bash
+zenify gate contracts /api/v1/references/resolve --workspace ~/WorkingSpace/zenify
+zenify gate contracts example:events
+zenify gate contracts /api/v1/bots --registry <worktree>/contracts/registry.yaml
 ```
 
 ### `/znf:contract-sweep`
@@ -109,12 +121,13 @@ Finding chuyển sang WAIVED và lý do được ghi lại. Một collection ch�
 | `/znf:review` | Danh sách finding xếp theo mức độ nghiêm trọng, kèm câu trả lời có ship được hay không |
 | `/znf:gate` | Bảng usage theo repo, kèm nhận định phá vỡ hay không và thứ tự deploy an toàn |
 | `/znf:contract-sweep` | Verdict BREAKING/RISKY/SAFE cho từng chỗ dùng, cùng các thay đổi cần có trước khi deploy |
-| `zenify db-perf` | Finding BLOCKING hoặc ADVISORY kèm gợi ý sửa, hoặc "gate pass" nếu diff không có query; kèm dòng `coverage: unsupported stack` khi diff chạm stack scanner không đọc được |
+| `zenify db-perf` | Finding BLOCKING hoặc ADVISORY kèm gợi ý sửa, hoặc "gate pass" nếu diff không có query; kèm dòng `coverage: unsupported stack` (không áp dụng, không phải pass) khi diff chạm stack scanner không đọc được (file `.py` không có query SQLAlchemy/SQL/alembic nào, hoặc `.java`, `.go`...). File Python có SQLAlchemy, SQL thô hoặc `op.*` của alembic được quét (tín hiệu `sa-*`, `migration-*`); bảng khai trong `large_tables` của `db-collections.json` làm migration BLOCKING; waive bằng `# znf:db-perf-ok: <lý do>` |
 
 ## Lưu ý
 
 - `/znf:gate` và `/znf:contract-sweep` dùng cùng danh sách repo và cùng ba lượt tìm, nên hai công cụ không được cho kết quả lệch nhau.
 - Khi không đọc được diff, không kết nối được DB, hoặc không có `zenify` trong PATH, các gate này bỏ qua và không chặn phiên làm việc. Xem [Gate fail-open](/concepts/gate-fail-open) để hiểu nguyên tắc đó.
+- Repo Python (`pyproject.toml` hoặc `requirements*.txt` ở gốc): bước 2 của `/znf:ship` không chạy `pm run lint|build`. Ship chạy `ruff check` trên file `.py` đã đổi khi repo có cấu hình ruff, và `python3 -m compileall`; mechanical gate của `/znf:review` chạy lại lớp Python này kể cả khi ship truyền `STATIC_OK=1`. Chi tiết trong `references/python-static.md` của skill ship.
 - Merge PR luôn là quyết định của bạn. Review sạch hay CI xanh không thay thế bước verify hành vi trong board của `/znf:ship`.
 
 ## Xem thêm

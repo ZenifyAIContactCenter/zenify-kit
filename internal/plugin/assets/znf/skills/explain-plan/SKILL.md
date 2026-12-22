@@ -28,9 +28,14 @@ zenify db-perf --json           # scans origin/staging..HEAD by default
 ```
 
 Read the JSON `findings[]`: each has `tier` (BLOCKING/ADVISORY/WAIVED), `signal`, `file`, `line`,
-`collection`, `hint`. If `sites_scanned == 0` and `unscanned_files` is non-empty, write
-"coverage: unsupported stack" with that file list — never "no query in this diff" — and stop. If
-both are empty, write "no query in this diff" and stop cleanly.
+`collection`, `hint`. `unscanned_files` non-empty: write "coverage: unsupported stack (not
+applicable)" with that file list, also beside findings — never "no query in this diff"; with
+`sites_scanned == 0` stop there. If both are empty, write "no query in this diff" and stop cleanly.
+
+Python is read too: SQLAlchemy (`select(`, `.query(`, `.filter(`, `session.execute(text(...))`), raw SQL
+strings and alembic `op.*` calls (signals `sa-*`, `migration-*`). A migration touching a table listed
+in `large_tables` (knowledge-store `db-collections.json`) is BLOCKING; without the list it is ADVISORY.
+A Python file with no such site is still reported in `unscanned_files`. Waive with `# znf:db-perf-ok: <reason>`. The scan sees added lines only: a changed line inside an existing multi-line statement whose opening line is not in the diff is not covered, so read that query by hand.
 
 ## Step 2 — dynamic layer (only if the DB is reachable)
 

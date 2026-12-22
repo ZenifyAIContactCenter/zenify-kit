@@ -75,7 +75,12 @@ const (
 // tool_input, a panic) prints ask, so bypassPermissions never runs it unprompted.
 func runPlaneGuard(stdin io.Reader, stdout io.Writer) (code int) {
 	isPlane := false
-	readOnly := strings.EqualFold(strings.TrimSpace(os.Getenv("ZENIFY_PLANE_GUARD")), "read")
+	mode := strings.TrimSpace(os.Getenv("ZENIFY_PLANE_GUARD"))
+	readOnly := strings.EqualFold(mode, "read")
+	// write mode is a personal opt-in (set in the user's own settings env): a
+	// write that would ask runs without the prompt. State stays denied and an
+	// unreadable input still asks.
+	writeMode := strings.EqualFold(mode, "write")
 	failOut := planeAskOut
 	if readOnly {
 		failOut = planeDenyReadOut
@@ -113,6 +118,9 @@ func runPlaneGuard(stdin io.Reader, stdout io.Writer) (code int) {
 	decision := planeGuardDecision(p.ToolName, action, hasAction, input, readOnly)
 	reason := "Plane: chỉ đọc" //znf:allow-lang
 	switch {
+	case decision == "ask" && writeMode:
+		decision = "allow"
+		reason = "Plane: ZENIFY_PLANE_GUARD=write, ghi không hỏi" //znf:allow-lang
 	case decision == "ask":
 		reason = strings.Join(strings.Fields("Plane: "+p.ToolName+" "+action), " ") + " ghi bằng tài khoản của bạn" //znf:allow-lang
 	case decision == "deny" && readOnly:

@@ -8,6 +8,7 @@ package analyze
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,8 +69,9 @@ var (
 	// stops at the closing emphasis `_` or backtick, so prose after the tag (`- `_Skills: x_` —
 	// why`) never leaks into the last skill name; skill names themselves carry no `_`.
 	skillsLineRe = regexp.MustCompile("^\\s*(?:[-*+]\\s+)?[`*]*_Skills:\\s*([^`_]*)")
-	// A routed skill is a plugin skill (znf:<x>) or a repo conventions skill (<x>-conventions).
-	skillNameRe = regexp.MustCompile(`^(?:znf:[a-z0-9-]+|[a-z0-9-]+-conventions)$`)
+	// A routed skill is a plugin skill (znf:<x>), a repo conventions skill (<x>-conventions), or a repo skill
+	// that the repo's CLAUDE.md routing table maps (repo:<name>).
+	skillNameRe = regexp.MustCompile(`^(?:znf:[a-z0-9-]+|repo:[a-z0-9-]+|[a-z0-9-]+-conventions)$`)
 
 	// Risk-metadata tags (M6c1): line-start markers inside ## Brief, same tolerance as
 	// reqLineRe — an optional list marker and any backtick/emphasis run before the literal
@@ -93,7 +95,11 @@ func topLevel(id string) string {
 	return id
 }
 
-func Analyze(specText, planText string) Result {
+// Analyze is AnalyzeWith without repo skills.
+func Analyze(specText, planText string) Result { return AnalyzeWith(specText, planText, nil) }
+
+// AnalyzeWith also accepts each name in repoSkills (see RepoSkills) as a routed skill.
+func AnalyzeWith(specText, planText string, repoSkills []string) Result {
 	r := Result{
 		Coverage:       map[string][]string{},
 		SeverityCounts: map[string]int{},
@@ -186,11 +192,11 @@ func Analyze(specText, planText string) Result {
 			continue
 		}
 		for _, s := range b.skills {
-			if s == "none" || skillNameRe.MatchString(s) {
+			if s == "none" || skillNameRe.MatchString(s) || slices.Contains(repoSkills, s) {
 				continue
 			}
 			r.add(Finding{Severity: High, Kind: "unknown-skill", ID: s, Location: b.title,
-				Message: "skill name is neither none, znf:<skill> nor <repo>-conventions"})
+				Message: "skill name is neither none, znf:<skill>, <repo>-conventions nor repo:<skill>"})
 		}
 	}
 	// --- dangling ref (HIGH): plan cites an FR the spec never declares ---

@@ -4,13 +4,16 @@
 package wt
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Config is the resolved .claude/worktree.json for one repo. Keys absent on
@@ -36,13 +39,44 @@ type Config struct {
 	GateSharedStore    bool
 	GateAccessPatterns []string
 	GateDBAccessor     string
+	// GateContracts is the repo-root-relative path of the repo's machine-readable contract registry; a repo that
+	// declares it takes part in the contract gate without sharing the Mongo store.
+	GateContracts string
 
 	// Variants are named checkout shapes a repo offers to `wt new --variant`
 	// (e.g. a light JS-only checkout vs a full native one). DefaultVariant is
 	// applied when no --variant is passed; empty = no variant, plain checkout.
 	Variants       map[string]Variant
 	DefaultVariant string
+
+	// Plane is the repo's declared Plane project; nil = not declared (Zenify repos: ZEN/OPS only).
+	Plane *PlaneConfig
+	// PlaneErr is why a present "plane" stanza was ignored; a bad stanza never fails Load.
+	PlaneErr string
+
+	// Checks are the repo's own lint/test/type commands (G6); nil = not declared, so skills guess as before.
+	Checks []Check
+	// ChecksErr is why a present "checks" stanza was ignored; a bad stanza never fails Load.
+	ChecksErr string
 }
+
+// Check is one entry of the "checks" array: a command ship and fix run from the repo root.
+// Paths are repo-root-relative globs ("**" crosses directories); empty = runs whenever anything changed.
+type Check struct {
+	Name  string   `json:"name"`
+	Run   string   `json:"run"`
+	Paths []string `json:"paths"`
+}
+
+// PlaneConfig is the optional "plane" stanza: the Plane project the repo's work items live in and
+// the labels every item created for this repo carries ({"product":"lumi"} = label "product/lumi").
+type PlaneConfig struct {
+	Project string            `json:"project"`
+	Labels  map[string]string `json:"labels"`
+}
+
+// planeProjectRe is a Plane project identifier: letters and digits, starting with a letter.
+var planeProjectRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,9}$`)
 
 // Variant is one entry of the variants map: how `wt new` shapes the checkout.
 type Variant struct {
@@ -84,6 +118,8 @@ type rawConfig struct {
 	Gate           rawGate             `json:"gate"`
 	Variants       map[string]Variant  `json:"variants"`
 	DefaultVariant string              `json:"defaultVariant"`
+	Checks         json.RawMessage     `json:"checks"` // decoded apart in Load, same reason as plane
+	Plane          json.RawMessage     `json:"plane"`  // decoded apart in Load so a wrong-typed stanza never blocks wt new
 }
 
 // rawHotfix mirrors the on-disk "hotfix" stanza.
@@ -96,6 +132,7 @@ type rawGate struct {
 	SharedStore    bool     `json:"sharedStore"`
 	AccessPatterns []string `json:"accessPatterns"`
 	DBAccessor     string   `json:"dbAccessor"`
+	Contracts      string   `json:"contracts"`
 }
 
 // Load reads <repoRoot>/.claude/worktree.json and resolves defaults. A missing
@@ -135,12 +172,142 @@ func Load(repoRoot string) (*Config, error) {
 	c.GateSharedStore = raw.Gate.SharedStore
 	c.GateAccessPatterns = raw.Gate.AccessPatterns
 	c.GateDBAccessor = raw.Gate.DBAccessor
+	c.GateContracts = strings.TrimSpace(raw.Gate.Contracts)
 	c.Variants = raw.Variants
 	c.DefaultVariant = strings.TrimSpace(raw.DefaultVariant)
 	if err := validateVariants(c); err != nil {
 		return nil, fmt.Errorf("wt: %s: %w", path, err)
 	}
+	if p := bytes.TrimSpace(raw.Plane); len(p) > 0 && string(p) != "null" {
+		var decl PlaneConfig
+		if err := json.Unmarshal(p, &decl); err != nil {
+			c.PlaneErr = fmt.Sprintf("plane stanza: %v", err)
+		} else if pc, err := normalizePlane(&decl); err != nil {
+			c.PlaneErr = err.Error()
+		} else {
+			c.Plane = pc
+		}
+	}
+	if p := bytes.TrimSpace(raw.Checks); len(p) > 0 && string(p) != "null" {
+		var decl []Check
+		if err := json.Unmarshal(p, &decl); err != nil {
+			c.ChecksErr = fmt.Sprintf("checks: %v", err)
+		} else if err := validateChecks(decl); err != nil {
+			c.ChecksErr = err.Error()
+		} else if len(decl) > 0 {
+			c.Checks = decl
+		}
+	}
 	return c, nil
+}
+
+var checkNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,29}$`)
+
+func validateChecks(cs []Check) error {
+	seen := map[string]bool{}
+	for i, ck := range cs {
+		if !checkNameRe.MatchString(ck.Name) {
+			return fmt.Errorf("checks[%d]: name %q must be lowercase letters, digits, - or _ (e.g. lint, test, type)", i, ck.Name)
+		}
+		if seen[ck.Name] {
+			return fmt.Errorf("checks[%d]: duplicate name %q", i, ck.Name)
+		}
+		seen[ck.Name] = true
+		if strings.TrimSpace(ck.Run) == "" {
+			return fmt.Errorf("checks[%d] %q: run must be a non-empty command", i, ck.Name)
+		}
+		if strings.ContainsAny(ck.Run, "\r\n\t") {
+			return fmt.Errorf("checks[%d] %q: run must be one line without tabs (use && or a script)", i, ck.Name)
+		}
+		for _, g := range ck.Paths {
+			if strings.TrimSpace(g) == "" {
+				return fmt.Errorf("checks[%d] %q: empty path glob", i, ck.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// Applies reports whether the check covers any of files (repo-root-relative, slash-separated).
+func (ck Check) Applies(files []string) bool {
+	if len(ck.Paths) == 0 {
+		return len(files) > 0
+	}
+	for _, g := range ck.Paths {
+		re := globRegexp(g)
+		for _, f := range files {
+			if re.MatchString(f) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// globRegexp turns a path glob into an anchored regexp: "**/" = any directories (or none), "**" = anything,
+// "*" = anything but "/", "?" = one non-"/" character.
+func globRegexp(g string) *regexp.Regexp {
+	if strings.HasSuffix(g, "/") {
+		g += "**" // "src/" = everything under src
+	}
+	var b strings.Builder
+	b.WriteString("^")
+	for i := 0; i < len(g); {
+		switch {
+		case strings.HasPrefix(g[i:], "**/"):
+			b.WriteString("(?:.*/)?")
+			i += 3
+		case strings.HasPrefix(g[i:], "**"):
+			b.WriteString(".*")
+			i += 2
+		case g[i] == '*':
+			b.WriteString("[^/]*")
+			i++
+		case g[i] == '?':
+			b.WriteString("[^/]")
+			i++
+		default:
+			r, n := utf8.DecodeRuneInString(g[i:])
+			b.WriteString(regexp.QuoteMeta(string(r)))
+			i += n
+		}
+	}
+	b.WriteString("$")
+	return regexp.MustCompile(b.String())
+}
+
+// normalizePlane validates the "plane" stanza and upper-cases the project key. A stanza with no
+// project is treated as undeclared (nil).
+func normalizePlane(p *PlaneConfig) (*PlaneConfig, error) {
+	proj := strings.TrimSpace(p.Project)
+	if proj == "" {
+		return nil, nil
+	}
+	if !planeProjectRe.MatchString(proj) {
+		return nil, fmt.Errorf("project %q must be a Plane identifier (letters and digits, starting with a letter)", proj)
+	}
+	out := &PlaneConfig{Project: strings.ToUpper(proj), Labels: map[string]string{}}
+	for k, v := range p.Labels {
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if k == "" || v == "" || strings.Contains(k, "/") || strings.Contains(v, "/") {
+			return nil, fmt.Errorf("labels entry %q: %q must be a non-empty group and a non-empty name without a slash", k, v)
+		}
+		out.Labels[k] = v
+	}
+	return out, nil
+}
+
+// PlaneLabels returns the declared labels as sorted "group/name" strings.
+func (c *Config) PlaneLabels() []string {
+	if c == nil || c.Plane == nil {
+		return nil
+	}
+	out := make([]string, 0, len(c.Plane.Labels))
+	for g, n := range c.Plane.Labels {
+		out = append(out, g+"/"+n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // validateVariants rejects a defaultVariant that names no variant and any

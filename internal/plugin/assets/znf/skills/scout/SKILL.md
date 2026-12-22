@@ -32,6 +32,8 @@ Tell the agent:
 - **which ref to scout** — the branch the change will land on. A hotfix branches from the repo's
   declared hotfix base (`zenify hotfix baseref`), and the consumers there are not the consumers on the development branch. A map of the
   wrong branch looks entirely plausible.
+- before its first `git show` / `git grep` into repo X, to Read `repos/X/CLAUDE.md` with the Read tool
+  (loads X's path rules, registers its repo skills) and follow its routing table
 - which of the four targets to emphasise, if the caller has a reason
 
 ### No report in hand means this step is not done

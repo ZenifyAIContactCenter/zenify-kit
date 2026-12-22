@@ -16,7 +16,7 @@ const (
 // Finding is one detected anti-pattern at a diff line.
 type Finding struct {
 	Tier       Tier   `json:"tier"`
-	Signal     string `json:"signal"` // skip-deep | unbounded-list | missing-projection | regex-unanchored | in-large | negation | count-filter | missing-tenant-filter | unclassified-collection | collscan | scan-ratio | sort-stage | lookup-collscan
+	Signal     string `json:"signal"` // skip-deep | unbounded-list | missing-projection | regex-unanchored | in-large | negation | count-filter | sa-offset-deep | sa-unbounded-list | sa-leading-wildcard | sa-select-star | migration-large-table | migration-index | migration-alter | migration-bulk-dml | missing-tenant-filter | unclassified-collection | collscan | scan-ratio | sort-stage | lookup-collscan
 	File       string `json:"file"`
 	Line       int    `json:"line"`
 	Collection string `json:"collection,omitempty"`

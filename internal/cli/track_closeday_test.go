@@ -557,7 +557,7 @@ func TestFeedbackOffStillCollects(t *testing.T) {
 	if err := os.WriteFile(ledger, []byte("# SDD ledger — plan: docs/plans/x.md\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runTrackErr(t, ws, "end", id, "--pr", pr, "--ledger", ledger, "--rounds", "0"); err != nil {
+	if _, err := runTrackErr(t, ws, "end", id, "--pr", pr, "--no-ship", "--ledger", ledger, "--rounds", "0"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(ws, ".zenify", "track", "merged.json"), []byte(`{"`+pr+`":"`+time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)+`"}`), 0o644); err != nil {

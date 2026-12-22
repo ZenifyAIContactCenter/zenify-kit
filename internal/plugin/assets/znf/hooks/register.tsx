@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as $, PluginOptions, Register, Timer } from 'claude-code'
 
 import type { TrackStats } from '../types'
+import { isRepoRead, repoContext, reposTouched } from './repo-context'
 import { isInWorkspace, registerConfig, setInWorkspace, syncConfig, trackPaneOf } from './config'
 import { START_REMINDER, bindLine, cwdLine, isStartCommand, isTaskOpenCommand, kindOf, parseEndedId, parseStartId, phaseFor, phaseLine, stdoutOf, turnLine, unbindLine, waitLine } from './track'
 import type { Kind, Usage, WaitKind } from './track'
@@ -63,6 +64,8 @@ const pendingPermission = new Set<string>()
 const dialogCandidates = new Map<string, { tool: string; input: string; agentId?: string }>()
 // FR-12.1: subagents between classic.SubagentStart and SubagentStop; a tab running one is cooking.
 const runningAgents = new Set<string>()
+// Repo context already injected, as `<agentId or main>|<repo>`; a new session.start (compact, clear) empties it.
+const repoSeen = new Set<string>()
 // FR-2.1: the state last written to live/<session>.json; undefined = none this session.
 type LiveState = 'ask' | 'permission' | 'busy' | 'idle'
 let liveState: LiveState | undefined
@@ -502,6 +505,64 @@ const TONES: Record<NonNullable<Line['tone']>, Record<string, unknown>> = {
   error: { color: 'red' },
 }
 
+// zenify track (FR-4, FR-8.2): every tool call of a session, timed around `next(e)`; the
+// permission check runs inside it (tool.check below), so a person's ask is within the span.
+async function trackCall($: $, e: any, next: (e: any) => Promise<any>): Promise<any> {
+  const tool = String(e.tool)
+  const command = tool === 'Bash' ? String((e as { command?: unknown }).command ?? '') : ''
+  // A start runs through even while `enabled` is still false, so its id is bound (FR-4.1).
+  if (!isStartCommand(command) && !(await isEnabled($))) return next(e)
+  const useId = e.tool_use_id
+  const isMain = !e.agentId
+  let started = 0
+  try {
+    if (tool === 'Skill') await recordPhase($, String((e as { skill?: unknown }).skill ?? ''))
+    started = await $.clock.now()
+  } catch (err) {
+    timingError($)(err)
+  }
+  // FR-2.2: an AskUserQuestion waits for a person until its call ends.
+  if (tool === 'AskUserQuestion' && useId) {
+    pendingAsk.add(useId)
+    await syncLive($).catch(timingError($))
+  }
+  try {
+    const answer = await next(e)
+    await recordCall($, tool, command, isMain, useId, started, answer).catch(timingError($))
+    return answer
+  } finally {
+    if (useId) {
+      await update($, personAsks, ids => ids.filter(x => x !== useId)).catch(timingError($))
+      dialogCandidates.delete(useId)
+      // Answered, allowed, denied or interrupted: back to busy unless another wait is open.
+      if (settle(useId)) await syncLive($).catch(timingError($))
+    }
+  }
+}
+
+// First touch of repos/<r>/ by an agent (main or subagent), in any form: that repo's CLAUDE.md and
+// skill list at its baseRef, once per (agent, repo). Fails open: an error adds nothing.
+async function withRepoContext($: $, e: any, r: any): Promise<any> {
+  try {
+    if (!isInWorkspace() || r.deny !== undefined || r.isError) return r
+    const fresh = reposTouched(e).filter(repo => !repoSeen.has(`${e.agentId ?? 'main'}|${repo}`))
+    if (fresh.length === 0) return r
+    const ctx: string[] = []
+    // All keys before the first await: a parallel call of this agent must not inject the same repo twice.
+    for (const repo of fresh) repoSeen.add(`${e.agentId ?? 'main'}|${repo}`)
+    for (const repo of fresh) {
+      // The harness loads the main loop's own Read of a repo file; nothing to add.
+      if (!e.agentId && isRepoRead(e, repo)) continue
+      const workspace = await findWorkspace($)
+      const text = workspace ? await repoContext($, workspace, repo) : undefined
+      if (text) ctx.push(text)
+    }
+    return ctx.length > 0 ? { ...r, context: [...(r.context ?? []), ...ctx] } : r
+  } catch {
+    return r
+  }
+}
+
 export const register: Register = (on, options: PluginOptions) => {
   // FR-17.4: auto opens the pane on a tracked prompt, unless the person closed it; command only by /track-pane;
   // off neither, and /track-pane is not registered.
@@ -521,6 +582,7 @@ export const register: Register = (on, options: PluginOptions) => {
     pendingAsk.clear()
     pendingPermission.clear()
     dialogCandidates.clear()
+    repoSeen.clear()
     // runningAgents is kept: a session.start in this process is a compact or a clear, which a
     // background subagent outlives; a new process starts with an empty set.
     liveState = undefined
@@ -583,40 +645,9 @@ export const register: Register = (on, options: PluginOptions) => {
     return remind ? { ...r, context: [...(r.context ?? []), START_REMINDER] } : r
   })
 
-  // zenify track (FR-4, FR-8.2): every tool call of a session, timed around `next(e)`; the
-  // permission check runs inside it (tool.check below), so a person's ask is within the span.
-  on('tool.call', async ($, e, next) => {
-    const tool = String(e.tool)
-    const command = tool === 'Bash' ? String((e as { command?: unknown }).command ?? '') : ''
-    // A start runs through even while `enabled` is still false, so its id is bound (FR-4.1).
-    if (!isStartCommand(command) && !(await isEnabled($))) return next(e)
-    const useId = e.tool_use_id
-    const isMain = !e.agentId
-    let started = 0
-    try {
-      if (tool === 'Skill') await recordPhase($, String((e as { skill?: unknown }).skill ?? ''))
-      started = await $.clock.now()
-    } catch (err) {
-      timingError($)(err)
-    }
-    // FR-2.2: an AskUserQuestion waits for a person until its call ends.
-    if (tool === 'AskUserQuestion' && useId) {
-      pendingAsk.add(useId)
-      await syncLive($).catch(timingError($))
-    }
-    try {
-      const answer = await next(e)
-      await recordCall($, tool, command, isMain, useId, started, answer).catch(timingError($))
-      return answer
-    } finally {
-      if (useId) {
-        await update($, personAsks, ids => ids.filter(x => x !== useId)).catch(timingError($))
-        dialogCandidates.delete(useId)
-        // Answered, allowed, denied or interrupted: back to busy unless another wait is open.
-        if (settle(useId)) await syncLive($).catch(timingError($))
-      }
-    }
-  })
+  // First touch of repos/<r>/ per agent gets that repo's context (repo-context.ts). One matcherless
+  // tool.call handler is allowed, so the track timing runs inside this one.
+  on('tool.call', async ($, e, next) => withRepoContext($, e, await trackCall($, e, next)))
 
   // FR-4.5: a main-loop ask that a person answers (not the host, not a classifier).
   on('tool.check', async ($, e, next) => {

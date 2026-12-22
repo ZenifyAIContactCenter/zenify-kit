@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Does any changed path match the repo's `.github/risk-paths.json`? Prints 1 or 0 (never fails).
+# Input : $1 = BASE ref; $2… = paths to test (none: the diff against BASE plus untracked files). The file is read from BASE
+#         (`git show BASE:.github/risk-paths.json`), never from the worktree copy.
+# Schema: {"migration":[glob…],"schema":[…],"auth":[…],"billing":[…]} — every array is a risk group;
+#         `**` crosses directories, `*` and `?` stay inside one path segment (zenie src/risk/classify.ts).
+# Limits vs zenie: any array counts (no 4-key check); `{a,b}` and `[abc]` in a glob match literally, so the built-in regex stays the floor.
+# No file, no match, or a malformed file -> 0: the built-in path regex in review/SKILL.md stays the floor.
+set -uo pipefail
+
+if [ $# -lt 1 ]; then
+  echo "usage: risk-paths-match BASE [PATH…]" >&2
+  exit 2
+fi
+base=$1; shift
+
+json=$(git show "${base}:.github/risk-paths.json" 2>/dev/null) || { echo 0; exit 0; }
+
+# Every quoted string not followed by `:` is a glob (a key is); `[`/`]` inside a glob is fine.
+globs=$(printf '%s' "$json" | tr '\n' ' ' | grep -oE '"[^"]+"[[:space:]]*:?' | grep -vE ':$' | sed 's/^"//; s/"[[:space:]]*$//' || true)
+[ -n "$globs" ] || { echo 0; exit 0; }
+
+if [ $# -gt 0 ]; then paths=$(printf '%s\n' "$@")
+else paths=$({ git -c core.quotePath=false diff --no-renames --name-only "$base"; git -c core.quotePath=false ls-files --others --exclude-standard; } 2>/dev/null)
+fi
+[ -n "$paths" ] || { echo 0; exit 0; }
+
+# glob -> anchored ERE: escape regex specials, then ** / * / ? (SOH/STX hold ** until * is done).
+soh=$(printf '\001'); stx=$(printf '\002')
+re=$(printf '%s\n' "$globs" \
+  | sed -e 's/[.+^${}()|\\]/\\&/g' -e 's/\[/\\[/g' -e 's/\]/\\]/g' \
+        -e "s#\*\*/#${soh}#g" -e "s#\*\*#${stx}#g" -e 's#\*#[^/]*#g' -e 's#?#[^/]#g' \
+        -e "s#${soh}#(.*/)?#g" -e "s#${stx}#.*#g" -e 's#^#^(#' -e 's#$#)$#' \
+  | paste -sd'|' -)
+
+if printf '%s\n' "$paths" | grep -qE "$re"; then echo 1; else echo 0; fi

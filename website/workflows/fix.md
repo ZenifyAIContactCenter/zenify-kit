@@ -90,6 +90,8 @@ Worktree được tạo trước lần ghi file đầu tiên của vòng phản 
 
 Yêu cầu giao một việc Plane (ví dụ "sửa ZEN-250") thì agent ghi dòng `**Việc Plane:** ZEN-<a>` làm dòng đầu của `## Intent` trước `wt new`, nên slug bắt đầu bằng `zen-<a>-`; bước 2b chuyển dòng này sang `/znf:hotfix`. Xem [Worktree theo slug](/concepts/worktree-per-slug).
 
+Yêu cầu không kèm mã Plane mà repo đã khai project trong `.claude/worktree.json` (khối `plane`) thì sau khi nguyên nhân được xác nhận, ngay trước `wt new`, agent chạy `zenify plane auto` để tạo việc (kèm label repo khai) và dùng mã vừa tạo cho dòng `**Việc Plane:**` và slug. Không tạo cho câu hỏi, điều tra, lần chạy dừng vì không tái hiện được, hay bug production chuyển sang `/znf:hotfix` (giữ mã `/znf:fix` nhận). Không tạo được việc thì đi tiếp không có mã. Xem [Việc Plane của repo](/concepts/worktree-per-slug).
+
 ## Quyết định thuộc về bạn
 
 - Có leo thang sang `/znf:cook` hay không, khi fix vượt quá phạm vi một bug.

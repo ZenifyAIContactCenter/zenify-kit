@@ -1,14 +1,14 @@
 ---
 name: sql-data-safety
-description: Use when reading or writing SQL through a pooled driver or thin query client (raw parameterized SQL, not a full ORM) — covers the tenant filter on every statement, parameterization, pool and timeout limits, transaction scoping, and schema changes via migrations.
+description: Use when reading or writing SQL through a pooled driver or thin query client (raw parameterized SQL, including SQLAlchemy `text()` / `session.execute()`) — covers the tenant filter on every statement, parameterization, pool and timeout limits, transaction scoping, and schema changes via migrations.
 allowed-tools: Read Grep Glob Bash
 ---
 
 # SQL data safety
 
 For code that reaches a relational database through a **connection pool and hand-written SQL**
-— a raw driver, or an ORM's data-source used only as a query client — rather than through
-mapped entities and generated queries. The ORM will not scope, escape, or bound anything it is
+— a raw driver, an ORM's data-source used only as a query client, or SQLAlchemy `text()` /
+`session.execute()` / `op.execute()` — rather than through mapped entities and generated queries. The ORM will not scope, escape, or bound anything it is
 not asked to; these are the invariants the application layer has to hold itself.
 
 ## Tenant filter is mandatory in the SQL itself

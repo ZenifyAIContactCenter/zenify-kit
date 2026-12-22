@@ -87,3 +87,19 @@ func TestUnscannedFilesNeverNil(t *testing.T) {
 		t.Fatalf("want empty non-nil slice, got %#v", got)
 	}
 }
+
+// Python `str.find(` is not a query; a SQLAlchemy call is a site but fires no Mongo signal.
+func TestPythonStrFindIsNotASite(t *testing.T) {
+	added := []AddedLine{
+		{File: "svc_comment_review/app/x.py", Line: 1, Text: `i = "abc".find("b")`},
+		{File: "app/repo.py", Line: 2, Text: "rows = session.query(Item.owner_id).distinct()"},
+		{File: "app/repo.py", Line: 3, Text: "q = db.query(Item).sort(1)"},
+	}
+	r := ScanStatic(added, Defaults())
+	if r.SitesScanned != 2 || len(r.Findings) != 0 {
+		t.Fatalf("want 2 SQLAlchemy sites, no findings: %+v", r)
+	}
+	if got := UnscannedFiles(added); len(got) != 1 || got[0] != "svc_comment_review/app/x.py" {
+		t.Fatalf("UnscannedFiles = %v, want only the file with no site", got)
+	}
+}

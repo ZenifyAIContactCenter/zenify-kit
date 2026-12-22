@@ -15,6 +15,11 @@ import (
 // error becomes a printed note, never a process failure — this command must
 // never be the reason a flow stops.
 func runAnalyze(specPath, planPath string, asJSON bool, readFile func(string) ([]byte, error), stdout, stderr io.Writer) error {
+	return runAnalyzeRepo(specPath, planPath, "", asJSON, readFile, stdout, stderr)
+}
+
+// runAnalyzeRepo also resolves repo skills: from repoDir, else inferred from the plan/spec path.
+func runAnalyzeRepo(specPath, planPath, repoDir string, asJSON bool, readFile func(string) ([]byte, error), stdout, stderr io.Writer) error {
 	read := func(p string) string {
 		if p == "" {
 			return ""
@@ -32,7 +37,16 @@ func runAnalyze(specPath, planPath string, asJSON bool, readFile func(string) ([
 		fmt.Fprintln(stderr, "analyze: không phân tích được: không đọc được spec lẫn plan (fail-open)") //znf:allow-lang
 		return nil
 	}
-	res := analyze.Analyze(specText, planText)
+	if repoDir == "" {
+		if repoDir = analyze.RepoDirFromPath(planPath); repoDir == "" {
+			repoDir = analyze.RepoDirFromPath(specPath)
+		}
+	}
+	var repoSkills []string
+	if repoDir != "" {
+		repoSkills = analyze.RepoSkills(repoDir)
+	}
+	res := analyze.AnalyzeWith(specText, planText, repoSkills)
 
 	if asJSON {
 		b, err := json.Marshal(res)
@@ -75,18 +89,19 @@ func runAnalyze(specPath, planPath string, asJSON bool, readFile func(string) ([
 }
 
 func newAnalyzeCmd() *cobra.Command {
-	var specPath, planPath string
+	var specPath, planPath, repoDir string
 	var asJSON bool
 	c := &cobra.Command{
 		Use:   "analyze",
 		Short: "Phân tích cơ học cặp spec+plan (coverage, marker, cấu trúc Brief) — advisory, fail-open", //znf:allow-lang
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runAnalyze(specPath, planPath, asJSON, os.ReadFile, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			return runAnalyzeRepo(specPath, planPath, repoDir, asJSON, os.ReadFile, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
 	c.Flags().StringVar(&specPath, "spec", "", "path to the spec markdown file")
 	c.Flags().StringVar(&planPath, "plan", "", "path to the plan markdown file")
+	c.Flags().StringVar(&repoDir, "repo", "", "target repo dir whose .claude/skills routed in its CLAUDE.md table count as known skills (default: inferred from docs/plans/<repo>/)")
 	c.Flags().BoolVar(&asJSON, "json", false, "emit the machine-readable Result JSON")
 	return c
 }

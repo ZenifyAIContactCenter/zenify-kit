@@ -12,7 +12,9 @@ Two **independent** dials. Do not collapse them — a one-line mechanical change
 first                       fetch the declared base before you ground or design
                             (baseRef in the project's worktree config; fetch, never pull — the
                              main checkout is usually on someone else's branch, so reading it
-                             reads THAT branch. `git show <base>:<path>` when it matters)
+                             reads THAT branch. `git show <base>:<path>` when it matters — but first Read
+                             <repo>/CLAUDE.md with the Read tool: git show never loads the repo's
+                             CLAUDE.md, path rules or repo skills; follow its routing table)
 then                        worktree BEFORE the first edit, and not before you start looking
                             (rule #8; no conditions. Spec/plan stay in the main checkout)
                             one per TASK: already in one? cd there, don't create a new one

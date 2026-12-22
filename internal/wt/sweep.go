@@ -33,12 +33,13 @@ type SweepItem struct {
 
 // sweepPlan decides, per worktree in the repo, whether it is safe to tear down.
 // A worktree is removable only if it was created by wt (has wt.slug), is on a
-// real branch (not detached), that branch has a merge trace in base, and its
-// tree is clean. Everything else is kept, with the reason recorded. It also
+// real branch (not detached), that branch has a merge trace in base, its tree
+// is clean, and it is not a commit-less branch younger than freshWindow (a tip
+// equal to base reads as "merged", so a task just opened looks finished). Everything else is kept, with the reason recorded. It also
 // classifies stale state.json entries (dir gone, git no longer lists the path)
 // via st — st == nil is treated as empty. Pure: reads git only through r, no
 // side effects — this is the unit-tested core of sweep.
-func sweepPlan(r gitx.Runner, repoRoot, base, worktreeDir string, st *StateFile) ([]SweepItem, error) {
+func sweepPlan(r gitx.Runner, repoRoot, base, worktreeDir string, st *StateFile, now int64) ([]SweepItem, error) {
 	out, err := r.Run(repoRoot, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
@@ -85,6 +86,11 @@ func sweepPlan(r gitx.Runner, repoRoot, base, worktreeDir string, st *StateFile)
 			items = append(items, it)
 			return
 		}
+		if freshCommitless(r, repoRoot, curPath, branch, now) {
+			it.Reason = "no commits yet, created under " + freshWindow.String() + " ago (in progress)"
+			items = append(items, it)
+			return
+		}
 		it.Remove = true
 		it.Reason = "merged, clean"
 		items = append(items, it)
@@ -124,10 +130,66 @@ func sweepPlan(r gitx.Runner, repoRoot, base, worktreeDir string, st *StateFile)
 }
 
 // cfgStatusDirty reports whether the worktree at worktreePath has uncommitted
-// changes (git status --porcelain non-empty).
+// changes or untracked files (git status --porcelain non-empty). A status that
+// fails (e.g. another git process holds index.lock) counts as dirty: sweep
+// deletes, so an unknown state is never read as clean.
 func cfgStatusDirty(r gitx.Runner, worktreePath string) bool {
-	out, _ := r.Run(worktreePath, "status", "--porcelain")
+	out, err := r.Run(worktreePath, "status", "--porcelain")
+	if err != nil {
+		return true
+	}
 	return strings.TrimSpace(string(out)) != ""
+}
+
+// freshWindow is how long a branch with no commit of its own is presumed to be
+// a task in progress rather than a finished one.
+const freshWindow = 24 * time.Hour
+
+// freshCommitless reports whether branch was created less than freshWindow
+// before now and has no work of its own: no reflog entry records a commit,
+// cherry-pick, rebase, revert or am. Other entries (a fast-forward onto a
+// newer base) leave the branch equal to base, so it is still commit-less. The
+// creation time is the timestamp of the oldest reflog entry (%gd with
+// --date=unix), not the commit date (%ct), which is the age of the base. An
+// empty reflog is dated by the worktree's .git file instead; a failing git
+// call, an unreadable entry or an undatable worktree counts as fresh, so an
+// unknown age keeps the worktree.
+func freshCommitless(r gitx.Runner, repoRoot, worktreePath, branch string, now int64) bool {
+	out, err := r.Run(repoRoot, "reflog", "show", "--date=unix", "--format=%gd%x09%gs", branch)
+	if err != nil {
+		return true
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) == 1 && lines[0] == "" {
+		// No reflog (core.logAllRefUpdates=false, or expired): the worktree's own
+		// .git file, written once by `git worktree add`, dates its creation.
+		fi, err := os.Stat(filepath.Join(worktreePath, ".git"))
+		if err != nil {
+			return true
+		}
+		return now-fi.ModTime().Unix() < int64(freshWindow/time.Second)
+	}
+	oldest, _, _ := strings.Cut(lines[len(lines)-1], "\t")
+	i := strings.LastIndex(oldest, "@{")
+	if i < 0 || !strings.HasSuffix(oldest, "}") {
+		return true
+	}
+	created, err := strconv.ParseInt(oldest[i+2:len(oldest)-1], 10, 64)
+	if err != nil {
+		return true
+	}
+	if now-created >= int64(freshWindow/time.Second) {
+		return false
+	}
+	for _, l := range lines {
+		_, subject, _ := strings.Cut(l, "\t")
+		for _, p := range []string{"commit", "cherry-pick", "rebase", "revert", "am"} {
+			if strings.HasPrefix(subject, p) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // SweepOptions drives RunSweep. Stdout carries the per-task report (sweep is a
@@ -174,7 +236,7 @@ func RunSweep(o SweepOptions) error {
 	if err != nil {
 		return err
 	}
-	items, err := sweepPlan(r, o.RepoRoot, cfg.BaseRef, cfg.WorktreeDir, st)
+	items, err := sweepPlan(r, o.RepoRoot, cfg.BaseRef, cfg.WorktreeDir, st, o.Now)
 	if err != nil {
 		return err
 	}

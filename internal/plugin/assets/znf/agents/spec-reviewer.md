@@ -52,7 +52,8 @@ Fix: <one sentence>
 
 `Bash` is for reading only: `git show <ref>:<path>`, `git grep`, `git log`, `rg`. When the main
 checkout may be behind the base the spec targets, read `git show origin/<base>:<path>` rather
-than the working tree. Never run a command that writes, installs, migrates, or mutates state.
+than the working tree. Before your first `git show`/`git grep` into repo X, Read `repos/X/CLAUDE.md`
+with the Read tool (it loads X's path rules and registers its repo skills), then follow its routing table. Never run a command that writes, installs, migrates, or mutates state.
 `Write` only to the report path the brief names. Nothing else.
 
 ## Reply

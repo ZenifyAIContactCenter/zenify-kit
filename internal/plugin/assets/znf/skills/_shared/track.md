@@ -33,13 +33,14 @@ Read this when the session digest says `features: track on`. Every command below
 - Step 1: `zenify track start --kind hotfix --repo <repo> --est <S|M|L>`; when handed a `track id:` from `/fix`, keep that id and run only `zenify track est <id> <S|M|L>` — no second `start`.
 - Hotfix step 3 borrows `/fix` steps 0-2: do not run the fix section's `start` or `est` there. The hotfix id (started at step 1 with its est, or kept from `/fix`) is the only id.
 - `znf:ship` called from hotfix records `track ship` but never calls `end`.
-- Code-fix path, step 10: `zenify track fix <id> --round <n> --path narrow|wide --regression test|no-seam|-`, then after the push close the id: when a PR was opened (by you or by `znf:ship`), end with `--pr <url>` (`zenify track end <id> --pr <url> [--pr <url>…] --rounds <n>`); use `--branch` only when a person opens the PR (`zenify track end <id> --branch <hotfix branch> --rounds <n>`). A multi-repo hotfix passes one `--branch` (wt gives every repo the same branch name).
+- Code-fix path, step 10: `zenify track fix <id> --round <n> --path narrow|wide --regression test|no-seam|-`, then after the push close the id: when a PR was opened (by you or by `znf:ship`), end with `--pr <url>`, plus `--no-ship` when `znf:ship` did not run (`zenify track end <id> --pr <url> [--pr <url>…] --rounds <n>`); use `--branch` only when a person opens the PR (`zenify track end <id> --branch <hotfix branch> --rounds <n>`). A multi-repo hotfix passes one `--branch` (wt gives every repo the same branch name).
 - Revert/disable path (step 4 "Decide the response": revert or disable → skip to step 10): no `track fix`; close with `zenify track end <id> --rollback --rounds 0`.
 - The hotfix id is closed only at step 10 (or on the rollback path).
 
 ## ship
 
 - At the end of each run (shipped or stopped): `zenify track ship <id> --outcome shipped|blocked [--blocked-step lint|build|contract|behaviour|review] --findings C,H,M,L|- --rounds <n>`.
+- Record `track ship` before `track end --pr`: an id with no ship row is refused and stays open. A PR that deliberately skipped `znf:ship` ends with `--no-ship`.
 - `--blocked-step` is the first ❌ board line: `lint`, `build`, `contract gate` → `contract`, `behaviour`, `review`. A ship blocked by `zenify ui-verify check` is `--blocked-step behaviour`. Omit it when shipped.
 - `--findings` = CRITICAL,HIGH,MEDIUM,LOW counts from Step 5 review (`-` when review did not run); `--rounds` = fix-loop rounds taken.
 - After `gh pr create` for every repo, or after `gh stack submit` in a stacked ship (every layer's PR as a `--pr`) (not when called from hotfix): `zenify track end <id> --pr <url> [--pr <url>…] [--ledger <SDD progress.md if one exists>] --rounds <n>`.

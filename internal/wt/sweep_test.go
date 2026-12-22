@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 type swStub struct {
@@ -46,11 +48,12 @@ func TestSweepPlan_Classifies(t *testing.T) {
 		out: map[string]string{
 			root + "|worktree list --porcelain": list,
 
-			"/repo/.worktrees/done|config --get wt.slug":              "done",
-			"/repo/.worktrees/done|symbolic-ref --quiet --short HEAD": "namph/feat/done",
-			"/repo/.worktrees/done|config --get wt.port":              "3207",
-			"/repo/.worktrees/done|status --porcelain":                "",
-			root + "|diff origin/main..namph/feat/done":               "", // empty → merged
+			"/repo/.worktrees/done|config --get wt.slug":                          "done",
+			"/repo/.worktrees/done|symbolic-ref --quiet --short HEAD":             "namph/feat/done",
+			"/repo/.worktrees/done|config --get wt.port":                          "3207",
+			"/repo/.worktrees/done|status --porcelain":                            "",
+			root + "|diff origin/main..namph/feat/done":                           "", // empty → merged
+			root + "|reflog show --date=unix --format=%gd%x09%gs namph/feat/done": "namph/feat/done@{1}\tcommit: x\n",
 
 			"/repo/.worktrees/wip|config --get wt.slug":              "wip",
 			"/repo/.worktrees/wip|symbolic-ref --quiet --short HEAD": "namph/feat/wip",
@@ -72,7 +75,7 @@ func TestSweepPlan_Classifies(t *testing.T) {
 			root + "|merge-base --is-ancestor namph/feat/dirty origin/main": errors.New("x"),
 		},
 	}
-	items, err := sweepPlan(s, root, "origin/main", wd, nil)
+	items, err := sweepPlan(s, root, "origin/main", wd, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +112,7 @@ func TestSweepPlan_DetachedKept(t *testing.T) {
 		"/repo/.worktrees/det|config --get wt.slug":              "det",
 		"/repo/.worktrees/det|symbolic-ref --quiet --short HEAD": "", // detached
 	}}
-	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", nil)
+	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", nil, 0)
 	if len(items) != 1 || items[0].Remove || !strings.Contains(items[0].Reason, "detached") {
 		t.Fatalf("detached must be kept: %+v", items)
 	}
@@ -120,23 +123,24 @@ func TestRunSweep_DryRunCountsAndRemovesNothing(t *testing.T) {
 	list := "worktree /repo\n\n" + swList("/repo/.worktrees/done", "/repo/.worktrees/wip")
 	s := swStub{
 		out: map[string]string{
-			root + "|worktree list --porcelain":                       list,
-			"/repo/.worktrees/done|config --get wt.slug":              "done",
-			"/repo/.worktrees/done|symbolic-ref --quiet --short HEAD": "namph/feat/done",
-			"/repo/.worktrees/done|config --get wt.port":              "3207",
-			"/repo/.worktrees/done|status --porcelain":                "",
-			root + "|diff origin/main..namph/feat/done":               "",
-			"/repo/.worktrees/wip|config --get wt.slug":               "wip",
-			"/repo/.worktrees/wip|symbolic-ref --quiet --short HEAD":  "namph/feat/wip",
-			"/repo/.worktrees/wip|config --get wt.port":               "3208",
-			root + "|diff origin/main..namph/feat/wip":                "d",
+			root + "|worktree list --porcelain":                                   list,
+			"/repo/.worktrees/done|config --get wt.slug":                          "done",
+			"/repo/.worktrees/done|symbolic-ref --quiet --short HEAD":             "namph/feat/done",
+			"/repo/.worktrees/done|config --get wt.port":                          "3207",
+			"/repo/.worktrees/done|status --porcelain":                            "",
+			root + "|diff origin/main..namph/feat/done":                           "",
+			root + "|reflog show --date=unix --format=%gd%x09%gs namph/feat/done": "namph/feat/done@{1}\tcommit: x\n",
+			"/repo/.worktrees/wip|config --get wt.slug":                           "wip",
+			"/repo/.worktrees/wip|symbolic-ref --quiet --short HEAD":              "namph/feat/wip",
+			"/repo/.worktrees/wip|config --get wt.port":                           "3208",
+			root + "|diff origin/main..namph/feat/wip":                            "d",
 		},
 		err: map[string]error{
 			root + "|merge-base --is-ancestor namph/feat/done origin/main": errors.New("x"),
 			root + "|merge-base --is-ancestor namph/feat/wip origin/main":  errors.New("x"),
 		},
 	}
-	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", nil)
+	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", nil, 0)
 	removable := 0
 	for _, it := range items {
 		if it.Remove {
@@ -177,7 +181,7 @@ func TestSweepPlan_StaleStateEntries(t *testing.T) {
 		{Slug: "gone-merged", Branch: "namph/feat/gone-merged", Path: filepath.Join(root, ".worktrees", "gone-merged"), Ports: []int{3202}},
 		{Slug: "gone-open", Branch: "namph/feat/gone-open", Path: filepath.Join(root, ".worktrees", "gone-open"), Ports: []int{3203}},
 	}}
-	items, err := sweepPlan(s, root, "origin/main", wd, st)
+	items, err := sweepPlan(s, root, "origin/main", wd, st, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +217,7 @@ func TestSweepPlan_GoneDirStillInGitIsNotStale(t *testing.T) {
 		gone + "|symbolic-ref --quiet --short HEAD": "",
 	}}
 	st := &StateFile{Worktrees: []Worktree{{Slug: "gone", Branch: "b", Path: gone, Ports: []int{3204}}}}
-	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", st)
+	items, _ := sweepPlan(s, root, "origin/main", ".worktrees/", st, 0)
 	for _, it := range items {
 		if it.Stale {
 			t.Fatalf("entry still registered in git must not be classified stale: %+v", it)
@@ -337,5 +341,108 @@ func TestRunSweep_StaleMergedOrphanDirIsDeleted(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "wt: swept 1, left 0") {
 		t.Fatalf("summary line missing: %q", out.String())
+	}
+}
+
+// commitless builds a one-worktree stub whose branch tip is an ancestor of base
+// (what a task just opened looks like: "merged"), with the given status and
+// reflog output.
+func commitless(root, status, reflog string, statusErr error) swStub {
+	wt, br := root+"/.worktrees/t", "namph/fix/t"
+	s := swStub{
+		out: map[string]string{
+			root + "|worktree list --porcelain":                         swList(wt),
+			wt + "|config --get wt.slug":                                "t",
+			wt + "|symbolic-ref --quiet --short HEAD":                   br,
+			wt + "|config --get wt.port":                                "3000",
+			wt + "|status --porcelain":                                  status,
+			root + "|reflog show --date=unix --format=%gd%x09%gs " + br: reflog,
+		},
+		err: map[string]error{},
+	}
+	if statusErr != nil {
+		s.err[wt+"|status --porcelain"] = statusErr
+	}
+	return s
+}
+
+func planOne(t *testing.T, root string, s swStub, now int64) SweepItem {
+	t.Helper()
+	items, err := sweepPlan(s, root, "origin/main", ".worktrees/", nil, now)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("want 1 item, got %+v err %v", items, err)
+	}
+	return items[0]
+}
+
+// rl builds `git reflog show --date=unix --format=%gd%x09%gs` output, newest
+// entry first: pairs of (unix time, subject).
+func rl(entries ...any) string {
+	var b strings.Builder
+	for i := 0; i < len(entries); i += 2 {
+		b.WriteString("namph/fix/t@{" + strconv.FormatInt(entries[i].(int64), 10) + "}\t" + entries[i+1].(string) + "\n")
+	}
+	return b.String()
+}
+
+func TestSweepPlan_InProgressWorktreeIsKept(t *testing.T) {
+	const now = int64(1_800_000_000)
+	hour := int64(3600)
+	created := "branch: Created from origin/main"
+	for _, c := range []struct {
+		name      string
+		status    string
+		statusErr error
+		reflog    string
+		remove    bool
+	}{
+		{"merged with commits and clean is swept", "", nil, rl(now-hour, "commit: x", now-3*24*hour, created), true},
+		{"commit-less but dirty is kept", " M x.go", nil, rl(now-hour, created), false},
+		{"commit-less with untracked file is kept", "?? new.go", nil, rl(now-100*hour, created), false},
+		{"commit-less status failure is kept", "", errors.New("index.lock"), rl(now-100*hour, created), false},
+		{"commit-less clean and fresh is kept", "", nil, rl(now-hour, created), false},
+		{"commit-less clean and old is swept", "", nil, rl(now-25*hour, created), true},
+		{"fast-forwarded onto a newer base is still commit-less", "", nil, rl(now-hour, "merge origin/main: Fast-forward", now-2*hour, created), false},
+		{"commit just made then merged is swept even if just created", "", nil, rl(now-hour, "commit: x", now-2*hour, created), true},
+		{"no reflog and an undatable worktree is kept", "", nil, "", false},
+		{"unreadable reflog is kept", "", nil, "garbage\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			it := planOne(t, "/repo", commitless("/repo", c.status, c.reflog, c.statusErr), now)
+			if it.Remove != c.remove {
+				t.Fatalf("Remove = %v, want %v (%s)", it.Remove, c.remove, it.Reason)
+			}
+		})
+	}
+}
+
+// With no reflog (core.logAllRefUpdates=false, or expired) the worktree's .git
+// file dates its creation.
+func TestSweepPlan_NoReflogUsesWorktreeCreationTime(t *testing.T) {
+	now := time.Now().Unix()
+	for _, c := range []struct {
+		name   string
+		age    time.Duration
+		remove bool
+	}{{"fresh", time.Hour, false}, {"old", 30 * time.Hour, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			wtDir := filepath.Join(root, ".worktrees", "t")
+			if err := os.MkdirAll(wtDir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			gitFile := filepath.Join(wtDir, ".git")
+			if err := os.WriteFile(gitFile, []byte("gitdir: x\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			mt := time.Unix(now, 0).Add(-c.age)
+			if err := os.Chtimes(gitFile, mt, mt); err != nil {
+				t.Fatal(err)
+			}
+			it := planOne(t, root, commitless(root, "", "", nil), now)
+			if it.Remove != c.remove {
+				t.Fatalf("Remove = %v, want %v (%s)", it.Remove, c.remove, it.Reason)
+			}
+		})
 	}
 }

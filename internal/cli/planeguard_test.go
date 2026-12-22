@@ -230,3 +230,30 @@ func TestDispatchHook_PlaneGuardOutsideWorkspace(t *testing.T) {
 		t.Fatalf("plane-guard must run outside a workspace: %q", buf.String())
 	}
 }
+
+// Write mode lets a user who opted in through their own env skip the prompt on
+// Plane writes; setting state stays denied and unreadable input still asks.
+func TestRunPlaneGuard_WriteMode(t *testing.T) {
+	for _, env := range []string{"write", " WRITE "} {
+		t.Setenv("ZENIFY_PLANE_GUARD", env)
+		cases := []struct{ in, want string }{
+			{`{"tool_name":"mcp__zenify-plane__workitem","tool_input":{"action":"create","name":"x"}}`, "allow"},
+			{`{"tool_name":"mcp__zenify-plane__workitem_link","tool_input":{"action":"create"}}`, "allow"},
+			{`{"tool_name":"mcp__zenify-plane__workitem","tool_input":{"action":"update","state":"s1"}}`, "deny"},
+			{`{"tool_name":"mcp__zenify-plane__workitem","tool_input":"bad"}`, "ask"},
+		}
+		for _, c := range cases {
+			var out bytes.Buffer
+			if code := runPlaneGuard(strings.NewReader(c.in), &out); code != 0 {
+				t.Fatalf("%s %q: exit = %d", env, c.in, code)
+			}
+			var got planeGuardOut
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatalf("%s %q: stdout not JSON: %q", env, c.in, out.String())
+			}
+			if got.HookSpecificOutput.PermissionDecision != c.want {
+				t.Fatalf("%s %q: decision = %+v, want %s", env, c.in, got.HookSpecificOutput, c.want)
+			}
+		}
+	}
+}

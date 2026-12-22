@@ -50,6 +50,20 @@ func TestRenderSet_PathTable(t *testing.T) {
 		{"src/pages/list.spec.tsx", false},
 		{"src/components/__tests__/Button.jsx", false},
 		{"src/components/testing/Grid.tsx", true},
+		// Python repos (lumi-agent): a directory NAME ending in view/page/component is not a UI dir.
+		{"svc_comment_review/app/x.py", false},
+		{"svc_comment_review/app/models.py", false},
+		{"app/docs_pages/index.html", false},
+		{"docs/v4-comment-review/plan.md", false},
+		{"app/services/pages/export.py", false},
+		{"app/views/render.py", false},
+		{"src/review/index.ts", false},
+		// Front-end files under an anchored UI directory still render.
+		{"frontend/src/views/Home.vue", true},
+		{"src/views/home.html", true},
+		{"admin/pages/index.js", true},
+		{"app/views/page.jinja2", true},
+		{"app/templates/views/page.j2", true},
 	}
 	var diffNames []string
 	for _, c := range cases {

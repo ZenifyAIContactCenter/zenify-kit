@@ -271,3 +271,78 @@ func TestGate_PythonRuffConfiguredButMissing(t *testing.T) {
 		t.Errorf("want LOW skip lint (ruff unavailable), got %v", res.Findings)
 	}
 }
+
+// `model.fit(` / `pipeline.fit(` is sklearn, not a jasmine focused test; a bare `fit(` still is.
+func TestGate_FitFocusOnlyForBareCall(t *testing.T) {
+	dir, base := gitInit(t)
+	writeFile(t, dir, "train.py", "pipeline.fit(X, y)\nclf = make()\nclf.fit(X, y)\n")
+	gitCommitAll(t, dir)
+	if f := findingByTitle(runGate(t, dir, base, "STATIC_OK=1").Findings, "focused test"); f != nil {
+		t.Errorf("model.fit( must not be a focused test: %v", f)
+	}
+	writeFile(t, dir, "est.py", "class E:\n    def fit(self, X, y):\n        return self\n")
+	gitCommitAll(t, dir)
+	if f := findingByTitle(runGate(t, dir, base, "STATIC_OK=1").Findings, "focused test"); f != nil {
+		t.Errorf("def fit( must not be a focused test: %v", f)
+	}
+	writeFile(t, dir, "a.spec.js", "fit('only me', () => {});\n")
+	gitCommitAll(t, dir)
+	if f := findingByTitle(runGate(t, dir, base, "STATIC_OK=1").Findings, "focused test"); f == nil {
+		t.Error("bare fit( must still be a focused test")
+	}
+}
+
+// ship passes STATIC_OK=1 and a Python repo has no pm lint/build: the Python layer must still run.
+func TestGate_PythonLayerRunsUnderStaticOK(t *testing.T) {
+	pyAvailable(t)
+	dir, base := gitInit(t)
+	writeFile(t, dir, "requirements.txt", "fastapi\n")
+	writeFile(t, dir, "bad.py", "def f(:\n    return 1\n")
+	gitCommitAll(t, dir)
+	res := runGate(t, dir, base, "STATIC_OK=1")
+	if res.Verdict != "block" || findingByTitle(res.Findings, "syntax error") == nil {
+		t.Errorf("STATIC_OK=1 must not skip compileall on Python: %+v", res)
+	}
+}
+
+// An untracked new .py file (uncommitted worktree) is compiled too.
+func TestGate_PythonUntrackedFileIsCompiled(t *testing.T) {
+	pyAvailable(t)
+	dir, base := gitInit(t)
+	writeFile(t, dir, "requirements.txt", "fastapi\n")
+	gitCommitAll(t, dir)
+	writeFile(t, dir, "new_bad.py", "def f(:\n")
+	res := runGate(t, dir, base, "STATIC_OK=1")
+	if res.Verdict != "block" {
+		t.Errorf("untracked broken .py must block: %+v", res)
+	}
+}
+
+// A repo with both package.json and pyproject: the Node chain no longer hides the Python layer.
+func TestGate_PythonLayerIndependentOfNodeChain(t *testing.T) {
+	pyAvailable(t)
+	dir, base := gitInit(t)
+	writeFile(t, dir, "package.json", "{}\n")
+	writeFile(t, dir, "pyproject.toml", "[project]\nname = \"t\"\n")
+	writeFile(t, dir, "bad.py", "def f(:\n")
+	gitCommitAll(t, dir)
+	if res := runGate(t, dir, base, "STATIC_OK=1"); res.Verdict != "block" {
+		t.Errorf("verdict=%q, want block", res.Verdict)
+	}
+}
+
+// A renamed .py file that also gained a syntax error must still be compiled (--diff-filter keeps R).
+func TestGate_PythonRenamedFileIsCompiled(t *testing.T) {
+	pyAvailable(t)
+	dir, _ := gitInit(t)
+	writeFile(t, dir, "requirements.txt", "fastapi\n")
+	writeFile(t, dir, "old_name.py", "import os\n\n\ndef keep():\n    return os.getcwd()\n\n\ndef keep2():\n    return 2\n")
+	gitCommitAll(t, dir)
+	base := strings.TrimSpace(gitOut(t, dir, "rev-parse", "HEAD"))
+	gitOut(t, dir, "mv", "old_name.py", "new name.py")
+	writeFile(t, dir, "new name.py", "import os\n\n\ndef keep():\n    return os.getcwd()\n\n\ndef keep2():\n    return 2\n\ndef broken(:\n")
+	gitCommitAll(t, dir)
+	if res := runGate(t, dir, base, "STATIC_OK=1"); res.Verdict != "block" {
+		t.Errorf("renamed .py with a syntax error must block: %+v", res)
+	}
+}

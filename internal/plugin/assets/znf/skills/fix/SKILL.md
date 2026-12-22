@@ -6,7 +6,7 @@ allowed-tools: Read Grep Glob Bash Agent WebFetch Write
 ---
 
 **Rigid on diagnosis-first.** Never guess the fix before seeing the real error. Tool names:
-`znf:_shared/harness-tools` (harness mapping table).
+`znf:_shared/harness-tools`.
 
 ## How much diagnosis
 
@@ -21,7 +21,7 @@ parallel hypotheses) — criteria in `references/why-diagnosis-first.md`. State 
 
 **Input:** no argument (latest `*.log` + `pm test`), a description, or a GitHub Actions URL
 (`gh run view --log-failed`) — `references/feedback-loop.md` § Inputs.
-A `ZEN-<a>`/`OPS-<a>` key → read the item first (`_shared/plane-key.md`).
+A Plane key → read the item first; none → `plane auto` after Step 2 (`_shared/plane-key.md`).
 
 **Prod/staging symptom (any input):** pull evidence in order: Loki, Tempo,
 `zenify db-read`/`redis-read`, PostHog — recipes: `references/feedback-loop.md`.
@@ -107,7 +107,7 @@ leaves a line.
 
 ## Step 6: Verify the fix
 
-Re-run whatever was failing with the project's verify command (not assumed `npm`); confirm it
+Re-run what failed: run col. 2 of each `zenify wt checks --all` line (exit 3: verify command, not `npm`); confirm it
 passes and run related tests. Re-run the Step 0 command on the original (unshrunk) scenario: green. Remove every `[DEBUG-xxxx]` log — `rg '\[DEBUG-'` on changed files and
 `git diff <base> | rg '\[DEBUG-'` both return nothing.
 

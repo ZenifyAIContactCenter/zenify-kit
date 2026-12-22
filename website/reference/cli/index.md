@@ -33,6 +33,17 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 
 | Lệnh | Mô tả |
 |---|---|
+| [zenify agent](./zenify_agent) | Nhóm lệnh đăng ký máy dev làm seat cá nhân để zenie giao job bug về máy này. |
+| [zenify agent guard](./zenify_agent_guard) | Hook PreToolUse của phiên job: chặn ghi file ngoài worktree, thư mục git chung, out và await của run. |
+| [zenify agent install](./zenify_agent_install) | Cài daemon thành service của user (systemd trên Linux, launchd trên macOS) và chạy ngay. |
+| [zenify agent pause](./zenify_agent_pause) | Tạm dừng nhận job cho máy này mà không gỡ đăng ký. |
+| [zenify agent register](./zenify_agent_register) | Đăng ký máy này làm seat cá nhân (tối đa 3 máy mỗi login GitHub). |
+| [zenify agent report](./zenify_agent_report) | Hook Stop của phiên seat cá nhân: ghi $ZNF_OUT/report.json theo hợp đồng result.json của zenie. |
+| [zenify agent resume](./zenify_agent_resume) | Nhận job trở lại sau `zenify agent pause`. |
+| [zenify agent serve](./zenify_agent_serve) | Chạy daemon của seat: long-poll zenie lấy job, mở phiên Claude Code trong worktree riêng và báo kết quả về. |
+| [zenify agent status](./zenify_agent_status) | Xem seat, trạng thái poll và job đang chạy của máy này. |
+| [zenify agent stop](./zenify_agent_stop) | Dừng và gỡ service của daemon; các phiên tmux đang chạy được giữ nguyên. |
+| [zenify agent unregister](./zenify_agent_unregister) | Gỡ seat của máy này; job đang chờ hoặc đang chạy của máy quay về đường thường. |
 | [zenify analyze](./zenify_analyze) | Kiểm tra cơ học một cặp spec và plan trước khi code: coverage FR, marker còn sót, cấu trúc Brief. |
 | [zenify await](./zenify_await) | Dừng một lượt chạy không người ở cổng cần người duyệt, ghi bản ghi await rồi thoát mã 8. |
 | [zenify await show](./zenify_await_show) | In lại bản ghi await theo id. |
@@ -69,6 +80,7 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify figma record](./zenify_figma_record) | Ghi một part Figma agent vừa lấy vào cache của node. |
 | [zenify figma status](./zenify_figma_status) | Báo cache Figma của từng link: miss, partial hoặc hit. |
 | [zenify gate](./zenify_gate) | Nhóm lệnh hỗ trợ contract gate, bước quét cross-repo khi bạn chạm tài nguyên chung. |
+| [zenify gate contracts](./zenify_gate_contracts) | Tra registry hợp đồng của repo khai gate.contracts để biết caller/consumer nào ở repo khác bị ảnh hưởng. |
 | [zenify gate participants](./zenify_gate_participants) | Liệt kê các repo tham gia contract gate cùng cách mỗi repo truy cập DB chung. |
 | [zenify guard](./zenify_guard) | Nhóm lệnh cho git-guard, hook chặn commit, push và merge vào branch deploy. |
 | [zenify guard install](./zenify_guard_install) | Gắn hook git-guard vào .claude/settings.local.json của workspace để chặn thao tác git vào branch deploy. |
@@ -78,14 +90,25 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify infra config](./zenify_infra_config) | Xem hoặc đặt domain và số env tối đa của devbox k3s cục bộ. |
 | [zenify infra deploy](./zenify_infra_deploy) | Deploy worktree hiện tại lên một env riêng `env-<slug>` trên devbox k3s cục bộ, build image từ code trong worktree. |
 | [zenify infra down](./zenify_infra_down) | Gỡ các env và platform khỏi devbox k3s cục bộ; `--purge` gỡ luôn k3s, CA và DNS. |
+| [zenify infra env](./zenify_infra_env) | Đặt, xoá và liệt kê biến `.env` của một repo trong OpenBao của env (`env/<slug>/<repo>`). |
+| [zenify infra env ls](./zenify_infra_env_ls) | Liệt kê key trong KV OpenBao `env/<slug>/<repo>`; giá trị ẩn là `***` trừ khi có `--reveal`. |
+| [zenify infra env set](./zenify_infra_env_set) | Ghi một hoặc nhiều `KEY=VALUE` vào KV OpenBao `env/<slug>/<repo>` rồi restart các Deployment của repo trong env. |
+| [zenify infra env unset](./zenify_infra_env_unset) | Xoá key khỏi KV OpenBao `env/<slug>/<repo>` rồi restart các Deployment của repo trong env. |
 | [zenify infra logs](./zenify_infra_logs) | Xem log của một svc trong env (mặc định env của worktree hiện tại, ngoài worktree là `base`). |
 | [zenify infra ls](./zenify_infra_ls) | Liệt kê các env trên devbox k3s cục bộ kèm profile, trạng thái sync/health, URL web và env mồ côi. |
-| [zenify infra rm](./zenify_infra_rm) | Xoá một env (Application, namespace và volume); `--orphans` xoá mọi env không còn worktree. Mặc định chỉ preview. |
+| [zenify infra rm](./zenify_infra_rm) | Xoá một env (Application, namespace, volume và secret OpenBao); `--orphans` xoá mọi env không còn worktree. Mặc định chỉ preview. |
 | [zenify infra show](./zenify_infra_show) | In thông tin để dùng env trên devbox k3s cục bộ: domain, file CA, URL, repo, image tag của từng app, tài khoản seed và cách vào cluster. |
 | [zenify infra status](./zenify_infra_status) | In trạng thái devbox k3s cục bộ: k3s, ArgoCD, platform, các env, DNS và CA. |
 | [zenify infra target](./zenify_infra_target) | Quyết định agent verify trên env local của devbox hay trên dev server ở host, theo feature `infra`, `state.json` và sức khoẻ platform. |
 | [zenify infra up](./zenify_infra_up) | Cài hoặc tiếp tục cài devbox k3s cục bộ tới env `base` chạy được, chạy lại an toàn. |
 | [zenify migrate](./zenify_migrate) | Gom các repo đang nằm rải ở gốc workspace vào một thư mục con theo layout chuẩn của team. |
+| [zenify module](./zenify_module) | Nhóm lệnh làm việc với một module trong `.github/modules.json`. |
+| [zenify module add](./zenify_module_add) | Đăng ký một module có sẵn vào `.github/modules.json`, tạo manifest nếu repo chưa có. |
+| [zenify module new](./zenify_module_new) | Tạo module strict mới: config sinh từ profile, AGENTS.md, một test thật, lockfile và dòng đăng ký trong .github/modules.json. |
+| [zenify modules](./zenify_modules) | Nhóm lệnh kiểm tra module của một repo theo `.github/modules.json`: mọi file code thuộc đúng một module, mỗi module có profile của kit. |
+| [zenify modules check](./zenify_modules_check) | Kiểm tra mọi file code của repo thuộc đúng một module, và mỗi module đủ điều kiện: profile, lockfile, AGENTS.md, ngoại lệ còn hạn, config sinh ra không bị sửa tay. |
+| [zenify modules plan](./zenify_modules_plan) | Liệt kê module bị chạm so với một base ref, kèm lệnh đã resolve, tool cần cài và version; `--json` là định dạng CI đọc. |
+| [zenify modules render](./zenify_modules_render) | Sinh lại file config của từng module từ profile và exceptions trong manifest. |
 | [zenify npm](./zenify_npm) | Nhóm lệnh cấu hình npm cho package private trên GitHub Packages. |
 | [zenify npm login](./zenify_npm_login) | Đặt NPM_TOKEN từ gh vào shell profile và cấp scope read:packages để npm install được package private. |
 | [zenify obs](./zenify_obs) | Tóm tắt sức khỏe một route hoặc một trace qua broker, đã che PII và giới hạn kích thước. |
@@ -94,7 +117,9 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify observe statusline](./zenify_observe_statusline) | Vẽ một dòng statusline cho Claude Code với model, ngữ cảnh, số dispatch, tool output và chi phí. |
 | [zenify observe statusline install](./zenify_observe_statusline_install) | Ghi key `statusLine` trỏ tới `zenify observe statusline` vào `~/.claude/settings.json`. |
 | [zenify plane](./zenify_plane) | Nhóm lệnh làm việc với Plane bằng PAT của chính dev. |
+| [zenify plane auto](./zenify_plane_auto) | Tự tạo việc Plane ở project repo khai báo và in key; lỗi thì bỏ qua, thoát 0. |
 | [zenify plane create](./zenify_plane_create) | Tạo work item Plane giao cho chính bạn và in key kèm URL. |
+| [zenify plane declared](./zenify_plane_declared) | In project Plane, các key hợp lệ và label mà repo khai báo, dạng JSON. |
 | [zenify pm](./zenify_pm) | Chọn đúng package manager JS của project (pnpm, yarn, npm, bun) rồi chạy nó, để không sinh thêm lockfile thứ hai. |
 | [zenify redis-read](./zenify_redis-read) | Chạy một lệnh Redis chỉ đọc qua credential broker. |
 | [zenify release-note](./zenify_release-note) | Ghi một commit ghi chú release mang metadata rủi ro, để release report đọc sau. |
@@ -147,6 +172,7 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify wt cache](./zenify_wt_cache) | Nhóm lệnh ghi và đọc cache deps `node_modules`, dùng chung slot với `wt new`. |
 | [zenify wt cache get](./zenify_wt_cache_get) | Chép `node_modules` từ cache deps vào một thư mục, thoát 0 khi hit, 1 khi miss và 2 khi lỗi. |
 | [zenify wt cache put](./zenify_wt_cache_put) | Ghi `node_modules` của một thư mục vào cache deps, chỉ khi cây khớp `package-lock.json`. |
+| [zenify wt checks](./zenify_wt_checks) | In lệnh lint/test/type mà repo khai trong worktree.json và áp cho các file đã đổi. |
 | [zenify wt config](./zenify_wt_config) | In cấu hình worktree đã resolve của repo hiện tại, hoặc port sẽ cấp cho một key. |
 | [zenify wt ls](./zenify_wt_ls) | Liệt kê worktree trong repo hiện tại, kèm branch, port, trạng thái merge và dev server đang chạy. |
 | [zenify wt new](./zenify_wt_new) | Tạo worktree mới cho một task, kèm branch, port riêng và môi trường dev đã seed. |

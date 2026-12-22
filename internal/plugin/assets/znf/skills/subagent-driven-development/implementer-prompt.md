@@ -33,7 +33,7 @@ Subagent (general-purpose):
 
     Your brief carries a `_Skills:` line (see `znf:_shared/skill-routing`). Before your first
     Edit: Read one real source file of the repo you work in (registers its repo skills), then
-    invoke each listed skill with the Skill tool, in order. `Unknown skill` → Read that skill's
+    invoke each listed skill with the Skill tool, in order (`repo:<name>` → `<name>`). `Unknown skill` → Read that skill's
     `SKILL.md` under `<repo>/.claude/skills/` directly. `_Skills: none_` → nothing to invoke.
     Your report file must list the skills you invoked, or say "no skills routed".
 

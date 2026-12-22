@@ -1,0 +1,4 @@
+name: go-ratchet
+version: "1"
+lang: go
+strict: false

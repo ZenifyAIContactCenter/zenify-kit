@@ -19,20 +19,26 @@ var findWorkspaceRoot = wt.FindWorkspaceRoot
 // writeGuardRun is the write-guard entry point; a var so tests can stub it.
 var writeGuardRun = func() int { return runWriteGuard(os.Stdin, os.Stderr, wt.FindWorkspaceRoot) }
 
+// autonomousGuardRun is the autonomous-guard entry point; a var so tests can stub it.
+var autonomousGuardRun = func() int { return runAutonomousGuard(os.Stdin, os.Stderr, os.Getenv) }
+
 // planeGuardRun is the plane-guard entry point; a var so tests can inject stdin.
 var planeGuardRun = func(w io.Writer) int { return runPlaneGuard(os.Stdin, w) }
 
 // dispatchHook runs the action for id within workspace wsRoot. Every id
-// returns 0 (fail-open) except read-guard and write-guard, which return 2 to
+// returns 0 (fail-open) except read-guard, write-guard and autonomous-guard, which return 2 to
 // deny a Read/Write the harness would otherwise let through; a hook must never
 // make CC report an error for any other reason. wsRoot == "" means "outside a
 // workspace" => no-op, except for write-guard, which runs first because it
 // derives the workspace from the target file path, not from the hook's cwd,
-// and plane-guard, which needs no workspace (the Plane MCP is global).
+// autonomous-guard and plane-guard, which need no workspace (the Plane MCP is global).
 func dispatchHook(id, wsRoot string, w io.Writer) int {
 	noop := func() int { fmt.Fprintln(w, "{}"); return 0 }
 	if id == "write-guard" {
 		return writeGuardRun()
+	}
+	if id == "autonomous-guard" {
+		return autonomousGuardRun()
 	}
 	if id == "plane-guard" {
 		return planeGuardRun(w)

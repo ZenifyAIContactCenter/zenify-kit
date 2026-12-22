@@ -146,7 +146,7 @@ Finding do model viết từ nội dung PR: agent phải tự kiểm lại với
 
 ## Plane cho agent
 
-`zenify-plane` là MCP server kiểu stdio: Claude Code chạy `zenify plane-mcp` bằng PAT Plane của chính bạn, không đi qua broker. Agent đọc work item, cycle, module trực tiếp; mọi thao tác ghi luôn hỏi bạn trước (hook `plane-guard`); đặt `state` cho work item qua `workitem create/update` bị chặn hẳn (Zenie tự chuyển state; agent dùng `item_move` của `zenify-zenie`). Đặt env `ZENIFY_PLANE_GUARD=read` (không phân biệt hoa thường) thì mọi thao tác ghi đều bị chặn, kể cả khi input hỏng.
+`zenify-plane` là MCP server kiểu stdio: Claude Code chạy `zenify plane-mcp` bằng PAT Plane của chính bạn, không đi qua broker. Agent đọc work item, cycle, module trực tiếp; mọi thao tác ghi luôn hỏi bạn trước (hook `plane-guard`); đặt `state` cho work item qua `workitem create/update` bị chặn hẳn (Zenie tự chuyển state; agent dùng `item_move` của `zenify-zenie`). Đặt env `ZENIFY_PLANE_GUARD=read` (không phân biệt hoa thường) thì mọi thao tác ghi đều bị chặn, kể cả khi input hỏng. Ngược lại, ai muốn bỏ bước hỏi cho riêng mình thì đặt `ZENIFY_PLANE_GUARD=write` trong `env` của `~/.claude/settings.json` cá nhân: thao tác ghi chạy luôn không hỏi, đặt `state` vẫn bị chặn, input hỏng vẫn hỏi. Đừng đặt biến này trong settings của workspace hay repo, vì như vậy cả team sẽ cùng bị bỏ bước hỏi.
 
 Cách bật:
 
