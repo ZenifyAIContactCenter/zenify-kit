@@ -250,6 +250,19 @@ func (d *Daemon) sleep(ctx context.Context, dur time.Duration) {
 	}
 }
 
+// pause waits dur between two job_wait calls. The current run and the waiting jobs are still looked after on every
+// tick: the job_wait loop ticks only while a call is open, and dur may be longer than Tick.
+func (d *Daemon) pause(ctx context.Context, dur time.Duration) {
+	for left := dur; left > 0 && ctx.Err() == nil; left -= d.cfg.Tick {
+		d.sleep(ctx, min(left, d.cfg.Tick))
+		if ctx.Err() != nil {
+			return
+		}
+		d.servicePending(ctx)
+		d.supervise(ctx)
+	}
+}
+
 // Serve polls zenie until ctx ends. It never returns an error for a failed job.
 func (d *Daemon) Serve(ctx context.Context) error {
 	ok, why := SandboxAvailable(d.cfg.GOOS, d.cfg.Probe, d.cfg.Look)
@@ -407,11 +420,11 @@ func (d *Daemon) afterWait(ctx context.Context, r waitResult) {
 		var te *zenieclient.ToolError
 		if errors.As(r.err, &te) && te.Code == "machine_auth" {
 			d.setState(false, "zenie no longer knows this seat; run `zenify agent register`")
-			d.sleep(ctx, d.cfg.PreflightSleep)
+			d.pause(ctx, d.cfg.PreflightSleep)
 			return
 		}
 		d.logf("job_wait: %v", r.err)
-		d.sleep(ctx, d.cfg.ErrBackoff)
+		d.pause(ctx, d.cfg.ErrBackoff)
 		return
 	}
 	if r.job != nil {

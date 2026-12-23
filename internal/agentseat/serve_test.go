@@ -412,6 +412,36 @@ func TestSessionDiedWithoutReportReleases(t *testing.T) {
 	}
 }
 
+// job_wait failing fast must not stop the supervision of the run: ErrBackoff is longer than Tick, so nothing else ticks.
+func TestRunIsSupervisedWhileJobWaitKeepsFailing(t *testing.T) {
+	for name, waitErr := range map[string]error{
+		"network":      errors.New("connection refused"),
+		"machine_auth": &zenieclient.ToolError{Code: "machine_auth"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.cfg.ErrBackoff, r.cfg.PreflightSleep = time.Hour, time.Hour
+			r.z.jobs = []string{newJob}
+			failing := make([]error, 100)
+			for i := range failing {
+				failing[i] = waitErr
+			}
+			r.z.onCall = func(tool string, _ map[string]any) {
+				if tool == "job_wait" {
+					r.z.mu.Lock()
+					r.z.errs["job_wait"] = failing
+					r.z.mu.Unlock()
+				}
+			}
+			r.start()
+			waitFor(t, "start", func() bool { return r.run.nStarts() == 1 })
+			waitFor(t, "heartbeat", func() bool { return r.z.count("job_heartbeat") > 0 })
+			r.writeReport("run-aaaa1111", `{"outcome":"pr","repo":"contact-center-be","pr_number":7,"head_sha":"abc"}`)
+			waitFor(t, "report", func() bool { return r.z.count("job_report") == 1 })
+		})
+	}
+}
+
 func TestTimeoutReleasesAndKills(t *testing.T) {
 	r := newRig(t)
 	r.z.jobs = []string{`{"run_id":"run-bbbb2222","repo":"r","ref":"staging","branch":"b/x","prompt":"p","timeout_s":0}`}
