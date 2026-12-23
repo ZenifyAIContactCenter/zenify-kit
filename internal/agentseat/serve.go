@@ -251,15 +251,20 @@ func (d *Daemon) sleep(ctx context.Context, dur time.Duration) {
 }
 
 // pause waits dur between two job_wait calls. The current run and the waiting jobs are still looked after on every
-// tick: the job_wait loop ticks only while a call is open, and dur may be longer than Tick.
+// tick: the job_wait loop ticks only while a call is open, and dur may be longer than Tick. It ends early when the run
+// ends, so that a waiting job starts and the next job_wait sets the state again.
 func (d *Daemon) pause(ctx context.Context, dur time.Duration) {
 	for left := dur; left > 0 && ctx.Err() == nil; left -= d.cfg.Tick {
 		d.sleep(ctx, min(left, d.cfg.Tick))
 		if ctx.Err() != nil {
 			return
 		}
+		busy := d.cur != nil
 		d.servicePending(ctx)
 		d.supervise(ctx)
+		if busy && d.cur == nil {
+			return
+		}
 	}
 }
 
@@ -516,12 +521,16 @@ func truncate(s string, n int) string {
 	return s
 }
 
-func (d *Daemon) release(ctx context.Context, runID, reason string) {
+// release gives runID back; false when zenie could not be reached, so it does not know.
+func (d *Daemon) release(ctx context.Context, runID, reason string) bool {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := d.cfg.Caller.Call(rctx, "job_release", d.args(map[string]any{"run_id": runID, "reason": truncate(reason, 500)}), nil); err != nil {
 		d.logf("job_release %s: %v", runID, err)
+		var te *zenieclient.ToolError
+		return errors.As(err, &te)
 	}
+	return true
 }
 
 func (d *Daemon) startNew(j Job) error {
@@ -872,7 +881,10 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 		return true
 	default:
 		d.logf("run %s: report not delivered: %v", r.job.RunID, err)
-		d.release(ctx, r.job.RunID, "report_failed")
+		if !d.release(ctx, r.job.RunID, "report_failed") {
+			r.seen = "" // zenie is unreachable: keep the run and send the same report again on the next tick
+			return true
+		}
 		d.free()
 		return true
 	}

@@ -400,6 +400,37 @@ func TestNetworkErrorRetriesThenReleases(t *testing.T) {
 	}
 }
 
+func TestReportIsKeptWhileZenieIsUnreachable(t *testing.T) {
+	r := newRig(t)
+	r.z.jobs = []string{newJob}
+	eof := errors.New("eof")
+	r.z.errs["job_report"] = []error{eof, eof, eof, eof, eof, eof}
+	r.z.errs["job_release"] = []error{eof, eof}
+	r.start()
+	waitFor(t, "start", func() bool { return r.run.nStarts() == 1 })
+	r.run.setAlive("zenie-run-aaaa1111", false)
+	r.writeReport("run-aaaa1111", `{"outcome":"pr","head_sha":"abc"}`)
+	waitFor(t, "delivery after the outage", func() bool { return r.z.count("job_report") == 7 })
+	waitFor(t, "free", func() bool { s, _, _ := LoadState(r.home); return s.Phase == phaseDone })
+	if n := r.z.count("job_release"); n != 2 {
+		t.Fatalf("job_release = %d, want 2", n)
+	}
+}
+
+func TestWaitingJobStartsWhenTheRunEndsDuringBackoff(t *testing.T) {
+	r := newRig(t)
+	r.cfg.PreflightSleep = time.Hour
+	r.z.jobs = []string{newJob, jobB}
+	r.start()
+	waitFor(t, "both jobs handed over", func() bool { return r.run.nStarts() == 1 && r.z.count("job_wait") > 2 })
+	r.z.mu.Lock()
+	r.z.errs["job_wait"] = []error{&zenieclient.ToolError{Code: "machine_auth"}}
+	r.z.mu.Unlock()
+	waitFor(t, "backoff", func() bool { s, _, _ := LoadState(r.home); return !s.Polling })
+	r.writeReport("run-aaaa1111", `{"outcome":"pr","head_sha":"abc"}`)
+	waitFor(t, "second job starts", func() bool { return r.run.nStarts() == 2 })
+}
+
 func TestSessionDiedWithoutReportReleases(t *testing.T) {
 	r := newRig(t)
 	r.z.jobs = []string{newJob}
