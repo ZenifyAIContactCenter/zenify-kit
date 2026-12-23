@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -415,6 +416,29 @@ func TestReportIsKeptWhileZenieIsUnreachable(t *testing.T) {
 	if n := r.z.count("job_release"); n != 2 {
 		t.Fatalf("job_release = %d, want 2", n)
 	}
+}
+
+func TestRunWithAnUnsentReportKeepsItsLeaseAndDeadline(t *testing.T) {
+	r := newRig(t)
+	r.z.jobs = []string{newJob}
+	failing := make([]error, 100000)
+	for i := range failing {
+		failing[i] = errors.New("eof")
+	}
+	r.z.errs["job_report"], r.z.errs["job_release"] = failing, failing
+	now := time.Now()
+	var offset atomic.Int64
+	r.cfg.Now = func() time.Time { return now.Add(time.Duration(offset.Load())) }
+	r.start()
+	waitFor(t, "start", func() bool { return r.run.nStarts() == 1 })
+	r.writeReport("run-aaaa1111", `{"outcome":"pr","head_sha":"abc"}`)
+	waitFor(t, "failed release", func() bool { return r.z.count("job_release") > 0 })
+	beats := r.z.count("job_heartbeat")
+	offset.Store(int64(time.Minute))
+	waitFor(t, "heartbeat", func() bool { return r.z.count("job_heartbeat") > beats })
+	offset.Store(int64(1000 * time.Hour))
+	waitFor(t, "timeout", func() bool { r.run.mu.Lock(); defer r.run.mu.Unlock(); return len(r.run.kills) == 1 })
+	waitFor(t, "free", func() bool { s, _, _ := LoadState(r.home); return s.Phase == phaseDone })
 }
 
 func TestWaitingJobStartsWhenTheRunEndsDuringBackoff(t *testing.T) {

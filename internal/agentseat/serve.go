@@ -208,6 +208,7 @@ type activeRun struct {
 	timeoutS int
 	seen     string // mark of the last report.json looked at
 	lastBeat time.Time
+	unsent   bool // the report could not reach zenie; it goes out again on the next tick
 }
 
 // Daemon is the serve loop of one personal seat.
@@ -785,15 +786,16 @@ func (d *Daemon) supervise(ctx context.Context) {
 		return
 	}
 	if r.phase == phaseAwaiting {
-		if !d.cfg.Runner.Alive(Session{Name: r.info.Tmux}) {
+		if !r.unsent && !d.cfg.Runner.Alive(Session{Name: r.info.Tmux}) {
 			d.free() // the followup will resume the session
 		}
 		return
 	}
 	now := d.cfg.Now()
-	if !d.cfg.Runner.Alive(Session{Name: r.info.Tmux}) {
+	// A dead session with an unsent report is not a failed run: only its deadline or a lost lease ends it.
+	if !r.unsent && !d.cfg.Runner.Alive(Session{Name: r.info.Tmux}) {
 		// The session may have written its last report just before it ended.
-		if d.takeReport(ctx, r) {
+		if d.takeReport(ctx, r) || r.unsent {
 			return
 		}
 		d.logf("run %s: session ended without a report", r.job.RunID)
@@ -853,7 +855,7 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 	if json.Unmarshal(b, &rep) != nil {
 		return false // not complete yet; the next tick reads it again
 	}
-	r.seen = mark
+	r.seen, r.unsent = mark, false
 	oc, _ := rep["outcome"].(string)
 	if oc == "" || oc == "none" {
 		return false // FR-4.8: a turn without an outcome sends nothing
@@ -882,8 +884,8 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 	default:
 		d.logf("run %s: report not delivered: %v", r.job.RunID, err)
 		if !d.release(ctx, r.job.RunID, "report_failed") {
-			r.seen = "" // zenie is unreachable: keep the run and send the same report again on the next tick
-			return true
+			r.seen, r.unsent = "", true
+			return false
 		}
 		d.free()
 		return true
