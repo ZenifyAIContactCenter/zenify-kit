@@ -9,7 +9,7 @@ Model được đặt ở **hai chỗ**, và đó là thứ quyết định các
 - **Session model** — vòng lặp chính, đặt bằng `/model`, ghim full ID trong `~/.claude/settings.json`. **Mọi skill chạy ở đây** và luôn dùng model này.
 - **Subagent model** — agent dispatch qua Agent tool: ghim riêng (frontmatter, hoặc tham số `model`), hoặc kế thừa session khi không đặt. Từ v0.32.0 mọi quy tắc chọn là **chữ viết sẵn trong skill**, không còn script tính model theo đặc điểm task.
 
-Một skill **không tự nâng model được**. Muốn có ý kiến thứ hai từ model mạnh hơn, dùng [advisor native](#advisor-native) của Claude Code (mỗi người tự bật) hoặc đổi `/model` cho phiên.
+Một skill **không tự nâng model được**. Cần model mạnh hơn thì đổi `/model` cho phiên; cần ý kiến thứ hai thì xem [bên dưới](#advisor-native).
 
 ## Việc nào chạy model nào
 
@@ -38,20 +38,11 @@ Frontmatter ghim `model: opus` để seat Team Standard không cạn hạn mức
 
 ## Advisor native
 
-Advisor là tính năng của Claude Code ([tài liệu](https://code.claude.com/docs/en/advisor)): model chính hỏi một model mạnh hơn khi cần. **Kit không bật hộ** — mỗi người tự bật cho máy mình, bằng `/advisor opus` hoặc `"advisorModel": "opus"` trong `~/.claude/settings.json`.
+Advisor của Claude Code (model chính hỏi một model mạnh hơn giữa chừng) **đã bị Anthropic ngừng hỗ trợ**: tự tắt từ 5/1/2027 UTC với tài khoản subscription và Console ([tài liệu](https://code.claude.com/docs/en/advisor)). Kit không bật và không khuyên dùng.
 
-Cặp model chính → advisor được phép:
-
-| Model chính | Advisor |
-|---|---|
-| Opus 5 / Opus 5.5 | Fable hoặc Opus 5+ |
-| Fable 5.1 | Chỉ Fable 5.1 |
-| Sonnet 5.5 | Fable, Opus 5+, hoặc Sonnet 5.5 |
-
-Lưu ý:
-
-- Mỗi lần gọi, advisor đọc **cả transcript, không cache**, nên trừ vào quota của chính người bật; bật khi cần, đừng mặc định cho mọi phiên.
-- Phiên đang chạy giữ advisor cũ cho tới khi `/compact` hoặc `/clear`.
+- **Đang bật thì tắt đi:** gõ `/advisor off`, hoặc xoá dòng `"advisorModel"` trong `~/.claude/settings.json`.
+- **Cần model mạnh hơn:** đổi `/model` cho phiên.
+- **Cần ý kiến thứ hai:** [`spec-reviewer`](#spec-reviewer) cho spec, `/znf:review` cho code. Cả hai đọc bằng context mới.
 
 ## Route-log
 
@@ -77,5 +68,5 @@ Lưu ý:
 
 <!-- Nguồn (cho người bảo trì, không hiển thị):
 Nội bộ: settings.json "model": claude-opus-5-6[1m]; znf/agents/{code-reviewer,scout,ui-verifier,researcher=sonnet; spec-reviewer=opus, fable khi ZNF_SPEC_REVIEW_MODEL=fable}; subagent-driven-development/SKILL.md + references/model-selection.md (dòng **Model:**, FAIL); fix/SKILL.md Step 1 (vòng 1-3); review/SKILL.md; brainstorming/SKILL.md (bước Spec review); cook/references/step6-implementation-notes.md (haiku không xhigh); internal/routelog.
-Web: code.claude.com/docs/en/advisor (bảng pairing, cách bật, chi phí); anthropic.com/engineering/multi-agent-research-system (4×/15×); platform.claude.com/docs/.../prompting-claude-opus-5; revert path /model claude-opus-4-8.
+Web: code.claude.com/docs/en/advisor (deprecated, ngày tắt); anthropic.com/engineering/multi-agent-research-system (4×/15×); platform.claude.com/docs/.../prompting-claude-opus-5; revert path /model claude-opus-4-8.
 -->
