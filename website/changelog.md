@@ -8,6 +8,12 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.93.2
+
+*2026-12-24*
+
+- **Trang Chọn model thôi hướng dẫn bật advisor:** Anthropic ngừng hỗ trợ advisor trong Claude Code, tự tắt từ 5/1/2027 UTC với tài khoản subscription và Console. Đang bật thì gõ `/advisor off`; cần model mạnh hơn thì đổi `/model`, cần ý kiến thứ hai thì dùng `spec-reviewer` hoặc `/znf:review`. Bản này chỉ đổi tài liệu, lệnh và skill giữ nguyên như v0.93.1. Xem [Chọn model](/concepts/model-routing#advisor-native). ([#497](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/497))
+
 ## v0.93.1
 
 *2026-12-22*
