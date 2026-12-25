@@ -1,10 +1,17 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
+	"time"
 )
 
 // planeToolPrefix is the Claude Code tool-name prefix of the zenify-plane MCP
@@ -26,28 +33,86 @@ var planeReadActions = map[string]bool{
 
 // planeGuardDecision returns "allow" for a read-only Plane MCP call. In
 // readOnly mode every other call is denied. In the default mode a workitem
-// create/update carrying a non-empty state is denied (Zenie moves state), and
-// everything else asks. get_pql_reference takes no action and only reads.
-func planeGuardDecision(tool, action string, hasAction bool, input map[string]json.RawMessage, readOnly bool) string {
+// create/update carrying a non-empty state is denied when its project is one
+// Zenie moves, or cannot be determined (fail closed); everything else asks.
+// The second result is the deny reason, empty for any other decision. lookup
+// maps a project id to its identifier. get_pql_reference takes no action and
+// only reads.
+func planeGuardDecision(tool, action string, hasAction bool, input map[string]json.RawMessage, readOnly bool, lookup func(projectID string) (string, error)) (string, string) {
 	isRead := planeReadActions[action] && hasAction
 	if !hasAction && tool == planeToolPrefix+"get_pql_reference" {
 		isRead = true
 	}
 	if isRead {
-		return "allow"
+		return "allow", ""
 	}
 	if readOnly {
-		return "deny"
+		return "deny", planeReadOnlyReason
 	}
 	if hasAction && tool == planeToolPrefix+"workitem" && (action == "create" || action == "update") {
-		// Any state value other than null or "" denies, whatever its JSON type.
+		// Any state value other than null or "" counts, whatever its JSON type.
 		if raw, ok := input["state"]; ok {
 			if v := strings.TrimSpace(string(raw)); v != "null" && v != `""` {
-				return "deny"
+				if reason := planeStateDenyReason(input["project_id"], lookup); reason != "" {
+					return "deny", reason
+				}
 			}
 		}
 	}
-	return "ask"
+	return "ask", ""
+}
+
+// planeUUIDRe is the only project_id shape put into a request URL.
+var planeUUIDRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// planeStateDenyReason says why a state write on the project rawID is denied,
+// or "" when Zenie does not move that project's state.
+func planeStateDenyReason(rawID json.RawMessage, lookup func(string) (string, error)) string {
+	var id string
+	if json.Unmarshal(rawID, &id) != nil || !planeUUIDRe.MatchString(id) {
+		return planeProjectUnknownReason
+	}
+	identifier, err := lookup(id)
+	if err != nil || identifier == "" {
+		return planeProjectUnknownReason
+	}
+	if slices.ContainsFunc(planeKeys(nil), func(k string) bool { return strings.EqualFold(k, identifier) }) {
+		return planeStateReason
+	}
+	return ""
+}
+
+// planeLookupTimeout bounds the project lookup; a var so tests can shorten it.
+var planeLookupTimeout = 5 * time.Second
+
+// planeProjectIdentifier is the hook's project lookup; a var so tests can stub it.
+var planeProjectIdentifier = lookupPlaneProjectIdentifier
+
+// lookupPlaneProjectIdentifier asks Plane, with the developer's PAT, for the
+// identifier of one project. The workspace is resolved like plane-mcp does.
+func lookupPlaneProjectIdentifier(projectID string) (string, error) {
+	cwd, _ := os.Getwd()
+	ws, _, ok := resolveWorkspace(cwd, "", os.Getenv, os.UserHomeDir)
+	if !ok {
+		return "", errors.New("no workspace")
+	}
+	conn, err := planeConnect(ws)
+	if err != nil {
+		return "", err
+	}
+	if conn == nil {
+		return "", errors.New("no Plane in the manifest or no PAT")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), planeLookupTimeout)
+	defer cancel()
+	var project struct {
+		Identifier string `json:"identifier"`
+	}
+	path := "/workspaces/" + url.PathEscape(conn.ws) + "/projects/" + url.PathEscape(projectID) + "/"
+	if err := conn.api(ctx).do(http.MethodGet, path, nil, &project); err != nil {
+		return "", err
+	}
+	return project.Identifier, nil
 }
 
 type planeGuardPayload struct {
@@ -62,10 +127,12 @@ const planeAskOut = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permis
 // tool's input cannot be read.
 const planeDenyReadOut = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Plane: chế độ chỉ đọc, không đọc được tham số. Cần ghi thì chạy zenify await handoff hoặc gắn nhãn needs-human"}}` + "\n" //znf:allow-lang
 
-// planeReadOnlyReason / planeStateReason are the deny reasons for a blocked write.
+// The deny reasons for a blocked write: read mode, a state Zenie moves, and a
+// state whose project could not be determined.
 const (
-	planeReadOnlyReason = "Plane: chế độ chỉ đọc, không được ghi. Cần ghi thì chạy zenify await handoff hoặc gắn nhãn needs-human"                                                                 //znf:allow-lang
-	planeStateReason    = "Plane: state do Zenie chuyển, không đặt state qua MCP Plane. Dùng mcp__zenify-zenie__item_move (key, to) nếu Zenie đã bật: Zenie kiểm tra trạng thái rồi đồng bộ Plane" //znf:allow-lang
+	planeReadOnlyReason       = "Plane: chế độ chỉ đọc, không được ghi. Cần ghi thì chạy zenify await handoff hoặc gắn nhãn needs-human"                                                                                    //znf:allow-lang
+	planeStateReason          = "Plane: state do Zenie chuyển, không đặt state qua MCP Plane. Dùng mcp__zenify-zenie__item_move (key, to) nếu Zenie đã bật: Zenie kiểm tra trạng thái rồi đồng bộ Plane"                    //znf:allow-lang
+	planeProjectUnknownReason = "Plane: không xác định được project của việc này (thiếu project_id hoặc không gọi được Plane) nên không đặt state. Bạn thử lại sau; với việc ZEN/OPS thì dùng mcp__zenify-zenie__item_move" //znf:allow-lang
 )
 
 // runPlaneGuard is the plane-guard PreToolUse hook. It always returns 0: a
@@ -78,8 +145,8 @@ func runPlaneGuard(stdin io.Reader, stdout io.Writer) (code int) {
 	mode := strings.TrimSpace(os.Getenv("ZENIFY_PLANE_GUARD"))
 	readOnly := strings.EqualFold(mode, "read")
 	// write mode is a personal opt-in (set in the user's own settings env): a
-	// write that would ask runs without the prompt. State stays denied and an
-	// unreadable input still asks.
+	// write that would ask runs without the prompt. A denied state write stays
+	// denied and an unreadable input still asks.
 	writeMode := strings.EqualFold(mode, "write")
 	failOut := planeAskOut
 	if readOnly {
@@ -115,7 +182,7 @@ func runPlaneGuard(stdin io.Reader, stdout io.Writer) (code int) {
 	if hasAction && json.Unmarshal(rawAction, &action) != nil {
 		action, hasAction = "", true // non-string action: unknown, asks
 	}
-	decision := planeGuardDecision(p.ToolName, action, hasAction, input, readOnly)
+	decision, denyReason := planeGuardDecision(p.ToolName, action, hasAction, input, readOnly, planeProjectIdentifier)
 	reason := "Plane: chỉ đọc" //znf:allow-lang
 	switch {
 	case decision == "ask" && writeMode:
@@ -123,10 +190,8 @@ func runPlaneGuard(stdin io.Reader, stdout io.Writer) (code int) {
 		reason = "Plane: ZENIFY_PLANE_GUARD=write, ghi không hỏi" //znf:allow-lang
 	case decision == "ask":
 		reason = strings.Join(strings.Fields("Plane: "+p.ToolName+" "+action), " ") + " ghi bằng tài khoản của bạn" //znf:allow-lang
-	case decision == "deny" && readOnly:
-		reason = planeReadOnlyReason
 	case decision == "deny":
-		reason = planeStateReason
+		reason = denyReason
 	}
 	out, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
 		"hookEventName":            "PreToolUse",
