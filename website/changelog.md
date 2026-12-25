@@ -8,6 +8,12 @@ Mỗi release một mục, viết cho người dùng kit, không phải danh sá
 
 Bản trước `v0.22.0`: xem [GitHub Releases](https://github.com/ZenifyAIContactCenter/zenify-kit/releases).
 
+## v0.93.3
+
+*2026-12-25*
+
+- **Đặt `state` work item Plane chỉ còn bị chặn ở ZEN và OPS:** trước đây hook `plane-guard` từ chối `state` qua `workitem create/update` ở mọi project. Giờ hook tra project của lệnh gọi và chỉ chặn ở project do Zenie chuyển state (ZEN, OPS; dùng `item_move`); project khác đi theo đường ghi bình thường (hỏi trước, hoặc chạy luôn nếu bạn đặt `ZENIFY_PLANE_GUARD=write`). Thiếu hoặc sai `project_id`, hay không tra được project, thì vẫn bị chặn kèm lý do. Chế độ chỉ đọc không đổi. Xem [Plane cho agent](/guides/broker-client#plane-cho-agent). ([#500](https://github.com/ZenifyAIContactCenter/zenify-kit/pull/500))
+
 ## v0.93.2
 
 *2026-12-24*
