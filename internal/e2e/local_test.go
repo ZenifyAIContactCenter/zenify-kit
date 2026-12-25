@@ -64,6 +64,9 @@ func TestRunLocalArgs(t *testing.T) {
 	if !slices.ContainsFunc(last.env, func(s string) bool { return strings.HasPrefix(s, "STORAGE_STATE=") }) {
 		t.Errorf("no STORAGE_STATE in %v", last.env)
 	}
+	if !slices.Contains(last.env, DismissConfigEnv) {
+		t.Errorf("no %s in %v", DismissConfigEnv, last.env)
+	}
 	got, err := os.ReadFile(filepath.Join(harness, ".znf", "e2e", "a.spec.ts"))
 	if err != nil || string(got) != "// journey A" {
 		t.Errorf("copied journey = %q, %v", got, err)

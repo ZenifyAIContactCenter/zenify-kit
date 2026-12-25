@@ -90,3 +90,23 @@ func TestHarness_LoginFailureLeaksNoPassword(t *testing.T) {
 		t.Error("auth.setup.ts must not turn snapshots off by env: it leaks into journeys")
 	}
 }
+
+// A post-login overlay (e.g. a reminder modal) covers every route unless setup closes it
+// before saving storageState; which element closes it is the repo's call, never the kit's.
+func TestHarness_AuthSetupDismissesDeclaredOverlays(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteHarness(dir); err != nil {
+		t.Fatal(err)
+	}
+	src := readFile(t, filepath.Join(dir, "auth.setup.ts"))
+	if !strings.Contains(src, "'.znf/visual/visual.config.json'") || !strings.Contains(src, ".dismissAfterLogin") {
+		t.Error("auth.setup.ts must read dismissAfterLogin from .znf/visual/visual.config.json")
+	}
+	if !strings.Contains(src, "errors.TimeoutError") || !strings.Contains(src, "setTimeout(") {
+		t.Error("auth.setup.ts must skip only timeouts and grow the setup budget per selector")
+	}
+	left, dismiss, save := strings.Index(src, "not.toHaveURL"), strings.Index(src, "await dismissOverlays(page);"), strings.Index(src, "storageState({ path")
+	if left < 0 || dismiss < left || save < dismiss {
+		t.Error("auth.setup.ts must dismiss overlays after leaving /login and before saving storageState")
+	}
+}
