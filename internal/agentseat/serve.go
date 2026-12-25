@@ -208,6 +208,7 @@ type activeRun struct {
 	timeoutS int
 	seen     string // mark of the last report.json looked at
 	lastBeat time.Time
+	unsent   bool // the report could not reach zenie; it goes out again on the next tick
 }
 
 // Daemon is the serve loop of one personal seat.
@@ -247,6 +248,24 @@ func (d *Daemon) sleep(ctx context.Context, dur time.Duration) {
 	select {
 	case <-ctx.Done():
 	case <-t.C:
+	}
+}
+
+// pause waits dur between two job_wait calls. The current run and the waiting jobs are still looked after on every
+// tick: the job_wait loop ticks only while a call is open, and dur may be longer than Tick. It ends early when the run
+// ends, so that a waiting job starts and the next job_wait sets the state again.
+func (d *Daemon) pause(ctx context.Context, dur time.Duration) {
+	for left := dur; left > 0 && ctx.Err() == nil; left -= d.cfg.Tick {
+		d.sleep(ctx, min(left, d.cfg.Tick))
+		if ctx.Err() != nil {
+			return
+		}
+		busy := d.cur != nil
+		d.servicePending(ctx)
+		d.supervise(ctx)
+		if busy && d.cur == nil {
+			return
+		}
 	}
 }
 
@@ -407,11 +426,11 @@ func (d *Daemon) afterWait(ctx context.Context, r waitResult) {
 		var te *zenieclient.ToolError
 		if errors.As(r.err, &te) && te.Code == "machine_auth" {
 			d.setState(false, "zenie no longer knows this seat; run `zenify agent register`")
-			d.sleep(ctx, d.cfg.PreflightSleep)
+			d.pause(ctx, d.cfg.PreflightSleep)
 			return
 		}
 		d.logf("job_wait: %v", r.err)
-		d.sleep(ctx, d.cfg.ErrBackoff)
+		d.pause(ctx, d.cfg.ErrBackoff)
 		return
 	}
 	if r.job != nil {
@@ -503,12 +522,16 @@ func truncate(s string, n int) string {
 	return s
 }
 
-func (d *Daemon) release(ctx context.Context, runID, reason string) {
+// release gives runID back; false when zenie could not be reached, so it does not know.
+func (d *Daemon) release(ctx context.Context, runID, reason string) bool {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := d.cfg.Caller.Call(rctx, "job_release", d.args(map[string]any{"run_id": runID, "reason": truncate(reason, 500)}), nil); err != nil {
 		d.logf("job_release %s: %v", runID, err)
+		var te *zenieclient.ToolError
+		return errors.As(err, &te)
 	}
+	return true
 }
 
 func (d *Daemon) startNew(j Job) error {
@@ -763,15 +786,16 @@ func (d *Daemon) supervise(ctx context.Context) {
 		return
 	}
 	if r.phase == phaseAwaiting {
-		if !d.cfg.Runner.Alive(Session{Name: r.info.Tmux}) {
+		if !r.unsent && !d.cfg.Runner.Alive(Session{Name: r.info.Tmux}) {
 			d.free() // the followup will resume the session
 		}
 		return
 	}
 	now := d.cfg.Now()
-	if !d.cfg.Runner.Alive(Session{Name: r.info.Tmux}) {
+	// A dead session with an unsent report is not a failed run: only its deadline or a lost lease ends it.
+	if !r.unsent && !d.cfg.Runner.Alive(Session{Name: r.info.Tmux}) {
 		// The session may have written its last report just before it ended.
-		if d.takeReport(ctx, r) {
+		if d.takeReport(ctx, r) || r.unsent {
 			return
 		}
 		d.logf("run %s: session ended without a report", r.job.RunID)
@@ -831,7 +855,7 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 	if json.Unmarshal(b, &rep) != nil {
 		return false // not complete yet; the next tick reads it again
 	}
-	r.seen = mark
+	r.seen, r.unsent = mark, false
 	oc, _ := rep["outcome"].(string)
 	if oc == "" || oc == "none" {
 		return false // FR-4.8: a turn without an outcome sends nothing
@@ -859,7 +883,10 @@ func (d *Daemon) takeReport(ctx context.Context, r *activeRun) bool {
 		return true
 	default:
 		d.logf("run %s: report not delivered: %v", r.job.RunID, err)
-		d.release(ctx, r.job.RunID, "report_failed")
+		if !d.release(ctx, r.job.RunID, "report_failed") {
+			r.seen, r.unsent = "", true
+			return false
+		}
 		d.free()
 		return true
 	}

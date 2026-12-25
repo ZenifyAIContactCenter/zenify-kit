@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -400,6 +401,60 @@ func TestNetworkErrorRetriesThenReleases(t *testing.T) {
 	}
 }
 
+func TestReportIsKeptWhileZenieIsUnreachable(t *testing.T) {
+	r := newRig(t)
+	r.z.jobs = []string{newJob}
+	eof := errors.New("eof")
+	r.z.errs["job_report"] = []error{eof, eof, eof, eof, eof, eof}
+	r.z.errs["job_release"] = []error{eof, eof}
+	r.start()
+	waitFor(t, "start", func() bool { return r.run.nStarts() == 1 })
+	r.run.setAlive("zenie-run-aaaa1111", false)
+	r.writeReport("run-aaaa1111", `{"outcome":"pr","head_sha":"abc"}`)
+	waitFor(t, "delivery after the outage", func() bool { return r.z.count("job_report") == 7 })
+	waitFor(t, "free", func() bool { s, _, _ := LoadState(r.home); return s.Phase == phaseDone })
+	if n := r.z.count("job_release"); n != 2 {
+		t.Fatalf("job_release = %d, want 2", n)
+	}
+}
+
+func TestRunWithAnUnsentReportKeepsItsLeaseAndDeadline(t *testing.T) {
+	r := newRig(t)
+	r.z.jobs = []string{newJob}
+	failing := make([]error, 100000)
+	for i := range failing {
+		failing[i] = errors.New("eof")
+	}
+	r.z.errs["job_report"], r.z.errs["job_release"] = failing, failing
+	now := time.Now()
+	var offset atomic.Int64
+	r.cfg.Now = func() time.Time { return now.Add(time.Duration(offset.Load())) }
+	r.start()
+	waitFor(t, "start", func() bool { return r.run.nStarts() == 1 })
+	r.writeReport("run-aaaa1111", `{"outcome":"pr","head_sha":"abc"}`)
+	waitFor(t, "failed release", func() bool { return r.z.count("job_release") > 0 })
+	beats := r.z.count("job_heartbeat")
+	offset.Store(int64(time.Minute))
+	waitFor(t, "heartbeat", func() bool { return r.z.count("job_heartbeat") > beats })
+	offset.Store(int64(1000 * time.Hour))
+	waitFor(t, "timeout", func() bool { r.run.mu.Lock(); defer r.run.mu.Unlock(); return len(r.run.kills) == 1 })
+	waitFor(t, "free", func() bool { s, _, _ := LoadState(r.home); return s.Phase == phaseDone })
+}
+
+func TestWaitingJobStartsWhenTheRunEndsDuringBackoff(t *testing.T) {
+	r := newRig(t)
+	r.cfg.PreflightSleep = time.Hour
+	r.z.jobs = []string{newJob, jobB}
+	r.start()
+	waitFor(t, "both jobs handed over", func() bool { return r.run.nStarts() == 1 && r.z.count("job_wait") > 2 })
+	r.z.mu.Lock()
+	r.z.errs["job_wait"] = []error{&zenieclient.ToolError{Code: "machine_auth"}}
+	r.z.mu.Unlock()
+	waitFor(t, "backoff", func() bool { s, _, _ := LoadState(r.home); return !s.Polling })
+	r.writeReport("run-aaaa1111", `{"outcome":"pr","head_sha":"abc"}`)
+	waitFor(t, "second job starts", func() bool { return r.run.nStarts() == 2 })
+}
+
 func TestSessionDiedWithoutReportReleases(t *testing.T) {
 	r := newRig(t)
 	r.z.jobs = []string{newJob}
@@ -409,6 +464,36 @@ func TestSessionDiedWithoutReportReleases(t *testing.T) {
 	waitFor(t, "release", func() bool { return r.z.count("job_release") == 1 })
 	if rel := r.z.last("job_release"); rel["reason"] != "session_died" {
 		t.Fatalf("release = %v", rel)
+	}
+}
+
+// job_wait failing fast must not stop the supervision of the run: ErrBackoff is longer than Tick, so nothing else ticks.
+func TestRunIsSupervisedWhileJobWaitKeepsFailing(t *testing.T) {
+	for name, waitErr := range map[string]error{
+		"network":      errors.New("connection refused"),
+		"machine_auth": &zenieclient.ToolError{Code: "machine_auth"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.cfg.ErrBackoff, r.cfg.PreflightSleep = time.Hour, time.Hour
+			r.z.jobs = []string{newJob}
+			failing := make([]error, 100)
+			for i := range failing {
+				failing[i] = waitErr
+			}
+			r.z.onCall = func(tool string, _ map[string]any) {
+				if tool == "job_wait" {
+					r.z.mu.Lock()
+					r.z.errs["job_wait"] = failing
+					r.z.mu.Unlock()
+				}
+			}
+			r.start()
+			waitFor(t, "start", func() bool { return r.run.nStarts() == 1 })
+			waitFor(t, "heartbeat", func() bool { return r.z.count("job_heartbeat") > 0 })
+			r.writeReport("run-aaaa1111", `{"outcome":"pr","repo":"contact-center-be","pr_number":7,"head_sha":"abc"}`)
+			waitFor(t, "report", func() bool { return r.z.count("job_report") == 1 })
+		})
 	}
 }
 
