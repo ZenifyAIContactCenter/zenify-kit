@@ -12,6 +12,7 @@ Khi viết hoặc sửa code frontend React trên nền Vite/TanStack. Có sẵn
 3. Skill hướng dẫn xây form trên một instance thư viện form kèm schema xác thực, không dùng `useState` rời cho từng field, để lỗi và giá trị mặc định cùng nằm ở một nguồn.
 4. Skill nhắc timeout mặc định của một axios instance dùng chung phải được miễn trừ cho request tải file dạng blob hay arraybuffer, vì một lượt xuất file lớn hợp lệ vẫn chạy lâu hơn ngưỡng timeout ngắn dùng để bắt request bị treo.
 5. Skill nhắc khi hệ thống i18n dùng cú pháp ICU, việc chèn biến dùng ngoặc đơn `{ten}` chứ không phải ngoặc kép `{{ten}}` — dùng nhầm ngoặc kép không báo lỗi, chỉ hiện nguyên văn ký tự đó ra màn hình.
+6. Task không có design vẫn có hướng dẫn về giao diện: đọc một màn cùng loại đã có trong repo, dựng theo nó (cấu trúc, khoảng cách, thứ tự nút, trạng thái rỗng và loading), dùng component và token theme của repo, vẽ đủ loading, rỗng, lỗi, disabled, giá trị dài, rồi ghi `Reference screen: <route>` trong báo cáo để `znf:ui-verifier` so lại.
 
 ## Lưu ý
 

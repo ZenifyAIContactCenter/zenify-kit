@@ -8,7 +8,7 @@ Một thay đổi giao diện có thể qua mọi test hành vi mà vẫn hỏng
 
 | Lớp | Công cụ | Bắt lỗi gì |
 |---|---|---|
-| Đo phần tử vừa đổi | agent `znf:ui-verifier` | Tràn, cắt chữ, lệch của chính phần tử bạn sửa |
+| Đo phần tử vừa đổi | agent `znf:ui-verifier` | Tràn, cắt chữ, lệch của chính phần tử bạn sửa; khác design hoặc khác màn cùng loại |
 | So ảnh toàn trang | `zenify visual check` | Lệch ở vùng bạn không định đụng tới |
 | Journey E2E | `zenify e2e run` | Luồng người dùng không còn đổi được trạng thái thật của dữ liệu |
 
@@ -45,12 +45,24 @@ flowchart TD
 
 Agent tự đăng nhập, bạn không gõ mật khẩu vào trình duyệt. Trước khi mở màn hình, agent chạy `zenify e2e login --url <app>` trên máy bạn. Lệnh này ghi `~/.zenify/playwright/state.json`. Khi manifest khai báo `broker:`, tài khoản đăng nhập lấy từ broker và bạn không điền gì (xem [Dùng credential broker](/guides/broker-client)). Manifest không có `broker:` thì lệnh đăng nhập bằng `E2E_DOMAIN`, `E2E_EMAIL`, `E2E_PASSWORD` trong `<workspace>/.zenify/.env` (xem [Credential dev](/guides/env)). Với broker, thêm `--role <role>` (`administrator`, `supervisor`, `team_leader`, `agent`, `sale`, `sale_team_leader`) để đăng nhập bằng role khác, state ghi vào `~/.zenify/playwright/state-<role>.json`. `zenify e2e run` và `zenify visual check` cũng nhận `--role`. `--role` mà không có broker thì lệnh báo lỗi và thoát mã 2. Riêng `e2e login`, `e2e run --local` và `visual check`: khi `ZNF_E2E_ACCOUNTS_FILE` khác rỗng, tài khoản của role đọc từ file JSON đó (`{"<role>": {"domain", "email", "password"}}`), không gọi broker và không cần manifest khai `broker:`; `e2e run` chạy Docker nên không đọc biến này. Agent mở phiên bằng `zenify browser -s=<phiên> open`, nạp file đó bằng `zenify browser -s=<phiên> state-load <đường dẫn tuyệt đối lệnh vừa in>`, rồi mới điều hướng. Mỗi lần verify đăng nhập mới, nên không dùng lại phiên cũ. Phiên chính không đăng nhập trình duyệt và không gõ mật khẩu. Sau `zenify up`, các lệnh này và `zenify browser` chạy không hỏi quyền. Nếu bạn bật sandbox Bash, `zenify up` thêm `zenify e2e login *` và `zenify browser *` vào `sandbox.excludedCommands` để lệnh này ghi được `~/.zenify` và gọi được app local. Agent chạy lệnh nguyên dạng, không nối thêm `; echo` hay `| head`, vì lệnh ghép không khớp mục loại trừ và lại bị sandbox chặn.
 
-Agent làm bốn việc trên phần tử bạn vừa đổi:
+Agent làm năm việc trên phần tử bạn vừa đổi:
 
 - Đi tới màn hình có thay đổi và kiểm tra hành vi bạn mô tả.
 - Đo hộp của phần tử so với mép nội dung của container chứa nó, rồi đo một phần tử anh em chưa đổi để biết lệch là do bạn hay có sẵn.
 - Chụp ảnh vùng đổi và đọc lại ảnh để xem chữ có đủ, nút có vừa ô, có gì chồng lên nhau không.
 - Thử giá trị dài, trạng thái rỗng, viewport hẹp nhất có thể, và xem console có lỗi mới không.
+- So màn hình với mốc tham chiếu và liệt kê từng chỗ lệch (xem mục dưới).
+
+### So với design hoặc màn tham chiếu
+
+Một màn hình có thể không tràn, không cắt chữ mà vẫn không giống design. Ship và cook vì vậy đưa mốc tham chiếu vào brief của verifier:
+
+- Spec hoặc task trong plan có dòng `Design:` (link Figma): ship kiểm cache bằng `zenify figma status`, đọc nhẹ design nếu cache chưa có ảnh, rồi đưa link vào brief. Verifier chỉ đọc ảnh design trong cache `~/.zenify/cache/figma`, không gọi Figma; nó chụp màn hình ở cùng chiều rộng với design và đặt hai ảnh cạnh nhau.
+- Không có design: implementer vẫn phải dựng theo một màn cùng loại đã có (skill `znf:react-patterns`, mục Look) và ghi `Reference screen: <route>` trong báo cáo. Ship đưa màn đó vào brief; báo cáo không nêu thì ship nêu một màn cùng loại đã có trong app (`Reference screen: <route>`), ví dụ một màn danh sách cho màn danh sách mới. Không nêu thì verifier so với một phần tử cùng loại chưa đổi trên cùng màn.
+
+Verifier đọc số bằng `getComputedStyle` (cỡ chữ, độ đậm, màu, padding, gap, chiều cao, bo góc) và ghi mỗi chỗ lệch dạng `<phần tử>: design <giá trị> | màn hình <giá trị>`: thiếu hoặc thừa phần tử, sai thứ tự, dùng control thô thay cho component của app, lệch khoảng cách, cỡ chữ, màu, căn lề, thiếu trạng thái design có vẽ (rỗng, lỗi, disabled, loading).
+
+Chỗ lệch design không phải FAIL và không chặn `zenify ui-verify check`, vì design trong cache có thể cũ hơn yêu cầu. Ship phải sửa từng chỗ trong vòng fix, hoặc ghi nó lên dòng `look:` của board và trong PR dạng `design differs: … — <lý do giữ>`. Design đã đổi thì chạy `/znf:figma-pull --refresh <link>` trước khi ship.
 
 Kết quả trả về là một verdict PASS, FAIL, BLOCKED hoặc PARTIAL cho từng điểm kiểm, kèm số đo bằng pixel. Ảnh chụp nằm ở `~/.zenify/playwright/sessions/<phiên>/.playwright-cli/`, ngoài repo; `zenify browser` in đường dẫn tuyệt đối. Mỗi verifier có một phiên riêng (`-s=<phiên>`) với trình duyệt và thư mục riêng, nên nhiều verifier chạy song song được, trong cùng session hay khác session. Kit cài `@playwright/cli@0.1.22` và Chromium 1247 vào `~/.zenify/playwright/cli/pkg` khi bạn chạy `zenify up`; `zenify up` cũng gỡ Playwright MCP do kit từng đăng ký và giữ bản bạn tự cấu hình.
 
@@ -123,6 +135,7 @@ Task chỉ ghi "test màn tạo ticket" không đủ. Skill sẽ hỏi lại th�
 
 ## Quyết định thuộc về bạn
 
+- Sửa chỗ lệch design verifier liệt kê, hay giữ và ghi lý do trong PR.
 - Sửa layout theo verdict FAIL, hay chấp nhận vì lệch có sẵn ở phần tử anh em. Verifier ghi screen FAIL với `--verdict fail`, nên `check` ra `required`; muốn chấp nhận thì thêm comment `znf:ui-verify-ok: <lý do>` vào một file nguồn đã đổi để `zenify ui-verify check` ghi `waived`.
 - Cập nhật baseline ảnh khi giao diện đổi có chủ ý.
 - Thêm route mới vào `routes.json` khi bạn tạo màn mới.
@@ -149,7 +162,8 @@ Task chỉ ghi "test màn tạo ticket" không đủ. Skill sẽ hỏi lại th�
 
 <!-- Nguồn (cho người bảo trì, không hiển thị):
 - `internal/plugin/assets/znf/skills/ship/SKILL.md`, bước 4: điều kiện bật kiểm thử UI, thứ tự visual check, ui-verifier, e2e
-- `internal/plugin/assets/znf/agents/ui-verifier.md`: phương pháp đo, screenshot, verdict
+- `internal/plugin/assets/znf/agents/ui-verifier.md`: phương pháp đo, screenshot, so với design, verdict
+- `internal/plugin/assets/znf/skills/ship/references/ui-verification-notes.md`: mốc tham chiếu trong brief của verifier
 - `internal/plugin/assets/znf/skills/e2e/SKILL.md`: khi nào viết journey, quy tắc lint, layout `.znf/e2e`
 - `internal/cli/visual_cmd.go`, `internal/cli/e2e_cmd.go`: cờ và thông điệp lỗi
 -->

@@ -9,7 +9,11 @@ Agent chỉ quan sát và báo cáo, không tự sửa code. Nó lái trình duy
 
 ## Kết quả trả về
 
-Một câu trả lời PASS, FAIL, BLOCKED, hoặc PARTIAL cho từng phần đã kiểm, kèm bằng chứng hành vi đã lái qua, số đo bố cục cụ thể, và số lỗi console mới so với lỗi đã có từ trước. Không dán nguyên cây DOM hay toàn bộ log console.
+Một câu trả lời PASS, FAIL, BLOCKED, hoặc PARTIAL cho từng phần đã kiểm, kèm bằng chứng hành vi đã lái qua, số đo bố cục cụ thể, số lỗi console mới so với lỗi đã có từ trước, và danh sách chỗ lệch so với design hoặc màn tham chiếu. Không dán nguyên cây DOM hay toàn bộ log console.
+
+## So với design
+
+Sau khi đo, agent so màn hình vừa render với một mốc tham chiếu. Brief có dòng `Design:` (link Figma) thì agent đọc ảnh design trong cache cục bộ `~/.zenify/cache/figma` qua `zenify figma status` và đặt cạnh ảnh chụp của mình; agent không gọi Figma, nên link chưa có trong cache được ghi là "not compared". Không có design thì agent so với màn `Reference screen:` mà brief nêu, hoặc với một phần tử cùng loại chưa đổi trên cùng màn, bằng số đo `getComputedStyle` (cỡ chữ, màu, padding, gap, bo góc). Mỗi chỗ lệch ghi dạng `<phần tử>: design <giá trị> | màn hình <giá trị>`. Chỗ lệch design không tự biến PASS thành FAIL và không vào `zenify ui-verify record`, vì design trong cache có thể cũ hơn yêu cầu: người gọi sửa hoặc ghi lại lý do giữ.
 
 ## Lưu ý
 

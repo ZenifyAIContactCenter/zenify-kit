@@ -175,6 +175,14 @@ lever, not a live switch. Any UI surface guarding on this same flag (menu entry,
 route, button) has to read it consistently, or a user can reach a route the menu
 hid.
 
+## Look: a design, or a reference screen
+
+No `_Design:` line is not a free hand. Before writing JSX:
+
+- Read one existing screen of the same kind (list, form dialog, detail page) and copy its structure, spacing, button order, empty and loading states. Report it as `Reference screen: <route>`.
+- Use the repo's own components and theme tokens; no new raw control, hex color or one-off pixel value.
+- Draw loading, empty, error, disabled and a long value.
+
 ## Cross-refs
 
 - Pair this skill with Vercel's community skill for React composition and
