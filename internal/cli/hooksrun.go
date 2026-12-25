@@ -31,7 +31,8 @@ var planeGuardRun = func(w io.Writer) int { return runPlaneGuard(os.Stdin, w) }
 // make CC report an error for any other reason. wsRoot == "" means "outside a
 // workspace" => no-op, except for write-guard, which runs first because it
 // derives the workspace from the target file path, not from the hook's cwd,
-// autonomous-guard and plane-guard, which need no workspace (the Plane MCP is global).
+// autonomous-guard and plane-guard, which also run without one (the Plane MCP is
+// global; with no workspace to resolve, plane-guard denies every state write).
 func dispatchHook(id, wsRoot string, w io.Writer) int {
 	noop := func() int { fmt.Fprintln(w, "{}"); return 0 }
 	if id == "write-guard" {
