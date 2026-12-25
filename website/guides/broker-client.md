@@ -142,7 +142,7 @@ Sau khi `zenify up --apply`, khởi động lại Claude Code để MCP gắn v�
 | `item_move` | Chuyển việc ZEN-n/OPS-n sang Backlog, Todo, In Progress, On Staging, Ready for Release, Done hoặc Cancelled dưới danh tính của bạn; Zenie kiểm quyền và trạng thái rồi đồng bộ Plane. Claude Code luôn hỏi bạn trước khi chạy (luật ask của kit). Chỉ có khi Zenie bật `ZENIE_MCP_ITEM_MOVE` |
 | `item_find`, `item_read`, `product_index`, `product_read`, `error_list`, `error_detail` | Chính các tool Zenie dùng khi bạn hỏi nó trên Telegram, chạy dưới danh tính của bạn. Chỉ có khi Zenie đang bật tool đó cho bạn |
 
-Finding do model viết từ nội dung PR: agent phải tự kiểm lại với code trước khi sửa. Ghi vào Plane vẫn đi qua `zenify-plane` (xem dưới); ngoài `item_move` và hai tool review trên, Zenie không nhận lệnh ghi qua MCP; đặt state qua `zenify-plane` bị hook chặn và chỉ sang `item_move`.
+Finding do model viết từ nội dung PR: agent phải tự kiểm lại với code trước khi sửa. Ghi vào Plane vẫn đi qua `zenify-plane` (xem dưới); ngoài `item_move` và hai tool review trên, Zenie không nhận lệnh ghi qua MCP; đặt state qua `zenify-plane` ở project do Zenie chuyển state (ZEN, OPS) bị hook chặn và chỉ sang `item_move`; project khác đi theo đường ghi bình thường, còn không xác định được project thì hook cũng chặn.
 
 ## Plane cho agent
 
