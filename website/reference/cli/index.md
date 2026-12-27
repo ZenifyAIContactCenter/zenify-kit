@@ -120,6 +120,7 @@ Mỗi lệnh có một trang riêng với cú pháp, cờ và ví dụ. Nội du
 | [zenify plane auto](./zenify_plane_auto) | Tự tạo việc Plane ở project repo khai báo và in key; lỗi thì bỏ qua, thoát 0. |
 | [zenify plane create](./zenify_plane_create) | Tạo work item Plane giao cho chính bạn và in key kèm URL. |
 | [zenify plane declared](./zenify_plane_declared) | In project Plane, các key hợp lệ và label mà repo khai báo, dạng JSON. |
+| [zenify plane relate](./zenify_plane_relate) | Ghi quan hệ blocked by giữa các work item Plane. |
 | [zenify pm](./zenify_pm) | Chọn đúng package manager JS của project (pnpm, yarn, npm, bun) rồi chạy nó, để không sinh thêm lockfile thứ hai. |
 | [zenify redis-read](./zenify_redis-read) | Chạy một lệnh Redis chỉ đọc qua credential broker. |
 | [zenify release-note](./zenify_release-note) | Ghi một commit ghi chú release mang metadata rủi ro, để release report đọc sau. |

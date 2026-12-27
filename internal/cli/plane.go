@@ -22,7 +22,7 @@ func newPlaneCmd() *cobra.Command {
 		Use:   "plane",
 		Short: "Làm việc với Plane bằng PAT của chính dev", //znf:allow-lang
 	}
-	c.AddCommand(newPlaneCreateCmd(), newPlaneDeclaredCmd(), newPlaneAutoCmd())
+	c.AddCommand(newPlaneCreateCmd(), newPlaneDeclaredCmd(), newPlaneAutoCmd(), newPlaneRelateCmd())
 	return c
 }
 
