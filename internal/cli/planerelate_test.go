@@ -15,7 +15,7 @@ func fakePlaneRelate(t *testing.T, made string, posts *[]map[string]any) {
 	const root = "/api/v1/workspaces/zenify/"
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n, isItem := strings.CutPrefix(r.URL.Path, root+"work-items/KB-")
-		n = strings.TrimSuffix(n, "/")
+		n = strings.TrimLeft(strings.TrimSuffix(n, "/"), "0")
 		switch {
 		case isItem && strings.Contains("1234", n):
 			_, _ = io.WriteString(w, `{"id":"i-`+n+`","project":"p-kb"}`)
@@ -51,6 +51,8 @@ func TestPlaneRelate(t *testing.T) {
 		{"refuses a two-way block", one, "", "KB-4 is already blocked by KB-1", []string{"KB-1", "--blocked-by", "KB-3,KB-4"}, 0},
 		{"unknown key writes nothing", one, "", "KB-9", []string{"KB-1", "--blocked-by", "KB-3,KB-9"}, 0},
 		{"itself", one, "", "itself", []string{"KB-1", "--blocked-by", "kb-1"}, 0},
+		{"itself under another spelling", one, "", "same work item", []string{"KB-1", "--blocked-by", "KB-01"}, 0},
+		{"same blocker twice under two spellings", one, "KB-3: added", "", []string{"KB-1", "--blocked-by", "KB-3,KB-03"}, 1},
 		{"bad key", one, "", "not a work item key", []string{"KB-1", "--blocked-by", "../x"}, 0},
 		{"no flag", one, "", "--blocked-by is required", []string{"KB-1"}, 0},
 		{"plane recorded none", `[]`, "", "recorded 0 of 1", []string{"KB-1", "--blocked-by", "KB-3"}, 1},

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -132,6 +133,13 @@ func planeRelate(p planeAPI, ws, key string, blockers []string) (added, had []st
 		r, err := resolve(b)
 		if err != nil {
 			return nil, nil, err
+		}
+		// ZEN-1 and ZEN-01 are the same item to Plane, so compare ids, not keys.
+		if r.ID == item.ID {
+			return nil, nil, fmt.Errorf("%s and %s are the same work item; nothing added", key, b)
+		}
+		if slices.Contains(ids, r.ID) {
+			continue
 		}
 		if has(now.Blocking, r.ID) {
 			return nil, nil, fmt.Errorf("%s is already blocked by %s; nothing added", b, key)
