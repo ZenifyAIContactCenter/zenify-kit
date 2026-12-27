@@ -68,6 +68,14 @@ Bạn khai danh sách route trong `.znf/visual/routes.json` của repo. Mỗi ro
 ]
 ```
 
+App hiện hộp thoại ngay sau khi đăng nhập (nhắc bật xác thực 2 lớp, tour hướng dẫn) thì hộp thoại che mọi route. Khai selector của nút đóng nó trong file tùy chọn `.znf/visual/visual.config.json`:
+
+```json
+{ "dismissAfterLogin": ["[role=dialog] button.later"] }
+```
+
+Sau khi đăng nhập, mỗi selector hiện ra trong 5 giây được bấm và phải biến mất; selector không hiện thì bỏ qua. Bước này chạy trước khi lưu storage state, nên trạng thái "đã đóng" mà app ghi vào localStorage hay cookie áp cho mọi route. `.znf/e2e/e2e.config.json` nhận trường `dismissAfterLogin` giống vậy cho journey E2E.
+
 Lệnh mở từng route trong Docker bằng phiên bản Playwright đã ghim, tắt animation, chụp ảnh toàn trang và so với ảnh baseline trong `.znf/visual/__snapshots__`. Lệch thì lệnh in đường dẫn ảnh diff.
 
 ```bash

@@ -62,3 +62,27 @@ func TestHarness_LoginFailureLeaksNoPassword(t *testing.T) {
 		t.Error("the setup project must run with trace off")
 	}
 }
+
+// A post-login overlay covers every journey unless setup closes it before saving
+// storageState; the selectors come from the repo's e2e.config.json.
+func TestHarness_AuthSetupDismissesDeclaredOverlays(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteHarness(dir); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "auth.setup.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if !strings.Contains(src, "process.env.ZNF_DISMISS_CONFIG") || !strings.Contains(src, ".dismissAfterLogin") {
+		t.Error("auth.setup.ts must read dismissAfterLogin from the file ZNF_DISMISS_CONFIG names")
+	}
+	if !strings.Contains(src, "errors.TimeoutError") || !strings.Contains(src, "setTimeout(") {
+		t.Error("auth.setup.ts must skip only timeouts and grow the setup budget per selector")
+	}
+	left, dismiss, save := strings.Index(src, "not.toHaveURL"), strings.Index(src, "await dismissOverlays(page);"), strings.Index(src, "storageState({ path")
+	if left < 0 || dismiss < left || save < dismiss {
+		t.Error("auth.setup.ts must dismiss overlays after leaving /login and before saving storageState")
+	}
+}
