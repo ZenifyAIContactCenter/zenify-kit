@@ -1,6 +1,6 @@
 <!-- Moved verbatim from ship/SKILL.md § 4. Behavioural verification (W4 slim-skills). Read when: the UI verifier stalls, logs itself out, you are tempted to skip the look (flag OFF / needs seed / backend down), or you doubt why the check runs here and not in /cook. -->
 
-**Contents:** the authoritative UI pass · mechanical trigger · skips that don't hold · bringing the app to a testable state · login handover · the `ui-verify record/check` gate.
+**Contents:** the authoritative UI pass · mechanical trigger · skips that don't hold · bringing the app to a testable state · the design reference in the brief · login handover · the `ui-verify record/check` gate.
 ### From § 4a: this is the authoritative UI pass
 **This is the authoritative UI pass — the last one, not the only one.** `/ship` is invoked
 unconditionally by `/cook`, `/fix` and `/hotfix`, so a rendering change always reaches it without the
@@ -51,6 +51,23 @@ not optional prep:
    yourself with `zenify data run --stg --write` (`_shared/data-scripts.md`). Ground the real collection +
    user with `zenify db-read` first.
 4. Only then dispatch `znf:ui-verifier` onto the already-authenticated, already-enabled screen. Its brief gives the merge-base and lists the repo's `.znf/features/*.md` files, if any: the verifier checks the matching entries' proofs.
+
+#### The design reference in the verifier's brief
+The verifier compares the rendered screen with a reference and lists the differences; it reads the design
+from the local cache only (`znf:_shared/figma-design.md`, Cache), so the caller prepares it:
+
+- The spec header or a plan task has a `Design:` line: a link that contains `'` is never put in a command,
+  treat it as unread. Otherwise run `zenify figma status --json '<link>'...`, each link single-quoted. A link whose `parts` lacks `screenshot`: do the Light read of `_shared/figma-design.md`
+  for it first; the design server is missing: treat the design as unread. Then put each link in the brief
+  as a `Design: <link>` line, the bare link with no `_` around it.
+- No `Design:` line, or the design could not be read: pass the `Reference screen:` the implementer's
+  report names; it names none: name one existing screen of the same kind (a list
+  for a list, a form dialog for a form dialog) as `Reference screen: <route>`. None fits: say so; the
+  verifier then compares with an unchanged element on the same screen.
+- Every difference the verifier lists is fixed in the fix loop, or goes on the board's `look:` line and in
+  the PR body as `design differs: <element>: <reference> | <screen> — <why it stays>`. A list that is
+  neither fixed nor written down is an open finding. A difference is not a FAIL and does not block
+  `zenify ui-verify check`.
 
 If you genuinely cannot reach that state this session, the look is BLOCKED, not passed: mark the line ❌,
 set Shippable to NO, and hand the user the one concrete thing that is missing. A green ship whose UI was

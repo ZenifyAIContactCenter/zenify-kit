@@ -40,6 +40,9 @@ Subagent (general-purpose):
     Your brief may carry a `_Design: <fileKey>:<nodeId>_` line: before writing UI code, follow
     "Deep read" in `znf:_shared/figma-design.md` for that node. `_Design: unread <link>_` → retry
     the read once; still unreadable → report NEEDS_CONTEXT, never guess the screen.
+    No `_Design:` line and the task renders UI: before writing it, read one existing screen of the
+    same kind in the repo, build yours like it (its components, spacing, states), and name it in
+    your report as `Reference screen: <route>`.
 
     ## Your Job
 

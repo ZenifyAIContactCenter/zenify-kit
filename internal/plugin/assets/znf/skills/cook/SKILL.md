@@ -81,7 +81,7 @@ If the plan has a `## Stack` block, `gh stack --help` must run; if not, stop bef
 
 **`Skill(znf:subagent-driven-development)`** at every size, told it runs under `/cook`, worktree exists (verify, not create). **Under `/cook` SDD skips its own final review**: `/ship` step 5 reviews the branch and picks up the ledger's `minor (deferred)` and `parked` lines.
 
-**A task the plan flagged — and only the plan — is verified before its ledger line:** after its reviewer passes and **before** appending `Task <N>: complete`, `Skill(znf:run)` for the URL, then `znf:ui-verifier` on **that deliverable only**; the verdict joins the line; verifiers run in parallel, distinct session name each. Unlooked-at: `Task <N>: complete (commits …, review clean — appearance not checked)`.
+**A task the plan flagged — and only the plan — is verified before its ledger line:** after its reviewer passes and **before** appending `Task <N>: complete`, `Skill(znf:run)` for the URL, then `znf:ui-verifier` on **that deliverable only**, design link in its brief; the verdict joins the line; verifiers run in parallel, distinct session name each. Unlooked-at: `Task <N>: complete (commits …, review clean — appearance not checked)`.
 
 ## Step 6b: Test-traceability (`znf:standards`) — advisory
 
@@ -97,7 +97,7 @@ Steps 0–5 run in the **main loop** on Opus. Unlisted effort: default.
 
 | Step | Runs as | Model / effort |
 |---|---|---|
-| 4 Scout | **`scout` agent** | sonnet (pinned in the agent definition) |
+| 4 Scout | **`scout` agent** | sonnet (pinned) |
 | 6 Implement | subagents via SDD | plan's `**Model:**` line (default sonnet); `FAIL=2` → opus; `xhigh` on sonnet+ only |
 | 6 Fix loop | r1-3 same implementer · r4-5 fresh, +1 tier | unchanged · `opus` **`xhigh`** |
 | 6/7 UI check | `znf:ui-verifier` agent | sonnet (pinned) |
