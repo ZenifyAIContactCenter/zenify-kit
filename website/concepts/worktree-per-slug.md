@@ -69,8 +69,9 @@ Yêu cầu không có mã Plane, repo đã khai project và đã có kế hoạc
 - `zenify plane declared [--repo <path>]`: in JSON `{project, keys, labels, error}` của repo.
 - `zenify plane auto "<tiêu đề>" [--description] [--label nhóm/tên] [--repo]`: tạo việc ở project đã khai, in đúng mã.
 - `zenify plane create "<tiêu đề>" [--project] [--label nhóm/tên] [--repo]`: tạo việc và in mã kèm URL; repo đã khai project thì mặc định dùng project đó.
+- `zenify plane relate <mã> --blocked-by <mã>`: ghi việc nào phải chờ việc nào.
 
-Tham chiếu từng lệnh: [`zenify plane declared`](/reference/cli/zenify_plane_declared), [`zenify plane auto`](/reference/cli/zenify_plane_auto), [`zenify plane create`](/reference/cli/zenify_plane_create).
+Tham chiếu từng lệnh: [`zenify plane declared`](/reference/cli/zenify_plane_declared), [`zenify plane auto`](/reference/cli/zenify_plane_auto), [`zenify plane relate`](/reference/cli/zenify_plane_relate), [`zenify plane create`](/reference/cli/zenify_plane_create).
 
 ## Liên quan
 
