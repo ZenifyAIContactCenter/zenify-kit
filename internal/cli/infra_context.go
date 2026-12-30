@@ -90,7 +90,7 @@ func (d infraDeps) targetFor(cmd *cobra.Command, local, stg bool, stgOnly ...str
 func (d infraDeps) contextCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "context [local|staging]",
-		Short: "Print or set where infra env, ui and logs run (local or staging)",
+		Short: "In hoặc đặt nơi chạy infra env, ui và logs (local hoặc staging)", //znf:allow-lang
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			home := d.zenifyDir()
