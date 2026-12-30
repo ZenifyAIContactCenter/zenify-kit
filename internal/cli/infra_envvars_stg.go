@@ -33,7 +33,11 @@ type stgDeps struct {
 	kube    func(kubeconfig string) stgenv.Kube
 	// forward port-forwards OpenBao and returns its base URL and a stop func.
 	forward func(ctx context.Context, k stgenv.Kube, ob manifest.OpenBao) (string, func() error, error)
-	http    *http.Client // nil means the Bao default
+	// hold port-forwards OpenBao on localPort until stopped; done yields an
+	// error if kubectl exits.
+	hold func(ctx context.Context, k stgenv.Kube, ob manifest.OpenBao, localPort int) (string, <-chan error, func() error, error)
+	open func(url string) error // a page in a browser
+	http *http.Client           // nil means the Bao default
 }
 
 func defaultStgDeps() stgDeps {
@@ -54,6 +58,8 @@ func defaultStgDeps() stgDeps {
 			return stgenv.Kube{R: infra.ExecBuildRunner(), Kubeconfig: kc}
 		},
 		forward: forwardOpenBao,
+		hold:    holdOpenBao,
+		open:    openBrowser,
 	}
 }
 
@@ -66,6 +72,11 @@ const (
 )
 
 func forwardOpenBao(ctx context.Context, k stgenv.Kube, ob manifest.OpenBao) (string, func() error, error) {
+	base, _, stop, err := holdOpenBao(ctx, k, ob, 0)
+	return base, stop, err
+}
+
+func holdOpenBao(ctx context.Context, k stgenv.Kube, ob manifest.OpenBao, localPort int) (string, <-chan error, func() error, error) {
 	client := &http.Client{Timeout: probeTimeout}
 	probe := func(base string) error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/sys/health", nil)
@@ -79,8 +90,7 @@ func forwardOpenBao(ctx context.Context, k stgenv.Kube, ob manifest.OpenBao) (st
 		// any answer means the port-forward reaches OpenBao
 		return resp.Body.Close()
 	}
-	base, _, stop, err := stgenv.OpenForward(ctx, k, ob, 0, probe, forwardWait)
-	return base, stop, err
+	return stgenv.OpenForward(ctx, k, ob, localPort, probe, forwardWait)
 }
 
 // stgNameRe is a valid --app or --kv: it goes into a label selector and a KV path.

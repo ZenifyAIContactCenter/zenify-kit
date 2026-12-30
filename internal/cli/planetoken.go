@@ -28,16 +28,19 @@ type planeTokenDeps struct {
 
 func defaultPlaneTokenDeps() planeTokenDeps {
 	return planeTokenDeps{
-		ask: func(prompt string) (string, error) { return askHidden(os.Stdout, prompt) },
-		open: func(url string) error {
-			name := "xdg-open"
-			if runtime.GOOS == "darwin" {
-				name = "open"
-			}
-			return exec.Command(name, url).Start() //nolint:gosec // G204 -- fixed opener; url is the manifest's Plane URL plus a fixed path
-		},
+		ask:   func(prompt string) (string, error) { return askHidden(os.Stdout, prompt) },
+		open:  openBrowser,
 		check: checkPlanePAT,
 	}
+}
+
+// openBrowser starts the desktop opener on url.
+func openBrowser(url string) error {
+	name := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		name = "open"
+	}
+	return exec.Command(name, url).Start() //nolint:gosec // G204 -- fixed opener; url comes from the manifest or a local port-forward, plus a fixed path
 }
 
 // askHidden writes prompt to w and reads one line from the terminal on stdin
