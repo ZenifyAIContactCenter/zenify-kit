@@ -41,8 +41,8 @@ func wantCalls(t *testing.T, got [][]string, want ...string) {
 	}
 }
 
-// Three labelled Deployments of two apps, one without the label and one whose
-// label lacks the suffix.
+// Deployments of two apps, one without the label and one whose label lacks the
+// suffix, so it is not an app.
 const deployList = `{"items":[
  {"metadata":{"name":"css","labels":{"app.kubernetes.io/instance":"css-staging"}}},
  {"metadata":{"name":"chat-a","labels":{"app.kubernetes.io/instance":"chatting-staging"}}},
@@ -70,7 +70,7 @@ func TestDeploymentsUnknownAppListsAvailable(t *testing.T) {
 		return []byte(deployList), nil
 	}}
 	_, err := Deployments(context.Background(), Kube{R: r, Kubeconfig: "/k"}, deployBao, "nope")
-	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "chatting, css, redis") {
+	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.HasSuffix(err.Error(), "available apps: chatting, css") {
 		t.Fatalf("got %v, want error listing apps", err)
 	}
 	wantCalls(t, r.calls,
@@ -115,10 +115,26 @@ func TestRestartFailureSkipsOnlyItsWait(t *testing.T) {
 		"rollout status deploy/b -n staging --timeout 1m0s")
 }
 
+func TestDeploymentsNoAppAtAll(t *testing.T) {
+	r := &deployRunner{reply: func(args []string) ([]byte, error) {
+		if slices.Contains(args, "-l") {
+			return nil, nil
+		}
+		return []byte(`{"items":[]}`), nil
+	}}
+	_, err := Deployments(context.Background(), Kube{R: r, Kubeconfig: "/k"}, deployBao, "nope")
+	if err == nil || !strings.HasSuffix(err.Error(), "available apps: none") {
+		t.Fatalf("got %v, want none", err)
+	}
+}
+
+// Without --tail a selector shows 10 lines per container, and following more
+// than 5 pods fails without --max-log-requests.
 func TestLogsArgs(t *testing.T) {
-	got := strings.Join(LogsArgs(deployBao, "chatting", true), " ")
-	want := "logs -n staging -l app.kubernetes.io/instance=chatting-staging --all-containers --prefix -f"
-	if got != want {
-		t.Fatalf("got %q, want %q", got, want)
+	const base = "logs -n staging -l app.kubernetes.io/instance=chatting-staging --all-containers --prefix --tail=200"
+	for follow, want := range map[bool]string{false: base, true: base + " -f --max-log-requests=50"} {
+		if got := strings.Join(LogsArgs(deployBao, "chatting", follow), " "); got != want {
+			t.Errorf("follow=%v: got %q, want %q", follow, got, want)
+		}
 	}
 }

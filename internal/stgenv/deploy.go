@@ -35,6 +35,9 @@ func Deployments(ctx context.Context, k Kube, ob manifest.OpenBao, app string) (
 	if err != nil {
 		return nil, fmt.Errorf("no Deployment for app %q in namespace %s, and listing apps failed: %w", app, ob.AppNamespace, err)
 	}
+	if len(apps) == 0 {
+		apps = []string{"none"}
+	}
 	return nil, exitcode.New(exitcode.BadArgs, fmt.Errorf("no Deployment for app %q in namespace %s; available apps: %s",
 		app, ob.AppNamespace, strings.Join(apps, ", ")))
 }
@@ -58,8 +61,9 @@ func Apps(ctx context.Context, k Kube, ob manifest.OpenBao) ([]string, error) {
 	}
 	var apps []string
 	for _, item := range list.Items {
-		if v := item.Metadata.Labels[instanceLabel]; v != "" {
-			apps = append(apps, strings.TrimSuffix(v, ob.InstanceSuffix))
+		v := item.Metadata.Labels[instanceLabel]
+		if app, ok := strings.CutSuffix(v, ob.InstanceSuffix); ok && app != "" {
+			apps = append(apps, app)
 		}
 	}
 	slices.Sort(apps)
@@ -92,9 +96,9 @@ func Restart(ctx context.Context, k Kube, ob manifest.OpenBao, names []string, t
 // LogsArgs builds the kubectl arguments tailing every pod of app; run them
 // through Kube so the kubeconfig is prefixed.
 func LogsArgs(ob manifest.OpenBao, app string, follow bool) []string {
-	args := []string{"logs", "-n", ob.AppNamespace, "-l", appSelector(ob, app), "--all-containers", "--prefix"}
+	args := []string{"logs", "-n", ob.AppNamespace, "-l", appSelector(ob, app), "--all-containers", "--prefix", "--tail=200"}
 	if follow {
-		args = append(args, "-f")
+		args = append(args, "-f", "--max-log-requests=50")
 	}
 	return args
 }
