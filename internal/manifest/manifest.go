@@ -123,6 +123,7 @@ type Manifest struct {
 	SecretKeys []SecretKey `yaml:"secretKeys"` // env keys kept in <workspace>/.zenify/.env; names only, values never distributed
 	Broker     *Broker     `yaml:"broker"`     // credential broker; nil = every command keeps its pre-broker behaviour
 	Plane      *Plane      `yaml:"plane"`      // self-hosted Plane for the per-dev Plane MCP; nil = the kit does not touch Plane
+	OpenBao    *OpenBao    `yaml:"openbao"`    // staging OpenBao; nil = no staging context
 }
 
 // Plane locates the self-hosted Plane instance. The per-dev token is never here.
@@ -177,6 +178,11 @@ func Parse(b []byte, label string) (*Manifest, error) {
 		}
 		if !planeWorkspaceRe.MatchString(m.Plane.Workspace) {
 			return nil, fmt.Errorf("manifest %s: plane.workspace không hợp lệ", label) //znf:allow-lang
+		}
+	}
+	if m.OpenBao != nil {
+		if err := m.OpenBao.validate(label); err != nil {
+			return nil, err
 		}
 	}
 	return &m, nil

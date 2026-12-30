@@ -11,6 +11,16 @@ broker:
 plane:
   url: https://plane.zenify.vn
   workspace: zenify
+# Staging OpenBao for `zenify infra --stg`: names only; each dev brings their own kubeconfig and login.
+openbao:
+  namespace: openbao
+  service: openbao
+  port: 8200
+  appNamespace: staging
+  instanceSuffix: -staging
+  kvMount: env
+  kvPrefix: staging
+  uiUser: dev
 secretKeys:
   - name: PLANE_API_KEY
     description: Plane personal access token of this developer, used by the zenify-plane MCP
