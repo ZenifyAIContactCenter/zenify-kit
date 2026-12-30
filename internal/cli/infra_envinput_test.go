@@ -63,6 +63,8 @@ func TestParseSetArgs_RejectsWithoutTheValue(t *testing.T) {
 		{"outer space", []string{"PASS=-"}, "s3cret b ", nil, "outer spaces"},
 		{"second newline kept", []string{"PASS=-"}, "s3cret\n\n", nil, "newline"},
 		{"prompted quote and hash", []string{"PASS"}, "", []string{"s3cret'#", "s3cret'#"}, "both ' and #"},
+		{"stdin is a terminal", []string{"PASS=-"}, "s3cret", []string{"unused"}, "PASS=- reads the value from stdin"},
+		{"empty prompt", []string{"PASS"}, "", []string{"", ""}, "value for PASS is empty"},
 		{"bare non-key", []string{"s3cret!"}, "", nil, "argument 1"},
 		{"bad key before any prompt", []string{"PASS", "1BAD=s3cret"}, "", []string{"unused"}, "1BAD"},
 	} {

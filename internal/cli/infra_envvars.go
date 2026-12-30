@@ -164,11 +164,15 @@ func (d infraDeps) restart(ctx context.Context, out io.Writer, slug, app string,
 }
 
 func (d infraDeps) runEnvSet(ctx context.Context, out io.Writer, o envVarsOpts, args []string) error {
-	keys, vals, err := parseSetArgs(args, d.valueInput)
-	if err != nil {
+	// hidden values are collected only once the arguments and the target are good
+	if _, err := checkSetArgs(args, d.valueInput); err != nil {
 		return err
 	}
 	slug, w, err := d.envVarsTarget(o)
+	if err != nil {
+		return err
+	}
+	keys, vals, err := parseSetArgs(args, d.valueInput)
 	if err != nil {
 		return err
 	}

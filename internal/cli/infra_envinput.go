@@ -26,30 +26,54 @@ func defaultValueInput() valueInput {
 	}
 }
 
-// parseSetArgs reads the arguments of `env set`: KEY=value, KEY (hidden prompt,
-// asked twice) or KEY=- (stdin). keys are in argument order, listed once; the
-// last value of a key wins. No error ever contains a value.
-func parseSetArgs(args []string, in valueInput) ([]string, map[string]string, error) {
-	// every argument is checked before the first prompt or stdin read
-	fromStdin := 0
+// checkSetArgs validates the arguments of `env set` without prompting or
+// reading stdin, and returns the keys whose value parseSetArgs has to ask for or
+// read. A command runs it, then its own target checks, then parseSetArgs, so
+// nobody types a secret into a command that was going to fail. No error ever
+// contains a value.
+func checkSetArgs(args []string, in valueInput) ([]string, error) {
+	var hidden []string
+	fromStdin, stdinKey := 0, ""
 	for i, a := range args {
 		k, v, ok := strings.Cut(a, "=")
 		// a bare argument that is no key may be a pasted value: do not echo it
 		if !ok && !envKeyRe.MatchString(k) {
-			return nil, nil, exitcode.New(exitcode.BadArgs, fmt.Errorf("argument %d: expected KEY=VALUE, KEY or KEY=-", i+1))
+			return nil, exitcode.New(exitcode.BadArgs, fmt.Errorf("argument %d: expected KEY=VALUE, KEY or KEY=-", i+1))
 		}
 		if err := checkEnvKey(k); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		if !ok && !in.isTTY() {
-			return nil, nil, exitcode.New(exitcode.BadArgs, fmt.Errorf("argument %d: no terminal to prompt on: pass %s=- and pipe the value on stdin", i+1, k))
-		}
-		if v == "-" {
-			fromStdin++
+		switch {
+		case !ok:
+			if !in.isTTY() {
+				return nil, exitcode.New(exitcode.BadArgs, fmt.Errorf("argument %d: no terminal to prompt on: pass %s=- and pipe the value on stdin", i+1, k))
+			}
+			hidden = append(hidden, k)
+		case v == "-":
+			fromStdin, stdinKey = fromStdin+1, k
+			hidden = append(hidden, k)
+		default:
+			if err := checkEnvValue(k, v); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if fromStdin > 1 {
-		return nil, nil, exitcode.New(exitcode.BadArgs, errors.New("only one argument can read from stdin (=-)"))
+		return nil, exitcode.New(exitcode.BadArgs, errors.New("only one argument can read from stdin (=-)"))
+	}
+	// a terminal would echo what is typed
+	if fromStdin == 1 && in.isTTY() {
+		return nil, exitcode.New(exitcode.BadArgs, fmt.Errorf("%s=- reads the value from stdin: pipe it in, or pass %s alone to be prompted", stdinKey, stdinKey))
+	}
+	return hidden, nil
+}
+
+// parseSetArgs reads the arguments of `env set`: KEY=value, KEY (hidden prompt,
+// asked twice) or KEY=- (piped stdin). keys are in argument order, listed once;
+// the last value of a key wins. No error ever contains a value.
+func parseSetArgs(args []string, in valueInput) ([]string, map[string]string, error) {
+	if _, err := checkSetArgs(args, in); err != nil {
+		return nil, nil, err
 	}
 	vals := map[string]string{}
 	var keys []string
@@ -87,6 +111,9 @@ func promptValue(k string, in valueInput) (string, error) {
 	}
 	if first != again {
 		return "", exitcode.New(exitcode.BadArgs, fmt.Errorf("values for %s do not match", k))
+	}
+	if first == "" {
+		return "", exitcode.New(exitcode.BadArgs, fmt.Errorf("value for %s is empty", k))
 	}
 	return first, nil
 }

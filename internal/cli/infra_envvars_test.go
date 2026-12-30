@@ -349,3 +349,17 @@ func TestInfraEnvSet_StdinValueNeverInArgv(t *testing.T) {
 		t.Fatalf("value in the output: %q %q", out, errOut)
 	}
 }
+
+// Nobody types a secret into a command that then fails on its flags.
+func TestInfraEnvSet_NoPromptBeforeTargetChecks(t *testing.T) {
+	d, c := envVarsInfra(t)
+	in, prompts := fakeValueInput("", "s3cret", "s3cret")
+	d.valueInput = in
+	_, _, err := runInfra(d, "env", "set", "PASS", "--local", "--slug", "x")
+	if exitcode.Code(err) != exitcode.BadArgs || !strings.Contains(err.Error(), "--app is required") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*prompts) != 0 || len(c.calls) != 0 {
+		t.Fatalf("prompts = %q calls = %v", *prompts, c.calls)
+	}
+}
