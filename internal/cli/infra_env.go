@@ -571,21 +571,27 @@ func (d infraDeps) lsRows(ctx context.Context) ([]lsRow, error) {
 
 func (d infraDeps) logsCmd() *cobra.Command {
 	var (
-		local, follow bool
-		slug          string
+		local, stg, follow bool
+		slug, kubeconfig   string
 	)
 	cmd := &cobra.Command{
 		Use:   "logs <svc>",
 		Short: "Xem log của một svc trong env (mặc định env của worktree hiện tại, ngoài worktree là base)", //znf:allow-lang
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireLocal(local); err != nil {
+			target, err := d.targetFor(cmd, local, stg, "kubeconfig")
+			if err != nil {
 				return err
+			}
+			if target == targetStaging {
+				return d.runLogsStg(cmd.Context(), args[0], kubeconfig, follow)
 			}
 			return d.runLogs(cmd.Context(), args[0], slug, follow)
 		},
 	}
-	cmd.Flags().BoolVar(&local, "local", false, "target the local k3s devbox (required)")
+	cmd.Flags().BoolVar(&local, "local", false, "target the local k3s devbox (default unless the context is staging)")
+	cmd.Flags().BoolVar(&stg, "stg", false, "target staging; <svc> is then the app name")
+	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "staging kubeconfig (default: $"+stagingKubeconfigEnv+", else <zenify home>/staging.kubeconfig)")
 	cmd.Flags().StringVar(&slug, "slug", "", "env slug (default: the worktree the current directory is in, else base)")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "follow the log")
 	return cmd

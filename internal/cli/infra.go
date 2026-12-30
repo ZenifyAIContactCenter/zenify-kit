@@ -94,6 +94,7 @@ type infraDeps struct {
 	// valueInput is where `env set` reads hidden values.
 	valueInput valueInput
 
+	stg    stgDeps
 	remote remoteDeps
 }
 
@@ -161,6 +162,7 @@ func defaultInfraDeps() infraDeps {
 		stream:          streamCommand,
 		getenv:          os.Getenv,
 		valueInput:      defaultValueInput(),
+		stg:             defaultStgDeps(),
 		remote: remoteDeps{
 			devicesPath: filepath.Join(zenifyHome(os.Getenv, os.UserHomeDir), device.FileName),
 			run:         infra.ExecRunner(),
@@ -184,7 +186,7 @@ func newInfraCmdWith(d infraDeps) *cobra.Command {
 		Short: "Devbox k3s cục bộ: cài k3s, ArgoCD, platform và env base", //znf:allow-lang
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(d.upCmd(), d.deployCmd(), d.lsCmd(), d.logsCmd(), d.rmCmd(), d.statusCmd(), d.showCmd(), d.targetCmd(), d.downCmd(), d.configCmd(), d.envCmd())
+	cmd.AddCommand(d.upCmd(), d.deployCmd(), d.lsCmd(), d.logsCmd(), d.rmCmd(), d.statusCmd(), d.showCmd(), d.targetCmd(), d.downCmd(), d.configCmd(), d.envCmd(), d.contextCmd())
 	return cmd
 }
 

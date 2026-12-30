@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -22,15 +23,35 @@ var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // envVarsOpts are the flags shared by `zenify infra env` subcommands.
 type envVarsOpts struct {
-	local bool
-	app   string
-	slug  string
+	local, stg bool
+	app        string
+	slug       string
+
+	// staging only
+	kubeconfig, field, kv string
+	yes, noRestart        bool
+	timeout               time.Duration
+
+	// ls only
+	asJSON, reveal bool
 }
 
 func (o *envVarsOpts) bind(cmd *cobra.Command) {
-	cmd.Flags().BoolVar(&o.local, "local", false, "target the local k3s devbox (required)")
+	cmd.Flags().BoolVar(&o.local, "local", false, "target the local k3s devbox (default unless the context is staging)")
+	cmd.Flags().BoolVar(&o.stg, "stg", false, "target staging")
 	cmd.Flags().StringVar(&o.app, "app", "", "repo whose .env keys to manage, e.g. <repo> (required)")
 	cmd.Flags().StringVar(&o.slug, "slug", "", "env slug (default: the worktree the current directory is in)")
+	cmd.Flags().StringVar(&o.kubeconfig, "kubeconfig", "", "staging kubeconfig (default: $"+stagingKubeconfigEnv+", else <zenify home>/staging.kubeconfig)")
+	cmd.Flags().StringVar(&o.kv, "kv", "", "staging KV path name (default: --app)")
+	cmd.Flags().StringVar(&o.field, "field", ".env", "staging field holding a whole .env file")
+}
+
+// bindWrite adds the staging flags of set and unset.
+func (o *envVarsOpts) bindWrite(cmd *cobra.Command) {
+	o.bind(cmd)
+	cmd.Flags().BoolVar(&o.yes, "yes", false, "apply to staging without asking")
+	cmd.Flags().BoolVar(&o.noRestart, "no-restart", false, "write to staging without restarting the Deployments")
+	cmd.Flags().DurationVar(&o.timeout, "timeout", 10*time.Minute, "staging rollout wait per Deployment")
 }
 
 func (d infraDeps) envCmd() *cobra.Command {
@@ -50,10 +71,17 @@ func (d infraDeps) envSetCmd() *cobra.Command {
 		Short: "Ghi biến vào OpenBao rồi restart các Deployment của repo", //znf:allow-lang
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			target, err := d.targetFor(cmd, o.local, o.stg, stgOnlyFlags...)
+			if err != nil {
+				return err
+			}
+			if target == targetStaging {
+				return d.runEnvSetStg(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), o, args)
+			}
 			return d.runEnvSet(cmd.Context(), cmd.OutOrStdout(), o, args)
 		},
 	}
-	o.bind(cmd)
+	o.bindWrite(cmd)
 	return cmd
 }
 
@@ -64,29 +92,45 @@ func (d infraDeps) envUnsetCmd() *cobra.Command {
 		Short: "Xoá biến khỏi OpenBao rồi restart các Deployment của repo", //znf:allow-lang
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return d.runEnvUnset(cmd.Context(), cmd.OutOrStdout(), o, args)
+			target, err := d.targetFor(cmd, o.local, o.stg, stgOnlyFlags...)
+			if err != nil {
+				return err
+			}
+			if target == targetLocal {
+				return d.runEnvUnset(cmd.Context(), cmd.OutOrStdout(), o, args)
+			}
+			for _, k := range args {
+				if err := checkEnvKey(k); err != nil {
+					return err
+				}
+			}
+			return d.runEnvStg(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), "unset", o, args, nil)
 		},
 	}
-	o.bind(cmd)
+	o.bindWrite(cmd)
 	return cmd
 }
 
 func (d infraDeps) envLsCmd() *cobra.Command {
-	var (
-		o              envVarsOpts
-		asJSON, reveal bool
-	)
+	var o envVarsOpts
 	cmd := &cobra.Command{
 		Use:   "ls",
 		Short: "Liệt kê biến trong OpenBao (giá trị ẩn trừ khi --reveal)", //znf:allow-lang
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return d.runEnvLs(cmd.Context(), cmd.OutOrStdout(), o, asJSON, reveal)
+			target, err := d.targetFor(cmd, o.local, o.stg, stgOnlyFlags...)
+			if err != nil {
+				return err
+			}
+			if target == targetStaging {
+				return d.runEnvStg(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), "ls", o, nil, nil)
+			}
+			return d.runEnvLs(cmd.Context(), cmd.OutOrStdout(), o, o.asJSON, o.reveal)
 		},
 	}
 	o.bind(cmd)
-	cmd.Flags().BoolVar(&asJSON, "json", false, `print {"slug","app","keys"} as JSON`)
-	cmd.Flags().BoolVar(&reveal, "reveal", false, "print the values instead of ***")
+	cmd.Flags().BoolVar(&o.asJSON, "json", false, `print {"slug","app","keys"} as JSON ({"context","app","path","kind","keys"} on staging)`)
+	cmd.Flags().BoolVar(&o.reveal, "reveal", false, "print the values instead of ***")
 	return cmd
 }
 
@@ -105,13 +149,10 @@ func checkEnvKey(k string) error {
 	return nil
 }
 
-// envVarsTarget checks --local and --app (a repo some openbaoEnv app of the
+// envVarsTarget checks --app (a repo some openbaoEnv app of the
 // workspace runs), then returns the env slug (--slug, else the worktree the
 // current directory is in) and the workspace.
 func (d infraDeps) envVarsTarget(o envVarsOpts) (string, infra.Workspace, error) {
-	if err := requireLocal(o.local); err != nil {
-		return "", infra.Workspace{}, err
-	}
 	if o.app == "" {
 		return "", infra.Workspace{}, exitcode.New(exitcode.BadArgs, errors.New("--app is required"))
 	}
