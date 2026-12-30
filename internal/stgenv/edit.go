@@ -1,0 +1,197 @@
+package stgenv
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/ZenifyAIContactCenter/zenify-kit/internal/exitcode"
+)
+
+// Kind says how the variables of a secret are stored.
+type Kind int
+
+const (
+	// KindDotenv: one field holds a whole .env file.
+	KindDotenv Kind = iota
+	// KindPerKey: each variable is its own field.
+	KindPerKey
+	// KindConfig: the fields are config files, not variables.
+	KindConfig
+)
+
+// Classify reports the Kind of data: the field named field present → Dotenv;
+// at least one field named like a variable → PerKey; otherwise Config.
+func Classify(data map[string]string, field string, validKey func(string) bool) Kind {
+	if _, ok := data[field]; ok {
+		return KindDotenv
+	}
+	for k := range data {
+		if validKey(k) {
+			return KindPerKey
+		}
+	}
+	return KindConfig
+}
+
+// Change is the effect of an edit on one requested key. Op is add, change,
+// remove or unchanged. It never carries a value.
+type Change struct {
+	Key, Op string
+}
+
+// requestOrder lists the set keys sorted, then the unset keys in argument
+// order, so the reported changes are deterministic. A key both set and unset
+// is rejected.
+func requestOrder(set map[string]string, unset []string) ([]string, error) {
+	keys := make([]string, 0, len(set)+len(unset))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range unset {
+		if _, ok := set[k]; ok {
+			return nil, exitcode.New(exitcode.BadArgs, fmt.Errorf("key %s is both set and unset", k))
+		}
+		keys = append(keys, k)
+	}
+	return keys, nil
+}
+
+// lineKey splits a .env line into the prefix before the key (leading spaces and
+// an optional "export "), the key, and the raw text after the first '='.
+// ok is false for blank, comment and non-assignment lines.
+func lineKey(line string) (prefix, key, raw string, ok bool) {
+	rest := strings.TrimLeft(line, " \t")
+	if after, found := strings.CutPrefix(rest, "export "); found {
+		rest = strings.TrimLeft(after, " \t")
+	}
+	if strings.HasPrefix(rest, "#") {
+		return "", "", "", false
+	}
+	key, raw, found := strings.Cut(rest, "=")
+	if !found || key == "" || strings.ContainsAny(key, " \t") {
+		return "", "", "", false
+	}
+	return line[:len(line)-len(rest)], key, raw, true
+}
+
+// unquote trims raw and strips one surrounding pair of '…' or "…".
+func unquote(raw string) string {
+	v := strings.TrimSpace(raw)
+	if len(v) >= 2 && (v[0] == '\'' || v[0] == '"') && v[len(v)-1] == v[0] {
+		return v[1 : len(v)-1]
+	}
+	return v
+}
+
+// ApplyDotenv edits the .env text. set replaces the first KEY= line (an
+// "export KEY=" line keeps its "export " prefix) with KEY='v', or appends it;
+// unset removes every KEY= line. Every other line stays byte-identical. The
+// output ends with a newline if the input did or a line was appended.
+// changes lists the set keys sorted, then the unset keys in argument order.
+func ApplyDotenv(text string, set map[string]string, unset []string) (out string, changes []Change, err error) {
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		if strings.Contains(set[k], "'") {
+			return "", nil, exitcode.New(exitcode.BadArgs, fmt.Errorf("value of %s contains a single quote, which a .env line cannot hold here: edit it in zenify infra ui", k))
+		}
+	}
+	order, err := requestOrder(set, unset)
+	if err != nil {
+		return "", nil, err
+	}
+
+	trailingNL := strings.HasSuffix(text, "\n")
+	var lines []string
+	if text != "" {
+		lines = strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	}
+
+	appended := false
+	for _, k := range order {
+		if v, ok := set[k]; ok {
+			i := slices.IndexFunc(lines, func(l string) bool { _, key, _, ok := lineKey(l); return ok && key == k })
+			switch {
+			case i < 0:
+				lines = append(lines, k+"='"+v+"'")
+				appended = true
+				changes = append(changes, Change{k, "add"})
+			default:
+				prefix, _, raw, _ := lineKey(lines[i])
+				if unquote(raw) == v {
+					changes = append(changes, Change{k, "unchanged"})
+					continue
+				}
+				lines[i] = prefix + k + "='" + v + "'"
+				changes = append(changes, Change{k, "change"})
+			}
+			continue
+		}
+		n := len(lines)
+		lines = slices.DeleteFunc(lines, func(l string) bool { _, key, _, ok := lineKey(l); return ok && key == k })
+		if len(lines) < n {
+			changes = append(changes, Change{k, "remove"})
+		} else {
+			changes = append(changes, Change{k, "unchanged"})
+		}
+	}
+
+	out = strings.Join(lines, "\n")
+	if len(lines) > 0 && (trailingNL || appended) {
+		out += "\n"
+	}
+	return out, changes, nil
+}
+
+// ApplyPerKey returns a copy of data with set and unset applied; fields that
+// are not variables are kept as they are. changes follow ApplyDotenv's order.
+func ApplyPerKey(data map[string]string, set map[string]string, unset []string) (out map[string]string, changes []Change) {
+	out = make(map[string]string, len(data)+len(set))
+	for k, v := range data {
+		out[k] = v
+	}
+	order := slices.Sorted(maps.Keys(set))
+	order = append(order, unset...)
+	for _, k := range order {
+		old, exists := out[k]
+		if v, ok := set[k]; ok {
+			switch {
+			case !exists:
+				changes = append(changes, Change{k, "add"})
+			case old == v:
+				changes = append(changes, Change{k, "unchanged"})
+				continue
+			default:
+				changes = append(changes, Change{k, "change"})
+			}
+			out[k] = v
+			continue
+		}
+		if exists {
+			delete(out, k)
+			changes = append(changes, Change{k, "remove"})
+		} else {
+			changes = append(changes, Change{k, "unchanged"})
+		}
+	}
+	return out, changes
+}
+
+// DotenvValues parses .env text: keys in order of first appearance, values
+// unquoted like ApplyDotenv compares them; a duplicate key keeps its first line.
+func DotenvValues(text string) (keys []string, vals map[string]string) {
+	vals = map[string]string{}
+	for _, l := range strings.Split(text, "\n") {
+		_, k, raw, ok := lineKey(l)
+		if !ok {
+			continue
+		}
+		if _, seen := vals[k]; seen {
+			continue
+		}
+		keys = append(keys, k)
+		vals[k] = unquote(raw)
+	}
+	return keys, vals
+}
