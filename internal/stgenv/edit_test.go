@@ -101,6 +101,26 @@ func TestApplyDotenv(t *testing.T) {
 			changes: []Change{{"A", "remove"}},
 		},
 		{
+			// dotenv ignores an inline comment: the same value must not trigger a write
+			name: "quoted value with inline comment is unchanged",
+			in:   "B='x' # note\n", set: map[string]string{"B": "x"},
+			want:    "B='x' # note\n",
+			changes: []Change{{"B", "unchanged"}},
+		},
+		{
+			// the rewritten line drops the old comment
+			name: "unquoted value with inline comment changes",
+			in:   "B=x # note\n", set: map[string]string{"B": "y"},
+			want:    "B='y'\n",
+			changes: []Change{{"B", "change"}},
+		},
+		{
+			name: "crlf file keeps crlf on rewritten and appended lines",
+			in:   "A=1\r\nB=2\r\n", set: map[string]string{"A": "3", "C": "4"},
+			want:    "A='3'\r\nB=2\r\nC='4'\r\n",
+			changes: []Change{{"A", "change"}, {"C", "add"}},
+		},
+		{
 			// changes follow sorted set keys, then unset keys in argument order
 			name: "changes are deterministic",
 			in:   "Z=1\nY=1\n", set: map[string]string{"M": "1", "B": "1"}, unset: []string{"Z", "Y"},
@@ -137,6 +157,26 @@ func TestApplyDotenvRejectsSingleQuote(t *testing.T) {
 	}
 	if strings.Contains(msg, "SECRETVAL") {
 		t.Fatalf("err leaks the value: %q", msg)
+	}
+}
+
+// A multi-line quoted value (PEM, JSON) cannot be edited line by line without
+// corrupting it, even when another key is the target: refuse the whole file.
+const pemEnv = "A=1\nK=\"-----BEGIN\nabc\n-----END\"\n"
+
+func TestApplyDotenvRejectsMultilineValue(t *testing.T) {
+	_, _, err := ApplyDotenv(pemEnv, map[string]string{"A": "2"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "zenify infra ui") {
+		t.Fatalf("err = %v, want multi-line refusal pointing at zenify infra ui", err)
+	}
+	if strings.Contains(err.Error(), "BEGIN") || strings.Contains(err.Error(), "abc") {
+		t.Fatalf("err leaks the value: %q", err)
+	}
+}
+
+func TestDotenvValuesRejectsMultilineValue(t *testing.T) {
+	if _, _, err := DotenvValues(pemEnv); err == nil {
+		t.Fatal("want error")
 	}
 }
 
@@ -186,11 +226,14 @@ func TestApplyPerKey(t *testing.T) {
 
 func TestDotenvValues(t *testing.T) {
 	// a duplicate key takes its last line, as dotenv does; key order is first appearance
-	keys, vals := DotenvValues("A=1\n# c\nB='x y'\nA=2\nexport C=\"q\"\n\nD= ' sp' \nE = e\n")
-	if !reflect.DeepEqual(keys, []string{"A", "B", "C", "D", "E"}) {
+	keys, vals, err := DotenvValues("A=1\n# c\nB='x y'\nA=2\nexport C=\"q\"\n\nD= ' sp' \nE = e\nF=f # note\nG='g' # note\n")
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if !reflect.DeepEqual(keys, []string{"A", "B", "C", "D", "E", "F", "G"}) {
 		t.Fatalf("keys = %v", keys)
 	}
-	want := map[string]string{"A": "2", "B": "x y", "C": "q", "D": " sp", "E": "e"}
+	want := map[string]string{"A": "2", "B": "x y", "C": "q", "D": " sp", "E": "e", "F": "f", "G": "g"}
 	if !reflect.DeepEqual(vals, want) {
 		t.Fatalf("vals = %v, want %v", vals, want)
 	}

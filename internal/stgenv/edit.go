@@ -79,13 +79,41 @@ func lineKey(line string) (prefix, key, raw string, ok bool) {
 	return line[:len(line)-len(rest)], key, raw, true
 }
 
-// unquote trims raw and strips one surrounding pair of '…' or "…".
-func unquote(raw string) string {
+// parseValue reads the raw text after '=' the way dotenv does: a value opening
+// with ', " or ` is the text up to the first unescaped matching quote (what
+// follows, such as a comment, is ignored); an unquoted value ends at the first
+// '#' and is trimmed. open is true when the quote does not close on this line,
+// i.e. the value spans several lines.
+func parseValue(raw string) (val string, open bool) {
 	v := strings.TrimSpace(raw)
-	if len(v) >= 2 && (v[0] == '\'' || v[0] == '"') && v[len(v)-1] == v[0] {
-		return v[1 : len(v)-1]
+	if v != "" && strings.IndexByte("'\"`", v[0]) >= 0 {
+		for i := 1; i < len(v); i++ {
+			switch v[i] {
+			case '\\':
+				i++
+			case v[0]:
+				return v[1:i], false
+			}
+		}
+		return "", true
 	}
-	return v
+	if i := strings.IndexByte(v, '#'); i >= 0 {
+		v = v[:i]
+	}
+	return strings.TrimSpace(v), false
+}
+
+// checkSingleLine fails when any assignment opens a quoted value that does not
+// close on its line: editing such a file line by line would corrupt it.
+func checkSingleLine(lines []string) error {
+	for _, l := range lines {
+		if _, key, raw, ok := lineKey(l); ok {
+			if _, open := parseValue(raw); open {
+				return exitcode.New(exitcode.BadArgs, fmt.Errorf("the .env holds a multi-line quoted value (key %s) that this command cannot edit safely: edit it in zenify infra ui", key))
+			}
+		}
+	}
+	return nil
 }
 
 // ApplyDotenv edits the .env text. set rewrites every KEY= line as KEY='v'
@@ -93,7 +121,9 @@ func unquote(raw string) string {
 // none matches: dotenv reads the last duplicate, so rewriting only one would
 // be silently ignored. A key is unchanged only when every matching line
 // already holds v. unset removes every KEY= line. Every other line stays byte-identical. The
-// output ends with a newline if the input did or a line was appended.
+// output ends with a newline if the input did or a line was appended; with
+// CRLF line endings a rewritten line keeps its \r and an appended line gets one.
+// A file holding a multi-line quoted value is refused.
 // changes lists the set keys sorted, then the unset keys in argument order.
 func ApplyDotenv(text string, set map[string]string, unset []string) (out string, changes []Change, err error) {
 	for _, k := range slices.Sorted(maps.Keys(set)) {
@@ -111,6 +141,10 @@ func ApplyDotenv(text string, set map[string]string, unset []string) (out string
 	if text != "" {
 		lines = strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	}
+	if err := checkSingleLine(lines); err != nil {
+		return "", nil, err
+	}
+	crlf := strings.Contains(text, "\r\n")
 
 	appended := false
 	for _, k := range order {
@@ -122,14 +156,26 @@ func ApplyDotenv(text string, set map[string]string, unset []string) (out string
 					continue
 				}
 				matched = true
-				if unquote(raw) != v {
+				if old, _ := parseValue(raw); old != v {
 					differs = true
-					lines[i] = prefix + k + "='" + v + "'"
+					cr := ""
+					if strings.HasSuffix(l, "\r") {
+						cr = "\r"
+					}
+					lines[i] = prefix + k + "='" + v + "'" + cr
 				}
 			}
 			switch {
 			case !matched:
-				lines = append(lines, k+"='"+v+"'")
+				line := k + "='" + v + "'"
+				if crlf {
+					// the last line of a file without a final newline gets its terminator too
+					if n := len(lines); n > 0 && !strings.HasSuffix(lines[n-1], "\r") {
+						lines[n-1] += "\r"
+					}
+					line += "\r"
+				}
+				lines = append(lines, line)
 				appended = true
 				changes = append(changes, Change{k, "add"})
 			case differs:
@@ -190,11 +236,15 @@ func ApplyPerKey(data map[string]string, set map[string]string, unset []string) 
 }
 
 // DotenvValues parses .env text: keys in order of first appearance, values
-// unquoted like ApplyDotenv compares them; a duplicate key takes its last line,
-// as dotenv does.
-func DotenvValues(text string) (keys []string, vals map[string]string) {
+// read like ApplyDotenv compares them; a duplicate key takes its last line,
+// as dotenv does. A file holding a multi-line quoted value is refused.
+func DotenvValues(text string) (keys []string, vals map[string]string, err error) {
+	lines := strings.Split(text, "\n")
+	if err := checkSingleLine(lines); err != nil {
+		return nil, nil, err
+	}
 	vals = map[string]string{}
-	for _, l := range strings.Split(text, "\n") {
+	for _, l := range lines {
 		_, k, raw, ok := lineKey(l)
 		if !ok {
 			continue
@@ -202,7 +252,7 @@ func DotenvValues(text string) (keys []string, vals map[string]string) {
 		if _, seen := vals[k]; !seen {
 			keys = append(keys, k)
 		}
-		vals[k] = unquote(raw)
+		vals[k], _ = parseValue(raw)
 	}
-	return keys, vals
+	return keys, vals, nil
 }
