@@ -60,8 +60,10 @@ func fakeInfra(t *testing.T, alreadyThere bool) (infraDeps, *[]string, *infraRun
 		workspace: func() (string, bool, error) { return "/ws", true, nil },
 		runner:    r,
 		builder:   r,
-		preflight: func(string, string) []infra.Problem { rec("preflight"); return nil },
-		spec:      func(string) (infra.Workspace, error) { return testWorkspace(t), nil },
+		// no terminal unless a test fakes one
+		valueInput: valueInput{isTTY: func() bool { return false }},
+		preflight:  func(string, string) []infra.Problem { rec("preflight"); return nil },
+		spec:       func(string) (infra.Workspace, error) { return testWorkspace(t), nil },
 		lock: func(string) (func() error, error) {
 			rec("lock")
 			return func() error { rec("unlock"); return nil }, nil

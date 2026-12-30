@@ -171,7 +171,7 @@ func TestInfraEnvSet_KeyOwnedByChartStopsBeforeKV(t *testing.T) {
 }
 
 func TestInfraEnvSet_BadKeysAreBadArgs(t *testing.T) {
-	for _, arg := range []string{"1BAD=s3cret", "ZNF_ENV=s3cret", "s3cret", "K=s3cret\nB=1", "K= s3cret", "K=it's s3cret # x"} {
+	for _, arg := range []string{"1BAD=s3cret", "ZNF_ENV=s3cret", "s3cret!", "K=s3cret\nB=1", "K= s3cret", "K=it's s3cret # x"} {
 		d, c := envVarsInfra(t)
 		_, _, err := runInfra(d, "env", "set", arg, "--local", "--app", "contact-center-be", "--slug", "x")
 		if exitcode.Code(err) != exitcode.BadArgs {
@@ -326,5 +326,26 @@ func TestInfraEnvUnset_KeyValueIsBadArgsWithoutTheValue(t *testing.T) {
 	out, _, err := runInfra(d, "env", "unset", "FOO=s3cret", "--local", "--app", "contact-center-be", "--slug", "x")
 	if exitcode.Code(err) != exitcode.BadArgs || strings.Contains(out+err.Error(), "s3cret") || len(c.calls) != 0 {
 		t.Fatalf("err = %v out = %q calls = %v", err, out, c.calls)
+	}
+}
+
+// A value read from stdin reaches the KV on stdin only, never an argv or the output.
+func TestInfraEnvSet_StdinValueNeverInArgv(t *testing.T) {
+	d, c := envVarsInfra(t)
+	d.valueInput.stdin = strings.NewReader("s3cret\n")
+	out, errOut, err := runInfra(d, "env", "set", "PASS=-", "--local", "--app", "contact-center-be", "--slug", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.patches) != 1 || c.patches[0] != `{"PASS":"s3cret"}` {
+		t.Fatalf("patches = %q", c.patches)
+	}
+	for _, call := range c.calls {
+		if strings.Contains(strings.Join(call, " "), "s3cret") {
+			t.Fatalf("value in argv: %v", call)
+		}
+	}
+	if strings.Contains(out+errOut, "s3cret") {
+		t.Fatalf("value in the output: %q %q", out, errOut)
 	}
 }

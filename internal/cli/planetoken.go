@@ -28,20 +28,7 @@ type planeTokenDeps struct {
 
 func defaultPlaneTokenDeps() planeTokenDeps {
 	return planeTokenDeps{
-		ask: func(prompt string) (string, error) {
-			fd := int(os.Stdin.Fd())
-			if st, err := term.GetState(fd); err == nil {
-				// ReadPassword turns echo off; Ctrl-C would exit with it still off.
-				sig := make(chan os.Signal, 1)
-				signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-				stop := restoreOnSignal(sig, func() { _ = term.Restore(fd, st); _, _ = fmt.Fprintln(os.Stdout) }, os.Exit)
-				defer func() { signal.Stop(sig); stop() }()
-			}
-			_, _ = fmt.Fprint(os.Stdout, prompt)
-			b, err := term.ReadPassword(fd)
-			_, _ = fmt.Fprintln(os.Stdout)
-			return string(b), err
-		},
+		ask: func(prompt string) (string, error) { return askHidden(os.Stdout, prompt) },
 		open: func(url string) error {
 			name := "xdg-open"
 			if runtime.GOOS == "darwin" {
@@ -51,6 +38,23 @@ func defaultPlaneTokenDeps() planeTokenDeps {
 		},
 		check: checkPlanePAT,
 	}
+}
+
+// askHidden writes prompt to w and reads one line from the terminal on stdin
+// without echo.
+func askHidden(w io.Writer, prompt string) (string, error) {
+	fd := int(os.Stdin.Fd())
+	if st, err := term.GetState(fd); err == nil {
+		// ReadPassword turns echo off; Ctrl-C would exit with it still off.
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		stop := restoreOnSignal(sig, func() { _ = term.Restore(fd, st); _, _ = fmt.Fprintln(w) }, os.Exit)
+		defer func() { signal.Stop(sig); stop() }()
+	}
+	_, _ = fmt.Fprint(w, prompt)
+	b, err := term.ReadPassword(fd)
+	_, _ = fmt.Fprintln(w)
+	return string(b), err
 }
 
 // restoreOnSignal runs restore then exit(130) when sig fires before stop is

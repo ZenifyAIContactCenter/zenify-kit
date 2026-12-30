@@ -91,6 +91,8 @@ type infraDeps struct {
 	// stream runs name with its output wired straight to this process's stdout and stderr.
 	stream func(ctx context.Context, name string, args ...string) error
 	getenv func(string) string
+	// valueInput is where `env set` reads hidden values.
+	valueInput valueInput
 
 	remote remoteDeps
 }
@@ -158,6 +160,7 @@ func defaultInfraDeps() infraDeps {
 		envMeta:         infra.ReadEnvMeta,
 		stream:          streamCommand,
 		getenv:          os.Getenv,
+		valueInput:      defaultValueInput(),
 		remote: remoteDeps{
 			devicesPath: filepath.Join(zenifyHome(os.Getenv, os.UserHomeDir), device.FileName),
 			run:         infra.ExecRunner(),

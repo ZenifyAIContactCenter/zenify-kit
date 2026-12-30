@@ -164,28 +164,9 @@ func (d infraDeps) restart(ctx context.Context, out io.Writer, slug, app string,
 }
 
 func (d infraDeps) runEnvSet(ctx context.Context, out io.Writer, o envVarsOpts, args []string) error {
-	vals := map[string]string{}
-	var keys []string
-	for i, a := range args {
-		k, v, ok := strings.Cut(a, "=")
-		if !ok {
-			return exitcode.New(exitcode.BadArgs, fmt.Errorf("argument %d: expected KEY=VALUE", i+1))
-		}
-		if err := checkEnvKey(k); err != nil {
-			return err
-		}
-		// the injector renders one KEY=value line per key
-		if strings.ContainsAny(v, "\r\n") {
-			return exitcode.New(exitcode.BadArgs, fmt.Errorf("%s: the value contains a newline", k))
-		}
-		// the .env line is KEY='value': these are what dotenv would still change
-		if v != strings.TrimSpace(v) || (strings.Contains(v, "'") && strings.Contains(v, "#")) {
-			return exitcode.New(exitcode.BadArgs, fmt.Errorf("%s: dotenv cannot read back a value with outer spaces, or with both ' and #", k))
-		}
-		if _, dup := vals[k]; !dup {
-			keys = append(keys, k)
-		}
-		vals[k] = v
+	keys, vals, err := parseSetArgs(args, d.valueInput)
+	if err != nil {
+		return err
 	}
 	slug, w, err := d.envVarsTarget(o)
 	if err != nil {
