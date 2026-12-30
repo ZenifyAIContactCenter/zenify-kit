@@ -61,6 +61,7 @@ func requestOrder(set map[string]string, unset []string) ([]string, error) {
 
 // lineKey splits a .env line into the prefix before the key (leading spaces and
 // an optional "export "), the key, and the raw text after the first '='.
+// Like dotenv, whitespace between the key and '=' is allowed.
 // ok is false for blank, comment and non-assignment lines.
 func lineKey(line string) (prefix, key, raw string, ok bool) {
 	rest := strings.TrimLeft(line, " \t")
@@ -71,6 +72,7 @@ func lineKey(line string) (prefix, key, raw string, ok bool) {
 		return "", "", "", false
 	}
 	key, raw, found := strings.Cut(rest, "=")
+	key = strings.TrimRight(key, " \t")
 	if !found || key == "" || strings.ContainsAny(key, " \t") {
 		return "", "", "", false
 	}
@@ -86,9 +88,11 @@ func unquote(raw string) string {
 	return v
 }
 
-// ApplyDotenv edits the .env text. set replaces the first KEY= line (an
-// "export KEY=" line keeps its "export " prefix) with KEY='v', or appends it;
-// unset removes every KEY= line. Every other line stays byte-identical. The
+// ApplyDotenv edits the .env text. set rewrites every KEY= line as KEY='v'
+// (each keeps its leading spaces and "export " prefix), or appends one when
+// none matches: dotenv reads the last duplicate, so rewriting only one would
+// be silently ignored. A key is unchanged only when every matching line
+// already holds v. unset removes every KEY= line. Every other line stays byte-identical. The
 // output ends with a newline if the input did or a line was appended.
 // changes lists the set keys sorted, then the unset keys in argument order.
 func ApplyDotenv(text string, set map[string]string, unset []string) (out string, changes []Change, err error) {
@@ -111,20 +115,27 @@ func ApplyDotenv(text string, set map[string]string, unset []string) (out string
 	appended := false
 	for _, k := range order {
 		if v, ok := set[k]; ok {
-			i := slices.IndexFunc(lines, func(l string) bool { _, key, _, ok := lineKey(l); return ok && key == k })
+			matched, differs := false, false
+			for i, l := range lines {
+				prefix, key, raw, ok := lineKey(l)
+				if !ok || key != k {
+					continue
+				}
+				matched = true
+				if unquote(raw) != v {
+					differs = true
+					lines[i] = prefix + k + "='" + v + "'"
+				}
+			}
 			switch {
-			case i < 0:
+			case !matched:
 				lines = append(lines, k+"='"+v+"'")
 				appended = true
 				changes = append(changes, Change{k, "add"})
-			default:
-				prefix, _, raw, _ := lineKey(lines[i])
-				if unquote(raw) == v {
-					changes = append(changes, Change{k, "unchanged"})
-					continue
-				}
-				lines[i] = prefix + k + "='" + v + "'"
+			case differs:
 				changes = append(changes, Change{k, "change"})
+			default:
+				changes = append(changes, Change{k, "unchanged"})
 			}
 			continue
 		}
@@ -179,7 +190,8 @@ func ApplyPerKey(data map[string]string, set map[string]string, unset []string) 
 }
 
 // DotenvValues parses .env text: keys in order of first appearance, values
-// unquoted like ApplyDotenv compares them; a duplicate key keeps its first line.
+// unquoted like ApplyDotenv compares them; a duplicate key takes its last line,
+// as dotenv does.
 func DotenvValues(text string) (keys []string, vals map[string]string) {
 	vals = map[string]string{}
 	for _, l := range strings.Split(text, "\n") {
@@ -187,10 +199,9 @@ func DotenvValues(text string) (keys []string, vals map[string]string) {
 		if !ok {
 			continue
 		}
-		if _, seen := vals[k]; seen {
-			continue
+		if _, seen := vals[k]; !seen {
+			keys = append(keys, k)
 		}
-		keys = append(keys, k)
 		vals[k] = unquote(raw)
 	}
 	return keys, vals

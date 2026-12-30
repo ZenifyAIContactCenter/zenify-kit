@@ -48,10 +48,24 @@ func TestApplyDotenv(t *testing.T) {
 			changes: []Change{{"A", "remove"}},
 		},
 		{
-			name: "set changes only the first duplicate",
-			in:   "A=1\nA=2\n", set: map[string]string{"A": "3"},
-			want:    "A='3'\nA=2\n",
+			// dotenv reads the last duplicate: every one must carry the new value
+			name: "set rewrites every duplicate",
+			in:   "A=1\n# c\nA=2\n", set: map[string]string{"A": "3"},
+			want:    "A='3'\n# c\nA='3'\n",
 			changes: []Change{{"A", "change"}},
+		},
+		{
+			// the effective (last) value already matches, but an earlier duplicate differs
+			name: "set equal to last duplicate still changes the others",
+			in:   "A=1\nA=2\n", set: map[string]string{"A": "2"},
+			want:    "A='2'\nA=2\n",
+			changes: []Change{{"A", "change"}},
+		},
+		{
+			name: "space before equals matches",
+			in:   "KEY = v\n", set: map[string]string{"KEY": "w"},
+			want:    "KEY='w'\n",
+			changes: []Change{{"KEY", "change"}},
 		},
 		{
 			// no final newline: the new line is separated by exactly one \n and the output ends with \n
@@ -171,11 +185,12 @@ func TestApplyPerKey(t *testing.T) {
 }
 
 func TestDotenvValues(t *testing.T) {
-	keys, vals := DotenvValues("A=1\n# c\nB='x y'\nA=2\nexport C=\"q\"\n\nD= ' sp' \n")
-	if !reflect.DeepEqual(keys, []string{"A", "B", "C", "D"}) {
+	// a duplicate key takes its last line, as dotenv does; key order is first appearance
+	keys, vals := DotenvValues("A=1\n# c\nB='x y'\nA=2\nexport C=\"q\"\n\nD= ' sp' \nE = e\n")
+	if !reflect.DeepEqual(keys, []string{"A", "B", "C", "D", "E"}) {
 		t.Fatalf("keys = %v", keys)
 	}
-	want := map[string]string{"A": "1", "B": "x y", "C": "q", "D": " sp"}
+	want := map[string]string{"A": "2", "B": "x y", "C": "q", "D": " sp", "E": "e"}
 	if !reflect.DeepEqual(vals, want) {
 		t.Fatalf("vals = %v, want %v", vals, want)
 	}
