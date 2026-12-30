@@ -36,7 +36,7 @@ Mỗi app có một path KV, mặc định cùng tên app. Kit nhận ra kiểu 
 | Kiểu | Trong OpenBao | CLI |
 |---|---|---|
 | Từng biến | mỗi biến là một field | `set`, `unset` sửa field; field khác (ví dụ file) được giữ nguyên |
-| Cả file `.env` | một field chứa cả file, mặc định tên `.env` | sửa đúng dòng `KEY=`, giữ comment và thứ tự; field tên khác thì dùng `--field`, ví dụ `--field .env.wf` |
+| Cả file `.env` | một field chứa cả file, mặc định tên `.env` | sửa mọi dòng `KEY=` (comment cuối dòng đó bị bỏ), giữ nguyên các dòng khác và thứ tự; field tên khác thì dùng `--field`, ví dụ `--field .env.wf` |
 | File config | mỗi field là một file | bị từ chối: sửa bằng `zenify infra ui` |
 
 Path có tên khác tên app thì thêm `--kv`, ví dụ `--app email-gateway --kv email-gateway-env`: `--app` dùng để tìm Deployment, `--kv` để tìm path. Kit không tạo path mới.
