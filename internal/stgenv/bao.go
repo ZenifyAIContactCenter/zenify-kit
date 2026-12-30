@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ var (
 const (
 	maxResponse    = 4 << 20
 	requestTimeout = 30 * time.Second
+	maxDetail      = 300 // bytes of server messages kept in an error
 )
 
 // Bao is a client for the KV v2 engine of the staging OpenBao. It logs in with
@@ -41,8 +43,9 @@ type Bao struct {
 }
 
 type baoResponse struct {
-	status int
-	body   []byte
+	status  int
+	body    []byte
+	secrets []string // what was sent and must not be echoed into an error
 }
 
 // Read returns the fields of mount/path and the version they belong to.
@@ -52,7 +55,7 @@ func (b *Bao) Read(ctx context.Context, mount, path string) (data map[string]str
 		return nil, 0, err
 	}
 	if res.status == http.StatusNotFound {
-		return nil, 0, exitcode.New(exitcode.Fail, fmt.Errorf("%s/%s: %w", mount, path, ErrNotFound))
+		return nil, 0, exitcode.New(exitcode.Fail, fmt.Errorf("%s/%s: %w%s", mount, path, ErrNotFound, res.detail()))
 	}
 	if res.status != http.StatusOK {
 		return nil, 0, statusError("read "+mount+"/"+path, res)
@@ -99,6 +102,9 @@ func (b *Bao) Write(ctx context.Context, mount, path string, data map[string]str
 			return exitcode.New(exitcode.Fail, fmt.Errorf("write %s/%s: %w", mount, path, ErrCAS))
 		}
 	}
+	for _, v := range data {
+		res.secrets = append(res.secrets, v)
+	}
 	return statusError("write "+mount+"/"+path, res)
 }
 
@@ -109,13 +115,14 @@ func (b *Bao) call(ctx context.Context, method, mount, path string, body []byte)
 	if err != nil {
 		return baoResponse{}, err
 	}
+	refused := token != ""
 	if token != "" {
 		res, err := b.send(ctx, method, target, token, body)
 		if err != nil || res.status != http.StatusForbidden {
 			return res, err
 		}
 	}
-	if token, err = b.login(ctx); err != nil {
+	if token, err = b.login(ctx, refused); err != nil {
 		return baoResponse{}, err
 	}
 	res, err := b.send(ctx, method, target, token, body)
@@ -136,10 +143,15 @@ func (b *Bao) cachedToken() (string, error) {
 	return strings.TrimSpace(string(raw)), nil
 }
 
-// login exchanges the password for a token and caches it.
-func (b *Bao) login(ctx context.Context) (string, error) {
+// login exchanges the password for a token and caches it. refused says a cached
+// token was turned down.
+func (b *Bao) login(ctx context.Context, refused bool) (string, error) {
 	if b.IsTTY == nil || !b.IsTTY() || b.AskPassword == nil {
-		return "", exitcode.New(exitcode.BadArgs, fmt.Errorf("OpenBao login needed for user %s: run it once in a terminal", b.User))
+		why := ""
+		if refused {
+			why = " (the cached token was refused)"
+		}
+		return "", exitcode.New(exitcode.BadArgs, fmt.Errorf("OpenBao login needed for user %s%s: run it once in a terminal", b.User, why))
 	}
 	password, err := b.AskPassword(fmt.Sprintf("OpenBao password for %s: ", b.User))
 	if err != nil {
@@ -154,7 +166,12 @@ func (b *Bao) login(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if res.status != http.StatusOK {
-		return "", exitcode.New(exitcode.Fail, fmt.Errorf("OpenBao login failed for user %s: HTTP %d, check the user name and password", b.User, res.status))
+		res.secrets = []string{password}
+		hint := ""
+		if res.status == http.StatusBadRequest || res.status == http.StatusForbidden {
+			hint = ", check the user name and password"
+		}
+		return "", exitcode.New(exitcode.Fail, fmt.Errorf("OpenBao login failed for user %s: HTTP %d%s%s", b.User, res.status, res.detail(), hint))
 	}
 	var out struct {
 		Auth struct {
@@ -214,6 +231,13 @@ func (b *Bao) send(ctx context.Context, method, target, token string, body []byt
 		return baoResponse{}, exitcode.New(exitcode.Fail, fmt.Errorf("OpenBao request: %w", err))
 	}
 	defer func() { _ = resp.Body.Close() }() // read-only body, fully consumed below
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		to := "an unnamed location"
+		if u, err := resp.Location(); err == nil {
+			to = u.Host // host only: the rest of the URL is not needed
+		}
+		return baoResponse{}, exitcode.New(exitcode.Fail, fmt.Errorf("OpenBao redirected to %s (HTTP %d): redirects are not followed", to, resp.StatusCode))
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		return baoResponse{}, exitcode.New(exitcode.Fail, fmt.Errorf("read OpenBao response: %w", err))
@@ -221,7 +245,7 @@ func (b *Bao) send(ctx context.Context, method, target, token string, body []byt
 	if len(raw) > maxResponse {
 		return baoResponse{}, exitcode.New(exitcode.Fail, fmt.Errorf("OpenBao response larger than %d bytes", maxResponse))
 	}
-	return baoResponse{status: resp.StatusCode, body: raw}, nil
+	return baoResponse{status: resp.StatusCode, body: raw, secrets: []string{token}}, nil
 }
 
 // serverErrors returns the errors array of an OpenBao reply, nil if the body is
@@ -236,8 +260,27 @@ func serverErrors(body []byte) []string {
 	return out.Errors
 }
 
-// statusError reports an unexpected status. Server messages are left out, so
-// nothing the server echoes back reaches the output.
+// detail returns the server messages as an error suffix, with the secrets
+// removed and then truncated; empty if there are none.
+func (r baoResponse) detail() string {
+	msg := strings.Join(serverErrors(r.body), "; ")
+	// longest first, so a secret inside another cannot leave a fragment of it
+	secrets := slices.SortedFunc(slices.Values(r.secrets), func(a, b string) int { return len(b) - len(a) })
+	for _, secret := range secrets {
+		if secret != "" {
+			msg = strings.ReplaceAll(msg, secret, "[redacted]")
+		}
+	}
+	if len(msg) > maxDetail {
+		msg = strings.ToValidUTF8(msg[:maxDetail], "") + "..."
+	}
+	if msg == "" {
+		return ""
+	}
+	return ": " + msg
+}
+
+// statusError reports an unexpected status with what the server said.
 func statusError(what string, res baoResponse) error {
-	return exitcode.New(exitcode.Fail, fmt.Errorf("%s: OpenBao returned HTTP %d", what, res.status))
+	return exitcode.New(exitcode.Fail, fmt.Errorf("%s: OpenBao returned HTTP %d%s", what, res.status, res.detail()))
 }

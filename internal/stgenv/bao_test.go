@@ -153,6 +153,11 @@ func TestBaoWrongPassword(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), wrong) {
 		t.Fatalf("err %v", err)
 	}
+	for _, want := range []string{"invalid password", "check the user name and password"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("err %v lacks %q", err, want)
+		}
+	}
 	if _, statErr := os.Stat(b.TokenFile); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("token file written: %v", statErr)
 	}
@@ -201,9 +206,10 @@ func TestBaoWriteAfterLoginResendsBody(t *testing.T) {
 }
 
 func TestBaoReadNotFound(t *testing.T) {
-	f := &fakeBao{status: 404, payload: `{"errors":[]}`}
+	f := &fakeBao{status: 404, payload: `{"errors":["no handler for route"]}`}
 	b, _ := newTestBao(t, f, testToken, testPassword)
-	if _, _, err := read(b); !errors.Is(err, ErrNotFound) {
+	_, _, err := read(b)
+	if !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "no handler for route") {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -228,7 +234,74 @@ func TestBaoDoesNotFollowRedirects(t *testing.T) {
 	srv := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
 	t.Cleanup(srv.Close)
 	b.Base = srv.URL
-	if _, _, err := read(b); err == nil || hits != 0 {
+	_, _, err := read(b)
+	if err == nil || hits != 0 {
 		t.Fatalf("err %v, hits %d", err, hits)
+	}
+	host := strings.TrimPrefix(other.URL, "http://")
+	if !strings.Contains(err.Error(), "redirects are not followed") || !strings.Contains(err.Error(), host) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestBaoReadFailureShowsServerMessageWithoutToken(t *testing.T) {
+	f := &fakeBao{status: 500, payload: `{"errors":["internal error","bad token ` + testToken + `"]}`}
+	b, _ := newTestBao(t, f, testToken, testPassword)
+	_, _, err := read(b)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 500") || !strings.Contains(err.Error(), "internal error") {
+		t.Fatalf("err %v", err)
+	}
+	if strings.Contains(err.Error(), testToken) {
+		t.Fatal("token in error")
+	}
+}
+
+func TestBaoWriteFailureShowsServerMessageWithoutSecrets(t *testing.T) {
+	// the short value is part of the long one: redacting it first would leak the rest
+	const short, long = "s3cr3t", "s3cr3t-and-the-tail"
+	f := &fakeBao{status: 400, payload: `{"errors":["invalid request: ` + long + ` ` + short + ` ` + testToken + `"]}`}
+	b, _ := newTestBao(t, f, testToken, testPassword)
+	err := b.Write(context.Background(), "env", "staging/app", map[string]string{"A": short, "B": long, "EMPTY": ""}, 1)
+	if err == nil || errors.Is(err, ErrCAS) || !strings.Contains(err.Error(), "invalid request") {
+		t.Fatalf("err %v", err)
+	}
+	for _, secret := range []string{short, "and-the-tail", testToken} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("secret %q in %v", secret, err)
+		}
+	}
+}
+
+// An echoed secret cut by truncation must not survive as a fragment.
+func TestBaoServerMessageIsBoundedAndRedactedFirst(t *testing.T) {
+	f := &fakeBao{status: 500, payload: `{"errors":["` + strings.Repeat("a", 295) + testToken + strings.Repeat("b", 5000) + `"]}`}
+	b, _ := newTestBao(t, f, testToken, testPassword)
+	_, _, err := read(b)
+	if err == nil || len(err.Error()) > 400 || strings.Contains(err.Error(), "tok-") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// A sealed server is not a wrong password.
+func TestBaoLoginServerErrorHasNoPasswordHint(t *testing.T) {
+	b, _ := newTestBao(t, &fakeBao{}, "", testPassword)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"errors":["Vault is sealed"]}`)
+	}))
+	t.Cleanup(srv.Close)
+	b.Base = srv.URL
+	_, _, err := read(b)
+	if err == nil || !strings.Contains(err.Error(), "Vault is sealed") || strings.Contains(err.Error(), "check the user name") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestBaoRefusedTokenWithoutTerminalSaysSo(t *testing.T) {
+	b, _ := newTestBao(t, &fakeBao{}, "tok-old", testPassword)
+	b.IsTTY = func() bool { return false }
+	_, _, err := read(b)
+	if err == nil || !strings.Contains(err.Error(), "cached token was refused") || !strings.Contains(err.Error(), "run it once in a terminal") {
+		t.Fatalf("err %v", err)
 	}
 }
