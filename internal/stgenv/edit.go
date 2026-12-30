@@ -83,8 +83,11 @@ func lineKey(line string) (prefix, key, raw string, ok bool) {
 // with ', " or ` is the text up to the first unescaped matching quote (what
 // follows, such as a comment, is ignored); an unquoted value ends at the first
 // '#' and is trimmed. open is true when the quote does not close on this line,
-// i.e. the value spans several lines.
-func parseValue(raw string) (val string, open bool) {
+// i.e. the value spans several lines. bare is true when nothing follows the
+// value on the line: no '#' after an unquoted value, no text after the closing
+// quote. Only a bare value reads the same in dotenv 4 (no comment stripping)
+// and dotenv 16/17.
+func parseValue(raw string) (val string, open, bare bool) {
 	v := strings.TrimSpace(raw)
 	if v != "" && strings.IndexByte("'\"`", v[0]) >= 0 {
 		for i := 1; i < len(v); i++ {
@@ -92,15 +95,15 @@ func parseValue(raw string) (val string, open bool) {
 			case '\\':
 				i++
 			case v[0]:
-				return v[1:i], false
+				return v[1:i], false, strings.TrimSpace(v[i+1:]) == ""
 			}
 		}
-		return "", true
+		return "", true, false
 	}
 	if i := strings.IndexByte(v, '#'); i >= 0 {
-		v = v[:i]
+		return strings.TrimSpace(v[:i]), false, false
 	}
-	return strings.TrimSpace(v), false
+	return v, false, true
 }
 
 // checkSingleLine fails when any assignment opens a quoted value that does not
@@ -108,7 +111,7 @@ func parseValue(raw string) (val string, open bool) {
 func checkSingleLine(lines []string) error {
 	for _, l := range lines {
 		if _, key, raw, ok := lineKey(l); ok {
-			if _, open := parseValue(raw); open {
+			if _, open, _ := parseValue(raw); open {
 				return exitcode.New(exitcode.BadArgs, fmt.Errorf("the .env holds a multi-line quoted value (key %s) that this command cannot edit safely: edit it in zenify infra ui", key))
 			}
 		}
@@ -120,7 +123,8 @@ func checkSingleLine(lines []string) error {
 // (each keeps its leading spaces and "export " prefix), or appends one when
 // none matches: dotenv reads the last duplicate, so rewriting only one would
 // be silently ignored. A key is unchanged only when every matching line
-// already holds v. unset removes every KEY= line. Every other line stays byte-identical. The
+// already holds v with nothing after it (no inline comment), so unchanged is
+// byte-safe for dotenv 4 and 16/17. unset removes every KEY= line. Every other line stays byte-identical. The
 // output ends with a newline if the input did or a line was appended; with
 // CRLF line endings a rewritten line keeps its \r and an appended line gets one.
 // A file holding a multi-line quoted value is refused.
@@ -156,7 +160,9 @@ func ApplyDotenv(text string, set map[string]string, unset []string) (out string
 					continue
 				}
 				matched = true
-				if old, _ := parseValue(raw); old != v {
+				// a value with trailing content is rewritten even when equal, so
+				// every dotenv version reads exactly v
+				if old, _, bare := parseValue(raw); old != v || !bare {
 					differs = true
 					cr := ""
 					if strings.HasSuffix(l, "\r") {
@@ -252,7 +258,7 @@ func DotenvValues(text string) (keys []string, vals map[string]string, err error
 		if _, seen := vals[k]; !seen {
 			keys = append(keys, k)
 		}
-		vals[k], _ = parseValue(raw)
+		vals[k], _, _ = parseValue(raw)
 	}
 	return keys, vals, nil
 }

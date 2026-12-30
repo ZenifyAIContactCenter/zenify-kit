@@ -101,10 +101,29 @@ func TestApplyDotenv(t *testing.T) {
 			changes: []Change{{"A", "remove"}},
 		},
 		{
-			// dotenv ignores an inline comment: the same value must not trigger a write
-			name: "quoted value with inline comment is unchanged",
+			// dotenv 4 (contact-center-be) keeps an inline comment in the value: an
+			// equal value with trailing content is rewritten so every version reads v
+			name: "quoted value with inline comment is rewritten",
 			in:   "B='x' # note\n", set: map[string]string{"B": "x"},
-			want:    "B='x' # note\n",
+			want:    "B='x'\n",
+			changes: []Change{{"B", "change"}},
+		},
+		{
+			name: "unquoted value with inline comment is rewritten",
+			in:   "B=x # note\n", set: map[string]string{"B": "x"},
+			want:    "B='x'\n",
+			changes: []Change{{"B", "change"}},
+		},
+		{
+			name: "hash inside an unquoted value is rewritten",
+			in:   "A=abc#def\n", set: map[string]string{"A": "abc"},
+			want:    "A='abc'\n",
+			changes: []Change{{"A", "change"}},
+		},
+		{
+			name: "bare single-quoted equal value is unchanged",
+			in:   "B='x'\n", set: map[string]string{"B": "x"},
+			want:    "B='x'\n",
 			changes: []Change{{"B", "unchanged"}},
 		},
 		{
