@@ -141,7 +141,7 @@ zenify infra env unset FEATURE_X --app contact-center-be --local
 zenify infra env ls --app contact-center-be --local [--reveal] [--json]  # mặc định ẩn giá trị, không hiện ZNF_ENV
 ```
 
-`--slug` mặc định là worktree đang đứng; ngoài worktree thì truyền `--slug`. Biến được ghi vào `/app/.env` của pod lúc khởi động, nên `set` và `unset` restart các Deployment của repo. Giá trị gõ trong `env set KEY=VALUE` hiện trong shell history và danh sách process của devbox: chỉ dùng giá trị thử, đừng dùng secret thật.
+`--slug` mặc định là worktree đang đứng; ngoài worktree thì truyền `--slug`. Biến được ghi vào `/app/.env` của pod lúc khởi động, nên `set` và `unset` restart các Deployment của repo. Giá trị gõ trong `env set KEY=VALUE` hiện trong shell history và danh sách process của devbox. Với secret, dùng `env set KEY` (hỏi ẩn, nhập hai lần) hoặc `env set KEY=-` (đọc từ stdin). `--local` chỉ cần khi context đang là `staging` (xem [Env staging](/guides/staging-env)).
 
 - **Phạm vi 2d-1:** mới nối `contact-center-be`; các repo khác chưa đọc OpenBao. Kit không ghi cứng tên repo: app nào đọc OpenBao do `infra.json` khai bằng `"openbaoEnv": true` trên từng mục `envApps[]`.
 - **Bật trong `infra.json` sau khi phát hành kit:** chỉ thêm `"openbaoEnv": true` vào các app `contact-center-be` (api và các worker) của `infra.json` dùng chung SAU khi bản kit có trường này đã phát hành, vì kit cũ từ chối trường lạ (`ParseWorkspace` dùng `DisallowUnknownFields`). Chưa bật thì pod không có injector và `zenify infra env` thoát mã 2. Mọi app cùng một repo phải cùng bật hoặc cùng tắt.

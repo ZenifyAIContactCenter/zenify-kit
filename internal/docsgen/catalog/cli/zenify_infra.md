@@ -3,7 +3,7 @@ summary: Dựng và quản lý devbox k3s cục bộ (k3s, ArgoCD, platform, env
 ---
 ## Khi nào dùng
 
-Khi bạn muốn chạy stack của workspace trên chính devbox Linux của mình: một cluster k3s riêng, ArgoCD, chart `local-platform` (registry, buildkitd, DNS, CA nội bộ) và env `base` gồm các app mà `infra.json` khai báo. `up` nhận `--local` (chạy trên chính máy này) hoặc `--remote` (chạy từ laptop, dựng devbox qua SSH); các lệnh con khác (trừ `target`) bắt buộc có `--local`, thiếu cờ này lệnh thoát mã 2 với `only --local is supported`.
+Khi bạn muốn chạy stack của workspace trên chính devbox Linux của mình: một cluster k3s riêng, ArgoCD, chart `local-platform` (registry, buildkitd, DNS, CA nội bộ) và env `base` gồm các app mà `infra.json` khai báo. `up` nhận `--local` (chạy trên chính máy này) hoặc `--remote` (chạy từ laptop, dựng devbox qua SSH); `env`, `logs` và `ui` chọn devbox hay staging theo cờ `--local`/`--stg` hoặc [`zenify infra context`](/reference/cli/zenify_infra_context) (`ui` chỉ chạy ở staging, xem [Env staging](/guides/staging-env)); các lệnh con còn lại (trừ `target` và `context`) bắt buộc có `--local`, thiếu cờ này lệnh thoát mã 2 với `only --local is supported`.
 
 ## Kết quả
 
